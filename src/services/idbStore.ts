@@ -50,6 +50,8 @@ const IDB_CHARS_STORE = 'characters';
 const IDB_ASSETS_STORE = 'assets';
 const IDB_META_KEY = `${STORAGE_KEY}.meta.v2`;
 const IDB_SECRETS_VAULT_KEY = `${STORAGE_KEY}.secrets.vault.v1`;
+export const WHITEBOARD_STATE_KEY = 'stable_extras_whiteboard_v1';
+export const WHITEBOARD_SESSIONS_KEY = 'stable_extras_whiteboard_sessions_v1';
 const IDB_MIGRATION_FLAG = 'sable.idb.migrated.v1';
 
 let vaultEncrypted = false;
@@ -2057,6 +2059,16 @@ async function idbPutKvRaw(key: string, value: unknown): Promise<void> {
   );
 }
 
+export async function idbGetKvValue<T>(key: string): Promise<T | undefined> {
+  if (!hasIndexedDB()) return undefined;
+  return withDbLock('shared', () => idbGetRaw<T>(key));
+}
+
+export async function idbPutKvValue(key: string, value: unknown): Promise<void> {
+  if (!hasIndexedDB()) return;
+  await withDbLock('exclusive', () => idbPutKvRaw(key, value));
+}
+
 async function persistEncryptedVaultEntries(
   entries: SecretEntry[],
   passphrase: string
@@ -2156,6 +2168,8 @@ export async function clearIndexedDBStore(): Promise<void> {
             kv.delete(STORAGE_KEY);
             kv.delete(IDB_META_KEY);
             kv.delete(IDB_SECRETS_VAULT_KEY);
+            kv.delete(WHITEBOARD_STATE_KEY);
+            kv.delete(WHITEBOARD_SESSIONS_KEY);
             vaultEncrypted = false;
             vaultLocked = false;
             vaultSessionPassphrase = null;

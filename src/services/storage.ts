@@ -34,7 +34,7 @@ import {
   DEFAULT_STANDALONE_BOOKS,
   buildInitialThreads,
 } from '../core/seedData';
-import { findMatchingCssPreset, type CustomCssPreset } from '../core/cssPresets';
+import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { cloneSafeStringRecord, stripPrototypeKeys } from '../core/coreUtils';
 import { stripSecretsFromPayload } from '../core/stbl';
 import { isValidFontRef, sanitizeFontFamilyName } from '../core/fonts';
@@ -409,7 +409,7 @@ export function isLightTheme(theme: ThemeId, customCss?: string): boolean {
     return true;
   }
   if (theme === 'layout-default' && customCss) {
-    return Boolean(findMatchingCssPreset(customCss)?.defaultPalette.isLight);
+    return Boolean(findMatchingCssPresetMeta(customCss)?.defaultPalette.isLight);
   }
   return false;
 }
@@ -422,7 +422,7 @@ export function getThemeProseDefaults(theme: ThemeId, customCss?: string): {
   codeColor: string;
 } {
   const light = isLightTheme(theme, customCss);
-  const preset = customCss ? findMatchingCssPreset(customCss) : null;
+  const preset = customCss ? findMatchingCssPresetMeta(customCss) : null;
   if (preset?.defaultProseColors) {
     return { ...preset.defaultProseColors[light ? 'light' : 'dark'] };
   }

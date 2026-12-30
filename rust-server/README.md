@@ -1,4 +1,4 @@
-# Stable Standalone Rust Backend (`v0.7.0`)
+# Stable Standalone Rust Backend (`v0.1.0-beta`)
 
 A lightweight (~5 MB RAM) single-binary `axum` backend and static file server aligned with `server.ts`:
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stable-shell-v0.7.0';
+const CACHE_NAME = 'stable-shell-v0.1.0-beta';
 const FONT_CACHE_NAME = 'stable-fonts-v1';
 const MEDIA_CACHE_NAME = 'stable-media-v1';
 const META_CACHE_NAME = 'stable-meta-v1';

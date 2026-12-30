@@ -4435,16 +4435,36 @@ fn sanitize_vault_device_id(raw: &str) -> Option<String> {
     }
 }
 
+static VAULT_TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+async fn resolve_effective_vault_paths(
+    vault_dir: &Path,
+) -> Result<Option<(PathBuf, PathBuf, std::fs::Metadata)>, std::io::Error> {
+    let primary_snap = vault_dir.join("vault.stblsync");
+    let primary_meta = vault_dir.join("vault.meta.json");
+    match tokio::fs::metadata(&primary_snap).await {
+        Ok(stat) => return Ok(Some((primary_snap, primary_meta, stat))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let legacy_snap = vault_dir.join("sync-snapshot.stblsync");
+    let legacy_meta = vault_dir.join("sync-meta.json");
+    match tokio::fs::metadata(&legacy_snap).await {
+        Ok(stat) => Ok(Some((legacy_snap, legacy_meta, stat))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 async fn read_vault_meta(meta_path: &Path) -> Option<VaultMetaRecord> {
     let raw = tokio::fs::read_to_string(meta_path).await.ok()?;
     serde_json::from_str::<VaultMetaRecord>(&raw).ok()
 }
 
 async fn vault_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let snap_path = state.vault_dir.join("vault.stblsync");
-    let meta_path = state.vault_dir.join("vault.meta.json");
-    match tokio::fs::metadata(&snap_path).await {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Json(json!({
+    let _guard = state.vault_lock.lock().await;
+    match resolve_effective_vault_paths(&state.vault_dir).await {
+        Ok(None) => Json(json!({
             "exists": false,
             "sizeBytes": 0,
             "updatedAt": Value::Null,
@@ -4452,7 +4472,7 @@ async fn vault_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             "deviceId": Value::Null,
         }))
         .into_response(),
-        Ok(stat) if stat.is_file() => {
+        Ok(Some((_snap_path, meta_path, stat))) if stat.is_file() => {
             let meta = read_vault_meta(&meta_path).await;
             let mtime_ms = stat
                 .modified()
@@ -4460,11 +4480,16 @@ async fn vault_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
+            let revision = meta
+                .as_ref()
+                .map(|m| m.revision)
+                .filter(|r| *r >= 1)
+                .unwrap_or(1);
             Json(json!({
                 "exists": true,
                 "sizeBytes": stat.len(),
-                "updatedAt": meta.as_ref().map(|m| m.updated_at).unwrap_or(mtime_ms),
-                "revision": meta.as_ref().map(|m| m.revision).unwrap_or(1),
+                "updatedAt": meta.as_ref().map(|m| m.updated_at).filter(|u| *u > 0).unwrap_or(mtime_ms),
+                "revision": revision,
                 "deviceId": meta.and_then(|m| m.device_id),
             }))
             .into_response()
@@ -4487,16 +4512,23 @@ async fn vault_push(
     let _guard = state.vault_lock.lock().await;
     let snap_path = state.vault_dir.join("vault.stblsync");
     let meta_path = state.vault_dir.join("vault.meta.json");
-    let snap_exists = tokio::fs::metadata(&snap_path)
-        .await
-        .map(|m| m.is_file())
-        .unwrap_or(false);
-    let current = if snap_exists {
-        read_vault_meta(&meta_path).await
-    } else {
-        None
+    let effective = match resolve_effective_vault_paths(&state.vault_dir).await {
+        Ok(v) => v,
+        Err(_) => {
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to store encrypted vault snapshot.",
+            );
+        }
     };
-    let current_rev = current.as_ref().map(|m| m.revision).unwrap_or(0);
+    let current_rev = match &effective {
+        Some((_eff_snap, eff_meta, stat)) if stat.is_file() => read_vault_meta(eff_meta)
+            .await
+            .map(|m| m.revision)
+            .filter(|r| *r >= 1)
+            .unwrap_or(1),
+        _ => 0,
+    };
 
     if let Some(expected_raw) = headers
         .get("x-stable-vault-revision")
@@ -4538,9 +4570,16 @@ async fn vault_push(
     }
     let stamp = next_meta.updated_at;
     let pid = std::process::id();
-    let tmp_snap = state.vault_dir.join(format!("vault.stblsync.{pid}.{stamp}.tmp"));
-    let tmp_meta = state.vault_dir.join(format!("vault.meta.json.{pid}.{stamp}.tmp"));
-    let bak_snap = state.vault_dir.join(format!("vault.stblsync.{pid}.{stamp}.bak"));
+    let seq = VAULT_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_snap = state
+        .vault_dir
+        .join(format!("vault.stblsync.{pid}.{stamp}.{seq}.tmp"));
+    let tmp_meta = state
+        .vault_dir
+        .join(format!("vault.meta.json.{pid}.{stamp}.{seq}.tmp"));
+    let bak_snap = state
+        .vault_dir
+        .join(format!("vault.stblsync.{pid}.{stamp}.{seq}.bak"));
     let Ok(meta_json) = serde_json::to_string(&next_meta) else {
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -4557,14 +4596,20 @@ async fn vault_push(
             "Failed to store encrypted vault snapshot.",
         );
     }
-    let had_prev_snap = snap_path.exists();
-    if had_prev_snap {
-        let _ = tokio::fs::copy(&snap_path, &bak_snap).await;
+    let had_prev_snap = tokio::fs::metadata(&snap_path).await.is_ok();
+    if had_prev_snap && tokio::fs::copy(&snap_path, &bak_snap).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp_snap).await;
+        let _ = tokio::fs::remove_file(&tmp_meta).await;
+        let _ = tokio::fs::remove_file(&bak_snap).await;
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to store encrypted vault snapshot.",
+        );
     }
     if tokio::fs::rename(&tmp_snap, &snap_path).await.is_err()
         || tokio::fs::rename(&tmp_meta, &meta_path).await.is_err()
     {
-        if had_prev_snap && bak_snap.exists() {
+        if had_prev_snap && tokio::fs::metadata(&bak_snap).await.is_ok() {
             let _ = tokio::fs::rename(&bak_snap, &snap_path).await;
         }
         let _ = tokio::fs::remove_file(&tmp_snap).await;
@@ -4575,7 +4620,9 @@ async fn vault_push(
             "Failed to store encrypted vault snapshot.",
         );
     }
-    let _ = tokio::fs::remove_file(&bak_snap).await;
+    if had_prev_snap {
+        let _ = tokio::fs::remove_file(&bak_snap).await;
+    }
 
     Json(json!({
         "ok": true,
@@ -4588,13 +4635,12 @@ async fn vault_push(
 }
 
 async fn vault_pull(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let snap_path = state.vault_dir.join("vault.stblsync");
-    let meta_path = state.vault_dir.join("vault.meta.json");
-    let stat = match tokio::fs::metadata(&snap_path).await {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+    let _guard = state.vault_lock.lock().await;
+    let (snap_path, meta_path, stat) = match resolve_effective_vault_paths(&state.vault_dir).await {
+        Ok(None) => {
             return json_error(StatusCode::NOT_FOUND, "No encrypted vault snapshot found.");
         }
-        Ok(s) => s,
+        Ok(Some(v)) => v,
         Err(_) => {
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -4621,8 +4667,16 @@ async fn vault_pull(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let revision = meta.as_ref().map(|m| m.revision).unwrap_or(1);
-    let updated_at = meta.as_ref().map(|m| m.updated_at).unwrap_or(mtime_ms);
+    let revision = meta
+        .as_ref()
+        .map(|m| m.revision)
+        .filter(|r| *r >= 1)
+        .unwrap_or(1);
+    let updated_at = meta
+        .as_ref()
+        .map(|m| m.updated_at)
+        .filter(|u| *u > 0)
+        .unwrap_or(mtime_ms);
     let mut resp = (StatusCode::OK, bytes).into_response();
     let h = resp.headers_mut();
     h.insert(
@@ -6451,6 +6505,62 @@ mod tests {
             Some("1")
         );
         assert_eq!(pulled.bytes().await.unwrap().to_vec(), env_bytes);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(vault_dir);
+    }
+
+    #[tokio::test]
+    async fn vault_sync_reads_legacy_filenames_and_promotes_to_canonical_names() {
+        let state = make_test_state(true, true);
+        let vault_dir = state.vault_dir.clone();
+        std::fs::create_dir_all(&vault_dir).unwrap();
+        let mut legacy_env = vec![0x53, 0x53, 0x59, 0x4e, 0x01];
+        legacy_env.resize(72, 0x55);
+        std::fs::write(vault_dir.join("sync-snapshot.stblsync"), &legacy_env).unwrap();
+        std::fs::write(
+            vault_dir.join("sync-meta.json"),
+            r#"{"revision":4,"sizeBytes":72,"updatedAt":1700000000000,"deviceId":"legacy_dev"}"#,
+        )
+        .unwrap();
+
+        let app = build_app_router(state, ".");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let client = reqwest::Client::new();
+        let st: Value = client
+            .get(format!("http://{addr}/api/vault/status"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(st["exists"], true);
+        assert_eq!(st["revision"], 4);
+
+        let pushed: Value = client
+            .post(format!("http://{addr}/api/vault/push"))
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .header("x-stable-vault-revision", "4")
+            .body(legacy_env)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(pushed["revision"], 5);
+        assert!(vault_dir.join("vault.stblsync").exists());
+        assert!(vault_dir.join("vault.meta.json").exists());
 
         server.abort();
         let _ = std::fs::remove_dir_all(vault_dir);

@@ -46,7 +46,7 @@ const CLI_ARGS = process.argv.slice(2);
 const IS_PROD =
   !CLI_ARGS.includes('--dev') &&
   (CLI_ARGS.includes('--prod') || process.env.NODE_ENV === 'production');
-const APP_VERSION = '0.7.0';
+const APP_VERSION = '0.1.0-beta';
 const MAX_MESSAGES_COUNT = 2048;
 const MAX_ADDITIONAL_PARAMS_CHARS = 16_000;
 const MAX_ADDITIONAL_PARAMS_DEPTH = 6;
@@ -1291,10 +1291,14 @@ export async function createStableApp(options?: { prod?: boolean }) {
     next();
   }, (req, res, next) => {
     if (req.method === 'POST' && req.path === '/vault/push') {
+      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
       express.raw({ type: 'application/octet-stream', limit: '32mb' })(req, res, next);
       return;
     }
     if (req.method === 'POST' && req.path === '/audio/transcriptions') {
+      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
       express.json({ limit: '16mb' })(req, res, next);
       return;
     }
@@ -2945,8 +2949,11 @@ export async function createStableApp(options?: { prod?: boolean }) {
   const VAULT_BASE_DIR = path.resolve(
     (process.env.STABLE_VAULT_DIR || '').trim() || path.join(__dirname, '.stable-vault')
   );
-  const VAULT_SNAPSHOT_FILE = path.resolve(VAULT_BASE_DIR, 'sync-snapshot.stblsync');
-  const VAULT_META_FILE = path.resolve(VAULT_BASE_DIR, 'sync-meta.json');
+  // Standardize on Rust canonical names with read fallback to legacy Node names.
+  const VAULT_SNAPSHOT_FILE = path.resolve(VAULT_BASE_DIR, 'vault.stblsync');
+  const VAULT_META_FILE = path.resolve(VAULT_BASE_DIR, 'vault.meta.json');
+  const LEGACY_VAULT_SNAPSHOT_FILE = path.resolve(VAULT_BASE_DIR, 'sync-snapshot.stblsync');
+  const LEGACY_VAULT_META_FILE = path.resolve(VAULT_BASE_DIR, 'sync-meta.json');
   const assertVaultPath = (target: string) => {
     if (!target.startsWith(VAULT_BASE_DIR + path.sep)) {
       throw new Error('Vault path escaped base directory.');
@@ -2958,11 +2965,47 @@ export async function createStableApp(options?: { prod?: boolean }) {
     updatedAt: number;
     deviceId: string | null;
   }
-  const readVaultMeta = (): VaultMeta | null => {
+  interface EffectiveVaultPaths {
+    snapPath: string;
+    metaPath: string;
+    isLegacy: boolean;
+    stat: fs.Stats;
+  }
+  const statVaultFileIfExists = async (target: string): Promise<fs.Stats | null> => {
+    assertVaultPath(target);
     try {
-      assertVaultPath(VAULT_META_FILE);
-      if (!fs.existsSync(VAULT_META_FILE)) return null;
-      const raw = JSON.parse(fs.readFileSync(VAULT_META_FILE, 'utf8'));
+      return await fs.promises.stat(target);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      throw err;
+    }
+  };
+  const resolveEffectiveVaultPaths = async (): Promise<EffectiveVaultPaths | null> => {
+    const primaryStat = await statVaultFileIfExists(VAULT_SNAPSHOT_FILE);
+    if (primaryStat) {
+      return {
+        snapPath: VAULT_SNAPSHOT_FILE,
+        metaPath: VAULT_META_FILE,
+        isLegacy: false,
+        stat: primaryStat,
+      };
+    }
+    const legacyStat = await statVaultFileIfExists(LEGACY_VAULT_SNAPSHOT_FILE);
+    if (legacyStat) {
+      return {
+        snapPath: LEGACY_VAULT_SNAPSHOT_FILE,
+        metaPath: LEGACY_VAULT_META_FILE,
+        isLegacy: true,
+        stat: legacyStat,
+      };
+    }
+    return null;
+  };
+  const readVaultMeta = async (metaPath: string): Promise<VaultMeta | null> => {
+    try {
+      assertVaultPath(metaPath);
+      const rawText = await fs.promises.readFile(metaPath, 'utf8');
+      const raw = JSON.parse(rawText);
       const revision = Number(raw?.revision);
       const sizeBytes = Number(raw?.sizeBytes);
       const updatedAt = Number(raw?.updatedAt);
@@ -2981,35 +3024,57 @@ export async function createStableApp(options?: { prod?: boolean }) {
     if (buf.byteLength <= 48 || buf.byteLength > MAX_VAULT_BYTES) return false;
     return buf[0] === 0x53 && buf[1] === 0x53 && buf[2] === 0x59 && buf[3] === 0x4e && buf[4] === 1;
   };
-  let vaultWriteInFlight = false;
-
-  app.get('/api/vault/status', (_req, res) => {
+  // FIFO async mutex so status/pull never observe torn snapshot+metadata pairs during push.
+  let vaultQueueTail: Promise<void> = Promise.resolve();
+  let vaultTempSeq = 0;
+  const withVaultLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    let release!: () => void;
+    const prev = vaultQueueTail;
+    vaultQueueTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
     try {
-      assertVaultPath(VAULT_SNAPSHOT_FILE);
-      const exists = fs.existsSync(VAULT_SNAPSHOT_FILE);
-      const meta = exists ? readVaultMeta() : null;
-      if (!exists) {
-        res.json({ exists: false, sizeBytes: 0, updatedAt: null, revision: 0, deviceId: null });
-        return;
-      }
-      const stat = fs.statSync(VAULT_SNAPSHOT_FILE);
-      res.json({
-        exists: true,
-        sizeBytes: stat.size,
-        updatedAt: meta?.updatedAt || stat.mtimeMs,
-        revision: meta?.revision || 1,
-        deviceId: meta?.deviceId || null,
+      return await fn();
+    } finally {
+      release();
+    }
+  };
+  const unlinkQuietly = async (target: string): Promise<void> => {
+    try {
+      assertVaultPath(target);
+      await fs.promises.unlink(target);
+    } catch {
+      // Best-effort cleanup
+    }
+  };
+
+  app.get('/api/vault/status', async (_req, res) => {
+    try {
+      const payload = await withVaultLock(async () => {
+        const effective = await resolveEffectiveVaultPaths();
+        if (!effective) {
+          return { exists: false, sizeBytes: 0, updatedAt: null, revision: 0, deviceId: null };
+        }
+        if (!effective.stat.isFile()) {
+          throw new Error('Stored vault snapshot path is not a regular file.');
+        }
+        const meta = await readVaultMeta(effective.metaPath);
+        return {
+          exists: true,
+          sizeBytes: effective.stat.size,
+          updatedAt: meta?.updatedAt || effective.stat.mtimeMs,
+          revision: meta && meta.revision >= 1 ? meta.revision : 1,
+          deviceId: meta?.deviceId || null,
+        };
       });
+      res.json(payload);
     } catch {
       res.status(500).json({ error: 'Failed to read vault status.' });
     }
   });
 
-  app.post('/api/vault/push', (req, res) => {
-    if (vaultWriteInFlight) {
-      res.status(409).json({ error: 'Another vault sync write is currently in progress.' });
-      return;
-    }
+  app.post('/api/vault/push', async (req, res) => {
     const body = req.body;
     if (!Buffer.isBuffer(body) || !isValidSsynEnvelope(body)) {
       res.status(400).json({
@@ -3017,98 +3082,127 @@ export async function createStableApp(options?: { prod?: boolean }) {
       });
       return;
     }
-    vaultWriteInFlight = true;
     try {
-      assertVaultPath(VAULT_SNAPSHOT_FILE);
-      assertVaultPath(VAULT_META_FILE);
-      const current = fs.existsSync(VAULT_SNAPSHOT_FILE) ? readVaultMeta() : null;
-      const currentRev = current?.revision ?? 0;
-      const expectedHeader = String(req.headers['x-stable-vault-revision'] || '').trim();
-      if (expectedHeader !== '') {
-        const expectedRev = Number(expectedHeader);
-        if (!Number.isSafeInteger(expectedRev) || expectedRev !== currentRev) {
-          res.status(409).json({
-            error: 'Vault revision conflict — pull the latest snapshot before pushing.',
-            currentRevision: currentRev,
-          });
-          return;
+      const result = await withVaultLock(async () => {
+        assertVaultPath(VAULT_SNAPSHOT_FILE);
+        assertVaultPath(VAULT_META_FILE);
+        const effective = await resolveEffectiveVaultPaths();
+        const current = effective ? await readVaultMeta(effective.metaPath) : null;
+        // Match status/pull fallback: an existing snapshot with missing/corrupt meta is revision 1.
+        const currentRev = effective ? (current && current.revision >= 1 ? current.revision : 1) : 0;
+        const expectedHeader = String(req.headers['x-stable-vault-revision'] || '').trim();
+        if (expectedHeader !== '') {
+          const expectedRev = Number(expectedHeader);
+          if (!Number.isSafeInteger(expectedRev) || expectedRev !== currentRev) {
+            return {
+              kind: 'conflict' as const,
+              currentRevision: currentRev,
+            };
+          }
         }
-      }
-      const rawDevice = String(req.headers['x-stable-vault-device'] || '').trim();
-      const deviceId = /^[a-zA-Z0-9_-]{4,64}$/.test(rawDevice) ? rawDevice : null;
-      const nextMeta: VaultMeta = {
-        revision: currentRev + 1,
-        sizeBytes: body.byteLength,
-        updatedAt: Date.now(),
-        deviceId,
-      };
-      fs.mkdirSync(VAULT_BASE_DIR, { recursive: true });
-      const tmpSnap = `${VAULT_SNAPSHOT_FILE}.${process.pid}.${Date.now()}.tmp`;
-      const tmpMeta = `${VAULT_META_FILE}.${process.pid}.${Date.now()}.tmp`;
-      const bakSnap = `${VAULT_SNAPSHOT_FILE}.${process.pid}.${Date.now()}.bak`;
-      assertVaultPath(tmpSnap);
-      assertVaultPath(tmpMeta);
-      assertVaultPath(bakSnap);
-      fs.writeFileSync(tmpSnap, body);
-      fs.writeFileSync(tmpMeta, JSON.stringify(nextMeta), 'utf8');
-      const hadPrevSnap = fs.existsSync(VAULT_SNAPSHOT_FILE);
-      if (hadPrevSnap) {
-        fs.copyFileSync(VAULT_SNAPSHOT_FILE, bakSnap);
-      }
-      try {
-        fs.renameSync(tmpSnap, VAULT_SNAPSHOT_FILE);
-        fs.renameSync(tmpMeta, VAULT_META_FILE);
-      } catch (renameErr) {
-        if (hadPrevSnap && fs.existsSync(bakSnap)) {
+        const rawDevice = String(req.headers['x-stable-vault-device'] || '').trim();
+        const deviceId = /^[a-zA-Z0-9_-]{4,64}$/.test(rawDevice) ? rawDevice : null;
+        const nextMeta: VaultMeta = {
+          revision: currentRev + 1,
+          sizeBytes: body.byteLength,
+          updatedAt: Date.now(),
+          deviceId,
+        };
+        await fs.promises.mkdir(VAULT_BASE_DIR, { recursive: true });
+        vaultTempSeq += 1;
+        const nonce = `${process.pid}.${nextMeta.updatedAt}.${vaultTempSeq}.${crypto.randomBytes(4).toString('hex')}`;
+        const tmpSnap = `${VAULT_SNAPSHOT_FILE}.${nonce}.tmp`;
+        const tmpMeta = `${VAULT_META_FILE}.${nonce}.tmp`;
+        const bakSnap = `${VAULT_SNAPSHOT_FILE}.${nonce}.bak`;
+        assertVaultPath(tmpSnap);
+        assertVaultPath(tmpMeta);
+        assertVaultPath(bakSnap);
+        try {
+          await fs.promises.writeFile(tmpSnap, body);
+          await fs.promises.writeFile(tmpMeta, JSON.stringify(nextMeta), 'utf8');
+        } catch (writeErr) {
+          await unlinkQuietly(tmpSnap);
+          await unlinkQuietly(tmpMeta);
+          throw writeErr;
+        }
+        const hadPrevPrimary = (await statVaultFileIfExists(VAULT_SNAPSHOT_FILE)) !== null;
+        if (hadPrevPrimary) {
           try {
-            fs.renameSync(bakSnap, VAULT_SNAPSHOT_FILE);
-          } catch {
-            // Best-effort rollback
+            await fs.promises.copyFile(VAULT_SNAPSHOT_FILE, bakSnap);
+          } catch (bakErr) {
+            await unlinkQuietly(tmpSnap);
+            await unlinkQuietly(tmpMeta);
+            await unlinkQuietly(bakSnap);
+            throw bakErr;
           }
         }
         try {
-          if (fs.existsSync(tmpSnap)) fs.unlinkSync(tmpSnap);
-          if (fs.existsSync(tmpMeta)) fs.unlinkSync(tmpMeta);
-        } catch {
-          // Best-effort cleanup
-        }
-        throw renameErr;
-      } finally {
-        if (fs.existsSync(bakSnap)) {
-          try {
-            fs.unlinkSync(bakSnap);
-          } catch {
-            // Best-effort cleanup
+          await fs.promises.rename(tmpSnap, VAULT_SNAPSHOT_FILE);
+          await fs.promises.rename(tmpMeta, VAULT_META_FILE);
+        } catch (renameErr) {
+          if (hadPrevPrimary && (await statVaultFileIfExists(bakSnap)) !== null) {
+            try {
+              await fs.promises.rename(bakSnap, VAULT_SNAPSHOT_FILE);
+            } catch {
+              // Best-effort rollback
+            }
+          }
+          await unlinkQuietly(tmpSnap);
+          await unlinkQuietly(tmpMeta);
+          throw renameErr;
+        } finally {
+          if (hadPrevPrimary) {
+            await unlinkQuietly(bakSnap);
           }
         }
+        return { kind: 'ok' as const, meta: nextMeta };
+      });
+      if (result.kind === 'conflict') {
+        res.status(409).json({
+          error: 'Vault revision conflict — pull the latest snapshot before pushing.',
+          currentRevision: result.currentRevision,
+        });
+        return;
       }
-      res.json({ ok: true, ...nextMeta });
+      res.json({ ok: true, ...result.meta });
     } catch {
       res.status(500).json({ error: 'Failed to store encrypted vault snapshot.' });
-    } finally {
-      vaultWriteInFlight = false;
     }
   });
 
-  app.get('/api/vault/pull', (_req, res) => {
+  app.get('/api/vault/pull', async (_req, res) => {
     try {
-      assertVaultPath(VAULT_SNAPSHOT_FILE);
-      if (!fs.existsSync(VAULT_SNAPSHOT_FILE)) {
+      const result = await withVaultLock(async () => {
+        const effective = await resolveEffectiveVaultPaths();
+        if (!effective) {
+          return { kind: 'not_found' as const };
+        }
+        if (!effective.stat.isFile() || effective.stat.size > MAX_VAULT_BYTES) {
+          return { kind: 'invalid' as const };
+        }
+        const meta = await readVaultMeta(effective.metaPath);
+        const data = await fs.promises.readFile(effective.snapPath);
+        return {
+          kind: 'ok' as const,
+          data,
+          revision: meta && meta.revision >= 1 ? meta.revision : 1,
+          updatedAt: meta?.updatedAt || effective.stat.mtimeMs,
+          deviceId: meta?.deviceId || null,
+        };
+      });
+      if (result.kind === 'not_found') {
         res.status(404).json({ error: 'No encrypted vault snapshot found.' });
         return;
       }
-      const stat = fs.statSync(VAULT_SNAPSHOT_FILE);
-      if (!stat.isFile() || stat.size > MAX_VAULT_BYTES) {
+      if (result.kind === 'invalid') {
         res.status(500).json({ error: 'Stored vault snapshot is invalid.' });
         return;
       }
-      const meta = readVaultMeta();
       res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('X-Stable-Vault-Revision', String(meta?.revision ?? 1));
-      res.setHeader('X-Stable-Vault-Updated-At', String(meta?.updatedAt ?? stat.mtimeMs));
-      if (meta?.deviceId) res.setHeader('X-Stable-Vault-Device', meta.deviceId);
-      const data = fs.readFileSync(VAULT_SNAPSHOT_FILE);
-      res.status(200).send(data);
+      res.setHeader('X-Stable-Vault-Revision', String(result.revision));
+      res.setHeader('X-Stable-Vault-Updated-At', String(result.updatedAt));
+      if (result.deviceId) res.setHeader('X-Stable-Vault-Device', result.deviceId);
+      res.status(200).send(result.data);
     } catch {
       res.status(500).json({ error: 'Failed to read encrypted vault snapshot.' });
     }

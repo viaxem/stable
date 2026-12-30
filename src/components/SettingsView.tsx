@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import type { AvatarPlacement, AvatarShape, CustomFontEntry, ThemeId, UserSettings } from '../types/sable';
 import { BUILTIN_FONTS, detectFontFormat } from '../core/fonts';
-import { findMatchingCssPreset, type CustomCssPreset } from '../core/cssPresets';
+import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { deferredDownload } from '../core/media';
 import { formatByteSize, storeBlobAsAsset } from '../services/assetStore';
 import { normalizeHexColor } from '../core/prose';
@@ -64,7 +64,7 @@ const ThemePickerModal = lazy(() =>
   import('./ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
 );
 
-export const APP_VERSION = 'v0.7.0';
+export const APP_VERSION = 'v0.1.0-beta';
 
 interface SettingsViewProps {
   store: SableStoreState;
@@ -453,7 +453,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onNotify(`Downloaded ${filename}`);
   };
 
-  const activeLayoutPreset = findMatchingCssPreset(settings.customCss || '');
+  const activeLayoutPreset = findMatchingCssPresetMeta(settings.customCss || '');
   const currentTheme = THEME_OPTIONS.find((t) => t.id === settings.theme) ?? THEME_OPTIONS[2];
   const appearanceSwatches =
     currentTheme.id === 'layout-default' && activeLayoutPreset
@@ -1287,7 +1287,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span>
                     Active layout:{' '}
                     <strong className="font-semibold text-[var(--text-primary)]">
-                      {findMatchingCssPreset(draft.customCss || '')?.label ?? 'Custom CSS'}
+                      {findMatchingCssPresetMeta(draft.customCss || '')?.label ?? 'Custom CSS'}
                     </strong>
                   </span>
                   <button

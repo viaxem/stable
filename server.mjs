@@ -510,7 +510,7 @@ var DEFAULT_HOST = "0.0.0.0";
 var HOST = (process.env.HOST || DEFAULT_HOST).trim() || DEFAULT_HOST;
 var CLI_ARGS = process.argv.slice(2);
 var IS_PROD = !CLI_ARGS.includes("--dev") && (CLI_ARGS.includes("--prod") || process.env.NODE_ENV === "production");
-var APP_VERSION = "0.7.0";
+var APP_VERSION = "0.1.0-beta";
 var MAX_MESSAGES_COUNT = 2048;
 var MAX_ADDITIONAL_PARAMS_CHARS = 16e3;
 var MAX_ADDITIONAL_PARAMS_DEPTH = 6;

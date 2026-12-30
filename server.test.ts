@@ -44,7 +44,7 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     }
   });
 
-  it('GET /api/health returns ok, version 0.7.0, and microphone=(self) policy', async () => {
+  it('GET /api/health returns ok, version 0.1.0-beta, and microphone=(self) policy', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
@@ -52,7 +52,7 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.match(String(res.headers.get('permissions-policy') || ''), /microphone=\(self\)/);
     const body = (await res.json()) as { ok: boolean; version: string };
     assert.equal(body.ok, true);
-    assert.equal(body.version, '0.7.0');
+    assert.equal(body.version, '0.1.0-beta');
   });
 
   it('GET /api/rust-blueprint returns Cargo.toml and main.rs strings', async () => {
@@ -199,6 +199,95 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.equal(pullRes.headers.get('x-stable-vault-device'), 'dev_test1234');
     const pulledBytes = new Uint8Array(await pullRes.arrayBuffer());
     assert.deepEqual(pulledBytes, sampleEnvelope);
+
+    // Must write using Rust canonical filenames
+    assert.ok(fs.existsSync(path.join(tempVaultDir, 'vault.stblsync')));
+    assert.ok(fs.existsSync(path.join(tempVaultDir, 'vault.meta.json')));
+  });
+
+  it('reads legacy vault filenames, aligns missing-meta revisions, and serializes concurrent reads/writes', async () => {
+    const primarySnap = path.join(tempVaultDir, 'vault.stblsync');
+    const primaryMeta = path.join(tempVaultDir, 'vault.meta.json');
+    const legacySnap = path.join(tempVaultDir, 'sync-snapshot.stblsync');
+    const legacyMeta = path.join(tempVaultDir, 'sync-meta.json');
+    for (const f of [primarySnap, primaryMeta, legacySnap, legacyMeta]) {
+      if (fs.existsSync(f)) fs.unlinkSync(f);
+    }
+
+    const legacyEnv = new Uint8Array(64);
+    legacyEnv.set([0x53, 0x53, 0x59, 0x4e, 1], 0);
+    legacyEnv.fill(0xcd, 5);
+    fs.writeFileSync(legacySnap, legacyEnv);
+    fs.writeFileSync(
+      legacyMeta,
+      JSON.stringify({ revision: 5, sizeBytes: legacyEnv.byteLength, updatedAt: 1700000000000, deviceId: 'legacy_dev1' })
+    );
+
+    const statusLegacy = (await (await fetch(`${baseUrl}/api/vault/status`)).json()) as {
+      exists: boolean;
+      revision: number;
+      deviceId: string | null;
+    };
+    assert.equal(statusLegacy.exists, true);
+    assert.equal(statusLegacy.revision, 5);
+    assert.equal(statusLegacy.deviceId, 'legacy_dev1');
+
+    // Stale push against legacy revision 5 must conflict with currentRevision: 5
+    const conflictLegacy = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Stable-Vault-Revision': '4' },
+      body: legacyEnv,
+    });
+    assert.equal(conflictLegacy.status, 409);
+    const conflictBody = (await conflictLegacy.json()) as { currentRevision: number };
+    assert.equal(conflictBody.currentRevision, 5);
+
+    // Pushing with expected revision 5 writes primary vault.stblsync at revision 6
+    const push6 = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Stable-Vault-Revision': '5' },
+      body: legacyEnv,
+    });
+    assert.equal(push6.status, 200);
+    assert.equal(((await push6.json()) as { revision: number }).revision, 6);
+    assert.ok(fs.existsSync(primarySnap));
+    assert.ok(fs.existsSync(primaryMeta));
+
+    // Missing meta with existing primary snapshot defaults to revision 1 everywhere (next push -> 2)
+    fs.unlinkSync(primaryMeta);
+    const noMetaStatus = (await (await fetch(`${baseUrl}/api/vault/status`)).json()) as { revision: number };
+    assert.equal(noMetaStatus.revision, 1);
+    const noMetaConflict = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Stable-Vault-Revision': '0' },
+      body: legacyEnv,
+    });
+    assert.equal(noMetaConflict.status, 409);
+    const noMetaPush = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Stable-Vault-Revision': '1' },
+      body: legacyEnv,
+    });
+    assert.equal(noMetaPush.status, 200);
+    assert.equal(((await noMetaPush.json()) as { revision: number }).revision, 2);
+
+    // Concurrent status/pull/push serialize cleanly without bogus busy errors
+    const nextEnv = new Uint8Array(64);
+    nextEnv.set([0x53, 0x53, 0x59, 0x4e, 1], 0);
+    nextEnv.fill(0xef, 5);
+    const [rStatus, rPull, rPush] = await Promise.all([
+      fetch(`${baseUrl}/api/vault/status`),
+      fetch(`${baseUrl}/api/vault/pull`),
+      fetch(`${baseUrl}/api/vault/push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Stable-Vault-Revision': '2' },
+        body: nextEnv,
+      }),
+    ]);
+    assert.equal(rStatus.status, 200);
+    assert.equal(rPull.status, 200);
+    assert.equal(rPush.status, 200);
+    assert.equal(((await rPush.json()) as { revision: number }).revision, 3);
   });
 
   it('serves precompressed .br/.gz sidecars with proper headers and excludes sw.js', async () => {

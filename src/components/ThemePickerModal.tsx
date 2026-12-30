@@ -1,12 +1,15 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, Palette, SlidersHorizontal, X } from 'lucide-react';
 import type { ThemeId } from '../types/sable';
 import { THEME_FAMILIES, isLightTheme } from '../services/storage';
 import {
-  CUSTOM_CSS_PRESETS,
-  findMatchingCssPreset,
+  CUSTOM_CSS_PRESET_META,
+  findMatchingCssPresetMeta,
+  loadCssPresetBody,
   type CustomCssPreset,
-} from '../core/cssPresets';
+  type CustomCssPresetId,
+  type CustomCssPresetMeta,
+} from '../core/cssPresetMeta';
 import { BUILTIN_FONTS } from '../core/fonts';
 import { BetaLabel } from './BetaLabel';
 
@@ -18,7 +21,7 @@ interface ThemePickerModalProps {
   onClose: () => void;
 }
 
-const LayoutMiniPreview: React.FC<{ kind: CustomCssPreset['previewKind'] }> = ({ kind }) => {
+const LayoutMiniPreview: React.FC<{ kind: CustomCssPresetMeta['previewKind'] }> = ({ kind }) => {
   switch (kind) {
     case 'bubbles':
       return (
@@ -356,8 +359,10 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   onSelectLayout,
   onClose,
 }) => {
-  const activeLayout = findMatchingCssPreset(currentCustomCss);
+  const activeLayout = findMatchingCssPresetMeta(currentCustomCss);
   const isCustomModified = Boolean(currentCustomCss.trim()) && !activeLayout;
+  const selectSeqRef = useRef(0);
+  const [loadingLayoutId, setLoadingLayoutId] = useState<CustomCssPresetId | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -366,16 +371,43 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      selectSeqRef.current += 1;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [onClose]);
 
-  const messengerPresets = CUSTOM_CSS_PRESETS.filter((p) => p.isAppClone);
-  const classicPresets = CUSTOM_CSS_PRESETS.filter((p) => !p.isAppClone);
+  const handleSelectLayout = (meta: CustomCssPresetMeta) => {
+    const reqId = ++selectSeqRef.current;
+    const { length: _len, hashA: _a, hashB: _b, ...base } = meta;
+    if (meta.id === 'studio-classic') {
+      setLoadingLayoutId(null);
+      onSelectLayout({ ...base, css: '' });
+      return;
+    }
+    setLoadingLayoutId(meta.id);
+    void loadCssPresetBody(meta.id)
+      .then((css) => {
+        if (selectSeqRef.current !== reqId) return;
+        setLoadingLayoutId(null);
+        onSelectLayout({ ...base, css });
+      })
+      .catch(() => {
+        if (selectSeqRef.current !== reqId) return;
+        setLoadingLayoutId(null);
+      });
+  };
+
+  const messengerPresets = CUSTOM_CSS_PRESET_META.filter((p) => p.isAppClone);
+  const classicPresets = CUSTOM_CSS_PRESET_META.filter((p) => !p.isAppClone);
 
   const fontLabelById = new Map(BUILTIN_FONTS.map((f) => [f.id, f.label]));
 
-  const renderLayoutCardMeta = (preset: CustomCssPreset) => {
-    const useLight = isLightTheme(currentTheme, preset.css);
+  const renderLayoutCardMeta = (preset: CustomCssPresetMeta) => {
+    const useLight =
+      currentTheme === 'layout-default'
+        ? Boolean(preset.defaultPalette.isLight)
+        : isLightTheme(currentTheme);
     const prose = preset.defaultProseColors[useLight ? 'light' : 'dark'];
     const fontLabel = fontLabelById.get(preset.defaultFontId) ?? preset.defaultFontId;
     return (
@@ -567,13 +599,15 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {messengerPresets.map((preset) => {
                 const selected = activeLayout?.id === preset.id;
+                const loading = loadingLayoutId === preset.id;
                 return (
                   <button
                     key={preset.id}
                     type="button"
                     data-testid={`layout-option-${preset.id}`}
                     aria-pressed={selected}
-                    onClick={() => onSelectLayout(preset)}
+                    aria-busy={loading}
+                    onClick={() => handleSelectLayout(preset)}
                     className={`stable-picker-card rounded-xl border p-2.5 text-left transition-colors flex flex-col gap-2 ${
                       selected
                         ? 'border-[var(--accent)] bg-[var(--bg-active)]'
@@ -622,13 +656,15 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {classicPresets.map((preset) => {
                 const selected = activeLayout?.id === preset.id;
+                const loading = loadingLayoutId === preset.id;
                 return (
                   <button
                     key={preset.id}
                     type="button"
                     data-testid={`layout-option-${preset.id}`}
                     aria-pressed={selected}
-                    onClick={() => onSelectLayout(preset)}
+                    aria-busy={loading}
+                    onClick={() => handleSelectLayout(preset)}
                     className={`stable-picker-card rounded-xl border p-2.5 text-left transition-colors flex flex-col gap-2 ${
                       selected
                         ? 'border-[var(--accent)] bg-[var(--bg-active)]'

@@ -1,4 +1,4 @@
-# Stable `v0.7.0`
+# Stable `v0.1.0-beta`
 
 A fast, local-first roleplay and LLM studio PWA built with React 19, Vite, Tailwind CSS v4, and a hardened Express proxy (`server.ts`), with an optional standalone Rust/Axum server in `rust-server/`.
 

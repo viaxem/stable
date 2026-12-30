@@ -70,6 +70,8 @@ import {
   DEFAULT_PROMPT_MANAGER,
 } from './core/seedData';
 import {
+  WHITEBOARD_SESSIONS_KEY,
+  WHITEBOARD_STATE_KEY,
   clearIndexedDBStore,
   closeSableDB,
   getSecretVaultStatus,
@@ -150,7 +152,7 @@ import type {
 import { CharactersView } from './components/CharactersView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { executeSlashPipeline, parseSlashPipeline } from './core/slashCommands';
-import { findMatchingCssPreset } from './core/cssPresets';
+import { findMatchingCssPresetMeta } from './core/cssPresetMeta';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
@@ -285,7 +287,7 @@ export default function App() {
   const persistTimerRef = useRef<number | null>(null);
 
   const activeLayoutPreset = useMemo(
-    () => findMatchingCssPreset(store.settings.customCss || ''),
+    () => findMatchingCssPresetMeta(store.settings.customCss || ''),
     [store.settings.customCss]
   );
 
@@ -3169,6 +3171,12 @@ export default function App() {
     }
     idbReadFailedRef.current = false;
     clearAllComposerDrafts();
+    try {
+      localStorage.removeItem(WHITEBOARD_STATE_KEY);
+      localStorage.removeItem(WHITEBOARD_SESSIONS_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     clearAssetCache();
     workerEvictThreadSlab();
     void clearAllOfflineCaches();

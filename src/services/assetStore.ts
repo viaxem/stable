@@ -22,12 +22,106 @@ import {
 
 export { ASSET_REF_PREFIX };
 
+export const MAX_UNPINNED_ASSET_URLS = 128;
+
 const assetUrlCache = new Map<string, string>();
+const assetRefCounts = new Map<string, number>();
+const pinnedAssetIds = new Set<string>();
 const inFlightAssetLoads = new Map<string, Promise<string>>();
 const missingAssetIds = new Set<string>();
 const listeners = new Set<() => void>();
 let cacheVersion = 0;
 let assetCacheEpoch = 0;
+
+function touchLru(id: string): string | undefined {
+  const existing = assetUrlCache.get(id);
+  if (existing === undefined) return undefined;
+  // Promote to MRU tail without bumping cacheVersion to avoid re-render storms.
+  assetUrlCache.delete(id);
+  assetUrlCache.set(id, existing);
+  return existing;
+}
+
+function isProtectedAsset(id: string): boolean {
+  return (assetRefCounts.get(id) ?? 0) > 0 || pinnedAssetIds.has(id);
+}
+
+function evictOverflowAssetUrls(): number {
+  let unpinnedCount = 0;
+  for (const id of assetUrlCache.keys()) {
+    if (!isProtectedAsset(id)) unpinnedCount += 1;
+  }
+  if (unpinnedCount <= MAX_UNPINNED_ASSET_URLS) return 0;
+
+  let evicted = 0;
+  for (const [id, url] of assetUrlCache.entries()) {
+    if (unpinnedCount <= MAX_UNPINNED_ASSET_URLS) break;
+    if (isProtectedAsset(id)) continue;
+    assetUrlCache.delete(id);
+    unpinnedCount -= 1;
+    evicted += 1;
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(url);
+    }
+  }
+  return evicted;
+}
+
+export function retainAssetUrl(id: string): void {
+  if (!id) return;
+  assetRefCounts.set(id, (assetRefCounts.get(id) ?? 0) + 1);
+  touchLru(id);
+}
+
+export function releaseAssetUrl(id: string): void {
+  if (!id) return;
+  const next = (assetRefCounts.get(id) ?? 0) - 1;
+  if (next <= 0) {
+    assetRefCounts.delete(id);
+  } else {
+    assetRefCounts.set(id, next);
+  }
+  evictOverflowAssetUrls();
+}
+
+export function syncPinnedFontAssetIds(fonts: CustomFontEntry[]): void {
+  const nextPinned = new Set<string>();
+  for (const font of fonts) {
+    if (font.dataUrl && isAssetRef(font.dataUrl)) {
+      const id = extractAssetId(font.dataUrl);
+      if (id) nextPinned.add(id);
+    }
+  }
+  let changed = nextPinned.size !== pinnedAssetIds.size;
+  if (!changed) {
+    for (const id of nextPinned) {
+      if (!pinnedAssetIds.has(id)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (!changed) return;
+  pinnedAssetIds.clear();
+  for (const id of nextPinned) {
+    pinnedAssetIds.add(id);
+  }
+  evictOverflowAssetUrls();
+}
+
+export function getAssetCacheStats(): {
+  cachedCount: number;
+  refCountedIds: number;
+  pinnedCount: number;
+  maxUnpinned: number;
+} {
+  return {
+    cachedCount: assetUrlCache.size,
+    refCountedIds: assetRefCounts.size,
+    pinnedCount: pinnedAssetIds.size,
+    maxUnpinned: MAX_UNPINNED_ASSET_URLS,
+  };
+}
 
 function notifyCacheChange(): void {
   cacheVersion += 1;
@@ -61,13 +155,14 @@ export function makeAssetRef(id: string): string {
 
 export function registerAssetBlobUrl(id: string, blob: Blob): string {
   missingAssetIds.delete(id);
-  const existing = assetUrlCache.get(id);
+  const existing = touchLru(id);
   if (existing) return existing;
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     return '';
   }
   const url = URL.createObjectURL(blob);
   assetUrlCache.set(id, url);
+  evictOverflowAssetUrls();
   notifyCacheChange();
   return url;
 }
@@ -80,7 +175,7 @@ export function requestAssetUrl(idOrRef: string): Promise<string> {
   if (!idOrRef) return Promise.resolve('');
   const id = isAssetRef(idOrRef) ? extractAssetId(idOrRef) : idOrRef;
   if (!id) return Promise.resolve('');
-  const cached = assetUrlCache.get(id);
+  const cached = touchLru(id);
   if (cached) return Promise.resolve(cached);
   if (missingAssetIds.has(id) || !hasIndexedDB()) return Promise.resolve('');
 
@@ -114,6 +209,7 @@ export function requestAssetUrl(idOrRef: string): Promise<string> {
 }
 
 export async function ensureAssetUrlsForFonts(fonts: CustomFontEntry[]): Promise<void> {
+  syncPinnedFontAssetIds(fonts);
   if (!hasIndexedDB() || fonts.length === 0) return;
   const tasks: Array<Promise<string>> = [];
   for (const font of fonts) {
@@ -130,14 +226,21 @@ export function resolveAssetUrl(src?: string | null): string {
   if (!src) return '';
   if (!isAssetRef(src)) return src;
   const id = extractAssetId(src);
-  return assetUrlCache.get(id) ?? '';
+  return touchLru(id) ?? '';
 }
 
 export function useResolvedAssetUrl(src?: string | null): string {
   useSyncExternalStore(subscribeAssetCache, getAssetCacheVersion, getAssetCacheVersion);
   const isRef = Boolean(src && isAssetRef(src));
   const id = isRef && src ? extractAssetId(src) : '';
-  const cached = id ? assetUrlCache.get(id) : undefined;
+  const cached = id ? touchLru(id) : undefined;
+  useEffect(() => {
+    if (!id) return;
+    retainAssetUrl(id);
+    return () => {
+      releaseAssetUrl(id);
+    };
+  }, [id]);
   useEffect(() => {
     if (!id || cached) return;
     if (!missingAssetIds.has(id) && !inFlightAssetLoads.has(id) && hasIndexedDB()) {
@@ -158,6 +261,8 @@ export function clearAssetCache(): void {
   assetCacheEpoch += 1;
   inFlightAssetLoads.clear();
   missingAssetIds.clear();
+  assetRefCounts.clear();
+  pinnedAssetIds.clear();
   if (assetUrlCache.size > 0) {
     assetUrlCache.clear();
     notifyCacheChange();
@@ -287,6 +392,7 @@ export async function warmAssetCache(): Promise<void> {
     const records = await idbGetAllAssets();
     let added = false;
     for (const rec of records) {
+      if (assetUrlCache.size >= MAX_UNPINNED_ASSET_URLS + pinnedAssetIds.size) break;
       if (!rec?.id || !(rec.blob instanceof Blob)) continue;
       if (!assetUrlCache.has(rec.id)) {
         if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -295,7 +401,10 @@ export async function warmAssetCache(): Promise<void> {
         }
       }
     }
-    if (added) notifyCacheChange();
+    if (added) {
+      evictOverflowAssetUrls();
+      notifyCacheChange();
+    }
   } catch {
     // Ignore warm errors; UI falls back gracefully
   }

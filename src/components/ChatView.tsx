@@ -100,7 +100,7 @@ import {
   GLOBAL_DEFAULT_BOOK_ID,
   normalizeChatLorebookMode,
 } from '../core/lorebook';
-import { findMatchingCssPreset } from '../core/cssPresets';
+import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
 import { resolveAssetToDataUrl, storeBlobAsAsset } from '../services/assetStore';
@@ -438,7 +438,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [searchWholeWord, setSearchWholeWord] = useState(false);
   const [searchIdx, setSearchIdx] = useState(0);
   const activeLayoutPreset = useMemo(
-    () => findMatchingCssPreset(settings.customCss || ''),
+    () => findMatchingCssPresetMeta(settings.customCss || ''),
     [settings.customCss]
   );
   const activeLayoutId = activeLayoutPreset?.id ?? '';
@@ -568,6 +568,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [digestBusy, setDigestBusy] = useState(false);
   const [lorebookInfoOpen, setLorebookInfoOpen] = useState(false);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const speakingMsgIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    speakingMsgIdRef.current = speakingMsgId;
+  }, [speakingMsgId]);
   const [isRecordingMic, setIsRecordingMic] = useState(false);
   const [isTranscribingMic, setIsTranscribingMic] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -944,8 +948,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const handleToggleSpeak = useCallback(
     (msgId: string, text: string) => {
-      if (speakingMsgId === msgId) {
+      if (speakingMsgIdRef.current === msgId) {
         stopAllSpeech();
+        speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         return;
       }
@@ -1015,7 +1020,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       settings.ttsModel,
       settings.ttsProvider,
       settings.ttsVoice,
-      speakingMsgId,
     ]
   );
 

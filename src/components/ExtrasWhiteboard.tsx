@@ -26,6 +26,13 @@ import {
 } from 'lucide-react';
 import { PortalMenu } from './PortalMenu';
 import { SegmentedToggle } from './SegmentedToggle';
+import {
+  WHITEBOARD_SESSIONS_KEY,
+  WHITEBOARD_STATE_KEY,
+  hasIndexedDB,
+  idbGetKvValue,
+  idbPutKvValue,
+} from '../services/idbStore';
 
 type StrokeStyle = 'solid' | 'marker' | 'highlighter' | 'dashed';
 type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow';
@@ -98,8 +105,8 @@ interface SavedWhiteboardSession {
   isAutosave?: boolean;
 }
 
-const STORAGE_KEY = 'stable_extras_whiteboard_v1';
-const SESSIONS_KEY = 'stable_extras_whiteboard_sessions_v1';
+const STORAGE_KEY = WHITEBOARD_STATE_KEY;
+const SESSIONS_KEY = WHITEBOARD_SESSIONS_KEY;
 const MAX_STROKES = 450;
 const MAX_NOTES = 50;
 const MAX_LABELS = 60;
@@ -216,88 +223,161 @@ function sanitizeLabel(raw: unknown): TextLabelItem | null {
   };
 }
 
-function loadState(): WhiteboardState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<WhiteboardState>;
-      return {
-        strokes: Array.isArray(parsed.strokes)
-          ? parsed.strokes.map(sanitizeStroke).filter((x): x is Stroke => Boolean(x)).slice(-MAX_STROKES)
-          : [],
-        notes: Array.isArray(parsed.notes)
-          ? parsed.notes.map(sanitizeNote).filter((x): x is NoteItem => Boolean(x)).slice(-MAX_NOTES)
-          : [],
-        labels: Array.isArray(parsed.labels)
-          ? parsed.labels.map(sanitizeLabel).filter((x): x is TextLabelItem => Boolean(x)).slice(-MAX_LABELS)
-          : [],
-        bgMode: normalizeBgMode(parsed.bgMode),
-        camX: typeof parsed.camX === 'number' && Number.isFinite(parsed.camX) ? parsed.camX : 0,
-        camY: typeof parsed.camY === 'number' && Number.isFinite(parsed.camY) ? parsed.camY : 0,
-        zoom: clampZoom(typeof parsed.zoom === 'number' ? parsed.zoom : 1),
-        activeSessionId:
-          typeof parsed.activeSessionId === 'string' && parsed.activeSessionId.trim()
-            ? parsed.activeSessionId
-            : undefined,
-      };
-    }
-  } catch {
-    // Ignore storage errors
-  }
+function createEmptyWhiteboardState(): WhiteboardState {
   return { strokes: [], notes: [], labels: [], bgMode: 'dots', camX: 0, camY: 0, zoom: 1 };
 }
 
-function saveState(state: WhiteboardState): void {
+function sanitizeWhiteboardState(raw: unknown): WhiteboardState {
+  if (!raw || typeof raw !== 'object') return createEmptyWhiteboardState();
+  const parsed = raw as Partial<WhiteboardState>;
+  return {
+    strokes: Array.isArray(parsed.strokes)
+      ? parsed.strokes.map(sanitizeStroke).filter((x): x is Stroke => Boolean(x)).slice(-MAX_STROKES)
+      : [],
+    notes: Array.isArray(parsed.notes)
+      ? parsed.notes.map(sanitizeNote).filter((x): x is NoteItem => Boolean(x)).slice(-MAX_NOTES)
+      : [],
+    labels: Array.isArray(parsed.labels)
+      ? parsed.labels.map(sanitizeLabel).filter((x): x is TextLabelItem => Boolean(x)).slice(-MAX_LABELS)
+      : [],
+    bgMode: normalizeBgMode(parsed.bgMode),
+    camX: typeof parsed.camX === 'number' && Number.isFinite(parsed.camX) ? parsed.camX : 0,
+    camY: typeof parsed.camY === 'number' && Number.isFinite(parsed.camY) ? parsed.camY : 0,
+    zoom: clampZoom(typeof parsed.zoom === 'number' ? parsed.zoom : 1),
+    activeSessionId:
+      typeof parsed.activeSessionId === 'string' && parsed.activeSessionId.trim()
+        ? parsed.activeSessionId
+        : undefined,
+  };
+}
+
+function sanitizeSessions(raw: unknown): SavedWhiteboardSession[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is SavedWhiteboardSession => {
+      return (
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        typeof item.name === 'string' &&
+        Array.isArray(item.strokes) &&
+        Array.isArray(item.notes)
+      );
+    })
+    .slice(0, MAX_SESSIONS)
+    .map((s) => ({
+      ...s,
+      includeNotes: s.includeNotes !== false,
+      strokes: s.strokes.map(sanitizeStroke).filter((x): x is Stroke => Boolean(x)).slice(-MAX_STROKES),
+      notes: s.notes.map(sanitizeNote).filter((x): x is NoteItem => Boolean(x)).slice(-MAX_NOTES),
+      labels: Array.isArray(s.labels)
+        ? s.labels.map(sanitizeLabel).filter((x): x is TextLabelItem => Boolean(x)).slice(-MAX_LABELS)
+        : [],
+      bgMode: normalizeBgMode(s.bgMode),
+      camX: typeof s.camX === 'number' && Number.isFinite(s.camX) ? s.camX : 0,
+      camY: typeof s.camY === 'number' && Number.isFinite(s.camY) ? s.camY : 0,
+      zoom: clampZoom(typeof s.zoom === 'number' ? s.zoom : 1),
+      updatedAt: typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : Date.now(),
+    }));
+}
+
+function readLegacyLocalJson(key: string): unknown | undefined {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const raw = localStorage.getItem(key);
+    if (!raw) return undefined;
+    return JSON.parse(raw);
   } catch {
-    // Ignore quota errors
+    return undefined;
   }
 }
 
-function loadSessions(): SavedWhiteboardSession[] {
-  try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((item): item is SavedWhiteboardSession => {
-        return (
-          Boolean(item) &&
-          typeof item === 'object' &&
-          typeof item.id === 'string' &&
-          typeof item.name === 'string' &&
-          Array.isArray(item.strokes) &&
-          Array.isArray(item.notes)
-        );
-      })
-      .slice(0, MAX_SESSIONS)
-      .map((s) => ({
-        ...s,
-        includeNotes: s.includeNotes !== false,
-        strokes: s.strokes.map(sanitizeStroke).filter((x): x is Stroke => Boolean(x)).slice(-MAX_STROKES),
-        notes: s.notes.map(sanitizeNote).filter((x): x is NoteItem => Boolean(x)).slice(-MAX_NOTES),
-        labels: Array.isArray(s.labels)
-          ? s.labels.map(sanitizeLabel).filter((x): x is TextLabelItem => Boolean(x)).slice(-MAX_LABELS)
-          : [],
-        bgMode: normalizeBgMode(s.bgMode),
-        camX: typeof s.camX === 'number' && Number.isFinite(s.camX) ? s.camX : 0,
-        camY: typeof s.camY === 'number' && Number.isFinite(s.camY) ? s.camY : 0,
-        zoom: clampZoom(typeof s.zoom === 'number' ? s.zoom : 1),
-        updatedAt: typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : Date.now(),
-      }));
-  } catch {
-    return [];
+async function loadStateAsync(): Promise<WhiteboardState> {
+  if (!hasIndexedDB()) {
+    return sanitizeWhiteboardState(readLegacyLocalJson(STORAGE_KEY));
   }
+  try {
+    const fromIdb = await idbGetKvValue<unknown>(STORAGE_KEY);
+    if (fromIdb !== undefined) {
+      return sanitizeWhiteboardState(fromIdb);
+    }
+    const legacy = readLegacyLocalJson(STORAGE_KEY);
+    if (legacy !== undefined) {
+      const migrated = sanitizeWhiteboardState(legacy);
+      await idbPutKvValue(STORAGE_KEY, migrated);
+      // Delete legacy localStorage copy only after IndexedDB write succeeds.
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      return migrated;
+    }
+  } catch {
+    const fallback = readLegacyLocalJson(STORAGE_KEY);
+    if (fallback !== undefined) {
+      return sanitizeWhiteboardState(fallback);
+    }
+  }
+  return createEmptyWhiteboardState();
+}
+
+function saveState(state: WhiteboardState): void {
+  if (!hasIndexedDB()) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // Ignore quota errors
+    }
+    return;
+  }
+  void idbPutKvValue(STORAGE_KEY, state).catch(() => {
+    // Ignore storage errors
+  });
+}
+
+async function loadSessionsAsync(): Promise<SavedWhiteboardSession[]> {
+  if (!hasIndexedDB()) {
+    return sanitizeSessions(readLegacyLocalJson(SESSIONS_KEY));
+  }
+  try {
+    const fromIdb = await idbGetKvValue<unknown>(SESSIONS_KEY);
+    if (fromIdb !== undefined) {
+      return sanitizeSessions(fromIdb);
+    }
+    const legacy = readLegacyLocalJson(SESSIONS_KEY);
+    if (legacy !== undefined) {
+      const migrated = sanitizeSessions(legacy);
+      await idbPutKvValue(SESSIONS_KEY, migrated);
+      // Delete legacy localStorage copy only after IndexedDB write succeeds.
+      try {
+        localStorage.removeItem(SESSIONS_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      return migrated;
+    }
+  } catch {
+    const fallback = readLegacyLocalJson(SESSIONS_KEY);
+    if (fallback !== undefined) {
+      return sanitizeSessions(fallback);
+    }
+  }
+  return [];
 }
 
 function saveSessions(sessions: SavedWhiteboardSession[]): void {
-  try {
-    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions.slice(0, MAX_SESSIONS)));
-  } catch {
-    // Ignore quota errors
+  const capped = sessions.slice(0, MAX_SESSIONS);
+  if (!hasIndexedDB()) {
+    try {
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(capped));
+    } catch {
+      // Ignore quota errors
+    }
+    return;
   }
+  void idbPutKvValue(SESSIONS_KEY, capped).catch(() => {
+    // Ignore storage errors
+  });
 }
 
 function formatSessionTime(ts: number): string {
@@ -405,7 +485,9 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   const containerRef = useRef<HTMLDivElement>(null);
   const skewerBtnRef = useRef<HTMLButtonElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
-  const initial = useRef<WhiteboardState>(loadState());
+  const initial = useRef<WhiteboardState>(createEmptyWhiteboardState());
+  const hydratedRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
 
   const [tool, setTool] = useState<ToolId>('pen');
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -429,7 +511,7 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
 
   // Session manager state
-  const [sessions, setSessions] = useState<SavedWhiteboardSession[]>(() => loadSessions());
+  const [sessions, setSessions] = useState<SavedWhiteboardSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | undefined>(
     initial.current.activeSessionId
   );
@@ -526,6 +608,7 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
       nextLabels?: TextLabelItem[],
       nextBgMode?: CanvasBgMode
     ) => {
+      if (!hydratedRef.current) return;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -547,11 +630,13 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   );
 
   const schedulePersist = useCallback(() => {
+    if (!hydratedRef.current) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
+      if (!hydratedRef.current) return;
       saveState({
         strokes: strokesRef.current.slice(-MAX_STROKES),
         notes: notesRef.current.slice(-MAX_NOTES),
@@ -566,21 +651,26 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   }, []);
 
   useEffect(() => {
+    const flushPendingSave = () => {
+      if (!hydratedRef.current || saveTimerRef.current === null) return;
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      saveState({
+        strokes: strokesRef.current.slice(-MAX_STROKES),
+        notes: notesRef.current.slice(-MAX_NOTES),
+        labels: labelsRef.current.slice(-MAX_LABELS),
+        bgMode: bgModeRef.current,
+        camX: camRef.current.x,
+        camY: camRef.current.y,
+        zoom: camRef.current.zoom,
+        activeSessionId: activeSessionIdRef.current,
+      });
+    };
+    window.addEventListener('pagehide', flushPendingSave);
     return () => {
+      window.removeEventListener('pagehide', flushPendingSave);
       clearLongPress();
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveState({
-          strokes: strokesRef.current.slice(-MAX_STROKES),
-          notes: notesRef.current.slice(-MAX_NOTES),
-          labels: labelsRef.current.slice(-MAX_LABELS),
-          bgMode: bgModeRef.current,
-          camX: camRef.current.x,
-          camY: camRef.current.y,
-          zoom: camRef.current.zoom,
-          activeSessionId: activeSessionIdRef.current,
-        });
-      }
+      flushPendingSave();
     };
   }, [clearLongPress]);
 
@@ -630,6 +720,41 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
 
     ctx.restore();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [loadedState, loadedSessions] = await Promise.all([
+        loadStateAsync(),
+        loadSessionsAsync(),
+      ]);
+      if (cancelled) return;
+      strokesRef.current = loadedState.strokes;
+      notesRef.current = loadedState.notes;
+      labelsRef.current = loadedState.labels;
+      bgModeRef.current = loadedState.bgMode;
+      const loadedCam: CamState = {
+        x: loadedState.camX,
+        y: loadedState.camY,
+        zoom: loadedState.zoom,
+      };
+      camRef.current = loadedCam;
+      activeSessionIdRef.current = loadedState.activeSessionId;
+      sessionsRef.current = loadedSessions;
+      setNotes(loadedState.notes);
+      setLabels(loadedState.labels);
+      setBgMode(loadedState.bgMode);
+      setCam(loadedCam);
+      setSessions(loadedSessions);
+      setActiveSessionId(loadedState.activeSessionId);
+      hydratedRef.current = true;
+      setHydrated(true);
+      redraw();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [redraw]);
 
   useEffect(() => {
     const syncSize = () => {
@@ -1100,7 +1225,7 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   const handleExportJson = () => {
     const payload = {
       format: 'stable-scratchpad',
-      version: '0.7.0',
+      version: '0.1.0-beta',
       exportedAt: new Date().toISOString(),
       bgMode: bgModeRef.current,
       cam: camRef.current,
@@ -1807,7 +1932,10 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
       {/* Infinite Canvas */}
       <div
         ref={containerRef}
-        className="relative h-[62vh] min-h-[380px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden select-none touch-none"
+        aria-busy={!hydrated}
+        className={`relative h-[62vh] min-h-[380px] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden select-none touch-none ${
+          hydrated ? '' : 'pointer-events-none opacity-80'
+        }`}
         style={canvasBgStyle}
       >
         <canvas

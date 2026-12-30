@@ -244,3 +244,94 @@ test('SLASH_COMMAND_LIST entries all parse cleanly through parseSlashPipeline', 
     assert.equal(`/${parsed[0].name}`, entry.cmd);
   }
 });
+
+test('cssPresetMeta fingerprints match all 21 lazy-loaded CSS presets byte-for-byte', async () => {
+  const {
+    CUSTOM_CSS_PRESET_META,
+    computeCssFingerprint,
+    findMatchingCssPresetMeta,
+    loadCssPresetBody,
+  } = await import('./cssPresetMeta');
+  const { CUSTOM_CSS_PRESETS } = await import('./cssPresets');
+
+  assert.equal(CUSTOM_CSS_PRESET_META.length, CUSTOM_CSS_PRESETS.length);
+  assert.equal(CUSTOM_CSS_PRESET_META.length, 21);
+
+  for (let i = 0; i < CUSTOM_CSS_PRESETS.length; i += 1) {
+    const full = CUSTOM_CSS_PRESETS[i];
+    const meta = CUSTOM_CSS_PRESET_META[i];
+    const fp = computeCssFingerprint(full.css);
+    assert.equal(meta.id, full.id);
+    assert.equal(meta.label, full.label);
+    assert.equal(meta.defaultFontId, full.defaultFontId);
+    assert.equal(meta.length, fp.length);
+    assert.equal(meta.hashA, fp.hashA);
+    assert.equal(meta.hashB, fp.hashB);
+    assert.equal(findMatchingCssPresetMeta(full.css)?.id, full.id);
+    assert.equal(findMatchingCssPresetMeta(`\n  ${full.css}  \n`)?.id, full.id);
+  }
+
+  assert.equal(findMatchingCssPresetMeta(''), CUSTOM_CSS_PRESET_META[0]);
+  assert.equal(findMatchingCssPresetMeta('body { color: hotpink; }'), undefined);
+  assert.equal(await loadCssPresetBody('studio-classic'), '');
+  const bubblesCss = await loadCssPresetBody('bubbles');
+  assert.equal(
+    bubblesCss,
+    CUSTOM_CSS_PRESETS.find((p) => p.id === 'bubbles')?.css
+  );
+});
+
+test('assetStore bounds unpinned blob URL cache while protecting retained and pinned font URLs', async () => {
+  const assetStore = await import('../services/assetStore');
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  let seq = 0;
+  const revoked: string[] = [];
+
+  URL.createObjectURL = () => `blob:test/${++seq}`;
+  URL.revokeObjectURL = (u: string) => {
+    revoked.push(u);
+  };
+
+  try {
+    assetStore.clearAssetCache();
+    const dummyBlob = new Blob(['x'], { type: 'image/png' });
+
+    const pinnedFontUrl = assetStore.registerAssetBlobUrl('font_pinned', dummyBlob);
+    assetStore.syncPinnedFontAssetIds([
+      {
+        id: 'f1',
+        name: 'Test Font',
+        familyName: 'TestFont',
+        format: 'woff2',
+        dataUrl: assetStore.makeAssetRef('font_pinned'),
+      },
+    ]);
+
+    const retainedUrl = assetStore.registerAssetBlobUrl('avatar_retained', dummyBlob);
+    assetStore.retainAssetUrl('avatar_retained');
+
+    const totalUnpinned = assetStore.MAX_UNPINNED_ASSET_URLS + 25;
+    for (let i = 0; i < totalUnpinned; i += 1) {
+      assetStore.registerAssetBlobUrl(`avatar_${i}`, dummyBlob);
+    }
+
+    assert.equal(revoked.length, 25);
+    assert.equal(revoked.includes(pinnedFontUrl), false, 'pinned font URL must not be evicted');
+    assert.equal(revoked.includes(retainedUrl), false, 'retained URL must not be evicted');
+    assert.equal(assetStore.resolveAssetUrl(assetStore.makeAssetRef('font_pinned')), pinnedFontUrl);
+    assert.equal(assetStore.resolveAssetUrl(assetStore.makeAssetRef('avatar_retained')), retainedUrl);
+
+    // Releasing the retained URL brings unpinned count to 129, evicting 1 immediately; adding another evicts 1 more.
+    assetStore.releaseAssetUrl('avatar_retained');
+    assert.equal(revoked.length, 26);
+    assetStore.registerAssetBlobUrl('avatar_overflow', dummyBlob);
+    assert.equal(revoked.length, 27);
+    assert.equal(assetStore.getAssetCacheStats().refCountedIds, 0);
+    assert.equal(assetStore.getAssetCacheStats().pinnedCount, 1);
+  } finally {
+    assetStore.clearAssetCache();
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+  }
+});

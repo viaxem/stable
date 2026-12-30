@@ -5782,7 +5782,17 @@ mod tests {
             allowed_hosts: Vec::new(),
             trust_proxy_hops: 0,
             rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
-            vault_dir: std::env::temp_dir().join(format!("stable-vault-test-{}", epoch_ms_now())),
+            vault_dir: {
+                static TEST_VAULT_SEQ: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let seq = TEST_VAULT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                std::env::temp_dir().join(format!(
+                    "stable-vault-test-{}-{}-{}",
+                    std::process::id(),
+                    epoch_ms_now(),
+                    seq
+                ))
+            },
             vault_lock: Arc::new(tokio::sync::Mutex::new(())),
         })
     }

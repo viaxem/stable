@@ -1,0 +1,339 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createStableApp } from './server';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function startTestServer(prod: boolean) {
+  const { httpServer } = await createStableApp({ prod });
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  const { port } = httpServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+  return {
+    baseUrl,
+    close: () => new Promise<void>((resolve, reject) => httpServer.close((err) => (err ? reject(err) : resolve()))),
+  };
+}
+
+describe('Express server HTTP & optimization checks (prod mode)', () => {
+  let baseUrl = '';
+  let close: () => Promise<void>;
+  let tempVaultDir = '';
+  const prevVaultEnv = process.env.STABLE_VAULT_DIR;
+
+  before(async () => {
+    tempVaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stable-vault-test-'));
+    process.env.STABLE_VAULT_DIR = tempVaultDir;
+    const srv = await startTestServer(true);
+    baseUrl = srv.baseUrl;
+    close = srv.close;
+  });
+
+  after(async () => {
+    if (close) await close();
+    if (prevVaultEnv === undefined) delete process.env.STABLE_VAULT_DIR;
+    else process.env.STABLE_VAULT_DIR = prevVaultEnv;
+    if (tempVaultDir) {
+      fs.rmSync(tempVaultDir, { recursive: true, force: true });
+    }
+  });
+
+  it('GET /api/health returns ok, version 0.7.0, and microphone=(self) policy', async () => {
+    const res = await fetch(`${baseUrl}/api/health`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.match(String(res.headers.get('permissions-policy') || ''), /microphone=\(self\)/);
+    const body = (await res.json()) as { ok: boolean; version: string };
+    assert.equal(body.ok, true);
+    assert.equal(body.version, '0.7.0');
+  });
+
+  it('GET /api/rust-blueprint returns Cargo.toml and main.rs strings', async () => {
+    const res = await fetch(`${baseUrl}/api/rust-blueprint`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { cargoToml: string; mainRs: string };
+    assert.ok(typeof body.cargoToml === 'string' && body.cargoToml.includes('[package]'));
+    assert.ok(typeof body.mainRs === 'string' && body.mainRs.includes('build_app_router'));
+  });
+
+  it('rejects untrusted Host headers and enforces strict Cloud Run APP_URL allowlist', async () => {
+    const sendWithHost = (hostHeader: string) =>
+      new Promise<{ status: number }>((resolve, reject) => {
+        import('node:http').then(({ default: http }) => {
+          const req = http.request(
+            `${baseUrl}/api/rust-blueprint`,
+            { headers: { Host: hostHeader } },
+            (resp) => {
+              resp.resume();
+              resolve({ status: resp.statusCode ?? 0 });
+            }
+          );
+          req.on('error', reject);
+          req.end();
+        });
+      });
+
+    const evilRes = await sendWithHost('evil.example.com');
+    assert.equal(evilRes.status, 403);
+
+    const prevAppUrl = process.env.APP_URL;
+    const prevKService = process.env.K_SERVICE;
+    try {
+      delete process.env.APP_URL;
+      delete process.env.K_SERVICE;
+      const nonCloudRunRes = await sendWithHost('arbitrary-tenant.run.app');
+      assert.equal(nonCloudRunRes.status, 403);
+
+      process.env.APP_URL = 'https://ais-dev-abc123.europe-west2.run.app';
+      const matchingDev = await sendWithHost('ais-dev-abc123.europe-west2.run.app');
+      assert.equal(matchingDev.status, 200);
+      const matchingPre = await sendWithHost('ais-pre-abc123.europe-west2.run.app');
+      assert.equal(matchingPre.status, 200);
+      const otherTenant = await sendWithHost('other-tenant.europe-west2.run.app');
+      assert.equal(otherTenant.status, 403);
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.APP_URL;
+      else process.env.APP_URL = prevAppUrl;
+      if (prevKService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevKService;
+    }
+  });
+
+  it('blocks loopback and link-local SSRF targets on /api/models/openai and audio routes', async () => {
+    for (const target of ['http://127.0.0.1:8080/v1', 'http://169.254.169.254/latest/meta-data/']) {
+      const res = await fetch(`${baseUrl}/api/models/openai`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: target }),
+      });
+      assert.equal(res.status, 400, `Expected 400 for ${target}`);
+      const body = (await res.json()) as { error?: string };
+      assert.ok(typeof body.error === 'string' && body.error.length > 0);
+
+      const ttsRes = await fetch(`${baseUrl}/api/audio/speech`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: target, input: 'hello world' }),
+      });
+      assert.equal(ttsRes.status, 400);
+
+      const sttRes = await fetch(`${baseUrl}/api/audio/transcriptions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: target, audioBase64: 'AQID' }),
+      });
+      assert.equal(sttRes.status, 400);
+    }
+
+    const emptySpeech = await fetch(`${baseUrl}/api/audio/speech`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'https://api.openai.com/v1', input: '   ' }),
+    });
+    assert.equal(emptySpeech.status, 400);
+
+    const emptyStt = await fetch(`${baseUrl}/api/audio/transcriptions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'https://api.openai.com/v1', audioBase64: '' }),
+    });
+    assert.equal(emptyStt.status, 400);
+  });
+
+  it('handles encrypted vault sync status, push, optimistic revision conflict, and pull', async () => {
+    const emptyStatusRes = await fetch(`${baseUrl}/api/vault/status`);
+    assert.equal(emptyStatusRes.status, 200);
+    const emptyStatus = (await emptyStatusRes.json()) as { exists: boolean; revision: number };
+    assert.equal(emptyStatus.exists, false);
+    assert.equal(emptyStatus.revision, 0);
+
+    // Rejects invalid / non-SSYN payload
+    const badPush = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new Uint8Array([1, 2, 3, 4]),
+    });
+    assert.equal(badPush.status, 400);
+
+    // Build valid SSYN v1 header + 64 random-like bytes
+    const sampleEnvelope = new Uint8Array(64);
+    sampleEnvelope.set([0x53, 0x53, 0x59, 0x4e, 1], 0);
+    sampleEnvelope.fill(0xab, 5);
+
+    const push1 = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Stable-Vault-Revision': '0',
+        'X-Stable-Vault-Device': 'dev_test1234',
+      },
+      body: sampleEnvelope,
+    });
+    assert.equal(push1.status, 200);
+    const push1Json = (await push1.json()) as { ok: boolean; revision: number; deviceId: string | null };
+    assert.equal(push1Json.ok, true);
+    assert.equal(push1Json.revision, 1);
+    assert.equal(push1Json.deviceId, 'dev_test1234');
+
+    // Stale revision must conflict with 409
+    const stalePush = await fetch(`${baseUrl}/api/vault/push`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Stable-Vault-Revision': '0',
+      },
+      body: sampleEnvelope,
+    });
+    assert.equal(stalePush.status, 409);
+
+    const pullRes = await fetch(`${baseUrl}/api/vault/pull`);
+    assert.equal(pullRes.status, 200);
+    assert.equal(pullRes.headers.get('x-stable-vault-revision'), '1');
+    assert.equal(pullRes.headers.get('x-stable-vault-device'), 'dev_test1234');
+    const pulledBytes = new Uint8Array(await pullRes.arrayBuffer());
+    assert.deepEqual(pulledBytes, sampleEnvelope);
+  });
+
+  it('serves precompressed .br/.gz sidecars with proper headers and excludes sw.js', async () => {
+    const distDir = path.resolve(__dirname, 'dist');
+    const assetsDir = path.join(distDir, 'assets');
+    if (!fs.existsSync(assetsDir)) {
+      throw new Error('dist/assets missing — run npm run build before running server.test.ts');
+    }
+    const brJs = fs.readdirSync(assetsDir).find((f) => f.endsWith('.js.br'));
+    assert.ok(brJs, 'Expected at least one precompressed .js.br file in dist/assets');
+    const jsName = brJs.slice(0, -3);
+
+    // Fetch raw HTTP response so undici doesn't transparently strip Content-Encoding
+    const rawGet = async (urlPath: string, acceptEncoding: string) => {
+      const { default: http } = await import('node:http');
+      return new Promise<{ status: number; headers: Record<string, string | string[] | undefined> }>(
+        (resolve, reject) => {
+          const req = http.request(
+            `${baseUrl}${urlPath}`,
+            { headers: { 'Accept-Encoding': acceptEncoding } },
+            (resp) => {
+              resp.resume();
+              resp.on('end', () => resolve({ status: resp.statusCode ?? 0, headers: resp.headers }));
+            }
+          );
+          req.on('error', reject);
+          req.end();
+        }
+      );
+    };
+
+    const brRes = await rawGet(`/assets/${jsName}`, 'br, gzip');
+    assert.equal(brRes.status, 200);
+    assert.equal(brRes.headers['content-encoding'], 'br');
+    assert.equal(brRes.headers['vary'], 'Accept-Encoding');
+    assert.match(String(brRes.headers['content-type'] || ''), /application\/javascript/i);
+    assert.equal(brRes.headers['cache-control'], 'public, max-age=31536000, immutable');
+
+    const gzRes = await rawGet(`/assets/${jsName}`, 'gzip');
+    assert.equal(gzRes.status, 200);
+    assert.equal(gzRes.headers['content-encoding'], 'gzip');
+    assert.equal(gzRes.headers['vary'], 'Accept-Encoding');
+
+    const swRes = await rawGet('/sw.js', 'br, gzip');
+    assert.equal(swRes.status, 200);
+    assert.equal(swRes.headers['content-encoding'], undefined, 'sw.js must not be served precompressed');
+    assert.equal(swRes.headers['cache-control'], 'no-cache');
+
+    const missingRes = await rawGet('/assets/definitely-missing-file.js', 'br, gzip');
+    assert.equal(missingRes.status, 404);
+  });
+
+  it('blocks SSRF targets and validates inputs on /api/test/anthropic and /api/chat/anthropic', async () => {
+    for (const target of ['http://127.0.0.1:8080', 'http://169.254.169.254/latest/meta-data/']) {
+      const testRes = await fetch(`${baseUrl}/api/test/anthropic`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: target, apiKey: 'sk-ant-test' }),
+      });
+      assert.equal(testRes.status, 400, `Expected 400 on /api/test/anthropic for ${target}`);
+
+      const chatRes = await fetch(`${baseUrl}/api/chat/anthropic`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baseUrl: target,
+          apiKey: 'sk-ant-test',
+          model: 'claude-sonnet-4-20250514',
+          messages: [{ role: 'user', content: 'Hi' }],
+        }),
+      });
+      assert.equal(chatRes.status, 400, `Expected 400 on /api/chat/anthropic for ${target}`);
+    }
+
+    const noKeyRes = await fetch(`${baseUrl}/api/test/anthropic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'https://api.anthropic.com', apiKey: '' }),
+    });
+    assert.equal(noKeyRes.status, 400);
+
+    const noKeyChatRes = await fetch(`${baseUrl}/api/chat/anthropic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        baseUrl: 'https://api.anthropic.com',
+        apiKey: '',
+        model: 'claude-sonnet-5-6',
+        messages: [{ role: 'user', content: 'Hi' }],
+      }),
+    });
+    assert.equal(noKeyChatRes.status, 400);
+
+    const noKeyModelsRes = await fetch(`${baseUrl}/api/models/anthropic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'https://api.anthropic.com', apiKey: '' }),
+    });
+    assert.equal(noKeyModelsRes.status, 400);
+
+    const ssrfAnthropicModels = await fetch(`${baseUrl}/api/models/anthropic`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'http://127.0.0.1:8080', apiKey: 'sk-ant-test' }),
+    });
+    assert.equal(ssrfAnthropicModels.status, 400);
+
+    const badGeminiOverride = await fetch(`${baseUrl}/api/models/gemini`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ overrideApiKey: 'bad\r\ninjection' }),
+    });
+    assert.equal(badGeminiOverride.status, 400);
+  });
+
+  it('rejects deprecated and malformed Gemini model IDs on /api/chat/gemini', async () => {
+    for (const badModel of ['gemini-1.5-pro', 'gemini-2.0-flash', 'gemini-pro', 'gpt-4o']) {
+      const res = await fetch(`${baseUrl}/api/chat/gemini`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: badModel,
+          messages: [{ role: 'user', content: 'Hello' }],
+        }),
+      });
+      assert.equal(res.status, 400, `Expected 400 for model "${badModel}"`);
+      const body = (await res.json()) as { error?: string };
+      assert.ok(typeof body.error === 'string' && body.error.length > 0);
+    }
+  });
+
+  it('returns 404 JSON for unknown /api routes', async () => {
+    const res = await fetch(`${baseUrl}/api/does-not-exist`);
+    assert.equal(res.status, 404);
+    const body = (await res.json()) as { error?: string };
+    assert.ok(body.error);
+  });
+});

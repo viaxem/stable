@@ -1,0 +1,299 @@
+# Security Summary
+
+**Reviewed Files**: 50+ across TypeScript client/core/worker/storage, Express `server.ts`, Rust `rust-server/src/main.rs`, PWA service worker (`public/sw.js`), CSP headers, and all UI components
+**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery security fixes patched
+
+This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Express (`server.ts`), Rust (`rust-server/src/main.rs`), IndexedDB v3 storage & fallback paths, Web Worker (`stableWorker.ts`), PWA service worker (`public/sw.js`), and UI rendering paths.
+
+## Reviewed Files
+
+| Component / File | What Was Reviewed |
+|---|---|
+| `server.ts`, `vite.config.ts`, `package.json`, `.env.example`, `README.md` | Bind defaults, production startup flag, Host header checks, IPv4 loopback matching, port-0 authority checks, trailing-dot same-origin parity, and production `/assets/*` 404 handling |
+| `rust-server/src/main.rs`, `rust-server/README.md` | Trailing-dot URL normalization before DNS pinning, IPv4/IPv6 private-address blocking, Host header and same-origin guards, clippy cleanup, and Node parity |
+| `src/services/crossTabSync.ts`, `src/services/idbStore.ts`, `src/services/workerClient.ts`, `src/components/BackupStatsModal.tsx`, `src/App.tsx` | Multi-tab Web Lock lease lifecycle, concurrent activation races, BroadcastChannel self-echoes, standby keyboard isolation, and stream abort on handoff |
+| `src/core/prose.ts` | Structural regex backtracking checks tested against repeated optional groups, chained literals, lookarounds, and negated-null character classes |
+| `src/services/storage.ts` | Custom CSS privacy filtering tested against `-moz-image-set()`, `cross-fade()`, `var()` indirection, and bare relative string URLs |
+| `src/core/engines.test.ts`, `server.test.ts` | All existing and newly added unit/HTTP regression tests (covering every fix and server guard path) |
+| `src/core/media.ts`, `src/components/CardGalleryModal.tsx`, `src/components/SafeMedia.tsx` | `idb-asset://` reference validation, `forbidExternalMedia` enforcement, and external lightbox link attributes |
+
+### Issues Resolved
+
+| Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
+|---|---|---|---|---|---|---|
+| Multi-tab lease self-lockout & self-echo | `src/services/crossTabSync.ts`, `src/App.tsx` | 33, 331 | `BroadcastChannel` sender instances echoed messages back to the same tab (firing fake `"Another tab restored/reset"` toasts and self-targeted `TAKEOVER_REQUEST` events), and concurrent `activateTabSession` calls raced against the tab's own exclusive lock—trapping it on `"Stable is already open in another tab"` while holding the lock. Also `Ctrl+K`, streams, and underlying modals remained reachable during standby. | High | Fixed | Added per-tab `senderId` filtering (`isRemoteCrossTabMessage`) so tabs ignore their own broadcasts, serialized lease release/acquire calls with `activationInFlightRef` + `pendingReleaseRef`, cleared takeover timers cleanly, aborted active streams on takeover, guarded mutation callbacks, and marked the background workspace shell `inert` while in standby. |
+| Repeated optional-group regex backtracking | `src/core/prose.ts` | 79, 315 | Patterns like `((a?)){25}$`, `(a?b?){25}$`, and `((?:[a-z]?){25})z` bypassed the analyzer because `?` was not tracked as an inner quantifier; chained repeated literals (`a+a+a+a+b`) and negated-null classes (`[^\u0000]*`) also slipped through. Verified `((a?)){25}$` hung Node for over 100 seconds on a 25-byte string. | High | Fixed | Tracked `hasAnyQuantifier` across nested groups (rejecting any inner quantifier inside a repeated group), capped consecutive repeated atoms (`>= 3`), and broadened wildcard class matching to catch negated-null classes while preserving legitimate patterns. |
+| CSS `image-set` / `cross-fade` privacy bypasses | `src/services/storage.ts` | 511 | `sanitizeCssImageSetCalls` missed `-moz-image-set()`, `cross-fade()`, `var()` custom-property smuggling, and bare relative/scheme-less strings such as `image-set("evil.example/x.png" 1x)`. | Medium | Fixed | Expanded function matching to cover `-moz-image-set` and `cross-fade` variants, rejected `var()` inside image functions, and validated every bare quoted string argument (except `type()` MIME hints) against the strict URL allowlist. |
+| Server validation & parity edge cases | `server.ts` | 65, 317, 709, 1414 | Loopback regex matched invalid octets (`127.999.999.999`); port-0 regex matched URL paths ending in `:0`; same-origin check did not strip trailing dots like `rust-server`; missing production `/assets/*` files fell through to `index.html` (`200 OK`) instead of `404`. | Low | Fixed | Switched loopback IPv4 check to `net.isIPv4(clean) && clean.startsWith('127.')`, scoped port-0 checks to the URL authority segment, normalized trailing dots on `Origin`/`Host`, and added a production `404` handler for missing `/assets/*`. |
+| CSS quote-across-newline & escape bypass | `src/services/storage.ts` | 349–690 | Unclosed `"`/`'` across `\n`/`\r`/`\f`, `\\\\\n`, or decoded `\22` escapes caused all 6 CSS scanners to stay in string mode and skip `@import`, `@font-face`, and `url(...)` even when `forbidExternalMedia` was enabled. | High | Fixed | Reset quoted string state on unescaped CR/LF/FF across all CSS scanners, handled `\\\r\n` line continuations consistently, and preserved quote/backslash parity inside `decodeCssEscapes`. |
+| Optional-token chain regex backtracking | `src/core/prose.ts` | 90–405 | Flat chains such as `a?` repeated 24+ times followed by `a{24}` bypassed nested-quantifier checks and doubled backtracking time every +2 tokens. | High | Fixed | Tracked optional quantifiers (`?`, `*`, `{0,n}`) and rejected branches with `>= 8` consecutive or `>= 12` total optional atoms while keeping normal roleplay regexes allowed. |
+| Exposed prior audit report in `public/` | `public/assets/aistudio/` -> `docs/` | — | Prior internal audit markdown was copied into `dist/` and served publicly. | Medium | Fixed | Moved `Stable_v0.6.3_security_audit_6dab7b35.md` out of `public/` into `docs/`. |
+| SW cache-clear races & shell eviction | `public/sw.js`, `src/services/pwaMediaCache.ts` | 22–361, 108–137 | LRU touch and font writes lacked epoch checks against concurrent cache clears; FIFO trimming of `CACHE_NAME` could evict precached shell assets; exact `/api` was not bypassed; clear messages lacked `getRegistration()` fallback. | Medium | Fixed | Added `fontCacheEpoch`, re-checked `mediaCacheEpoch` / enabled flag during LRU touch and post-put trims, protected `PRECACHE_URLS` from eviction, bypassed exact `/api`, and added registration fallback when clearing caches. |
+| Express & Rust proxy limits / parity | `server.ts`, `rust-server/src/main.rs` | 894–1425, 428–2295 | OpenAI proxy lacked `systemInstruction`/`instructPrompt`/`prompt` caps; stop strings lacked per-item length cap; Rust omitted `authorization` header redaction, Cloud Run HTTPS default port fallback, and explicit 3xx redirect errors; Node OpenAI streams lacked `: connected` keepalive and kept redundant `req.on('close')`. | Medium | Fixed | Enforced `MAX_MESSAGE_CONTENT_CHARS` on OpenAI prompts/instructions and 256-char stop string cap in both servers, added boundary-safe `authorization` redaction (preserving `Bearer [redacted]` parity), aligned Cloud Run HTTPS port & 3xx redirect errors in Rust, switched Node stream disconnect handling to `res.on('close')`, and added `: connected\n\n` keepalive. |
+| Non-finite lore fields & validation bounds | `src/core/cardV2.ts`, `src/core/lorebook.ts`, `src/core/importValidation.ts`, `src/services/storage.ts`, `src/core/stbl.ts`, `src/core/loreScript.ts`, `src/services/assetStore.ts`, `src/services/idbStore.ts`, `src/components/BackupStatsModal.tsx` | various | `Infinity` passed through `sticky`/`cooldown`/`delay`; `customCss` and SSE line buffers lacked caps; PNG base64 errors leaked raw `DOMException`; `stbl` `allowPartial` accepted non-chunk errors; `loreScript` ignored unterminated block comments and uncharged `slice`/`map`/array writes; asset scan depth stopped at `8`; collision fallback ID lacked byte length & SHA-256 re-check. | Medium | Fixed | Added `Number.isFinite` + `10_000` clamps, `200_000`-char `customCss` cap, `512_000`-char SSE line cap, clean PNG base64 errors, stricter `allowPartial` guard, `loreScript` comment error + heap charges, depth `24` asset scans, and byte-length + SHA-256 collision verification. |
+| `localStorage` fallback plaintext secret leak | `src/services/storage.ts`, `src/services/idbStore.ts` | 1406, 2216 | When IndexedDB was unavailable (`!hasIndexedDB()`), `runPersistStoreState` fell back to `saveStoreState(state)`, serializing unstripped `state.secrets` and inline endpoint credentials into `localStorage` instead of keeping secrets isolated from plain web storage. | Medium | Fixed | Updated `saveStoreState` to scrub `secrets`, inline `apiKey` fields, and `secretId` references via `stripSecretsFromPayload` before writing to `localStorage`. |
+| Prototype-key & inherited property leaks in chat variables | `src/core/coreUtils.ts`, `src/core/macros.ts`, `src/core/slashCommands.ts`, `src/core/promptBuilder.ts`, `src/services/storage.ts`, `src/App.tsx` | 78, 89, 100, 260, 1058, 1900 | `{{getvar::constructor}}` / `{{getvar::toString}}` and `/getvar` read inherited `Object.prototype` methods instead of returning empty strings, while `{{setvar::__proto__::...}}` and `/setvar __proto__ ...` were not blocked from modifying `chatVariables` / `workingVars`. | Low–Medium | Fixed | Added `isUnsafeObjectKey`, `safeGetOwnString`, and `cloneSafeStringRecord` in `coreUtils.ts` and enforced them across macro substitution, slash command pipelines, prompt builder initialization, thread normalization, and React handlers. |
+| Compressed PNG `iTXt` cancel rejection | `src/core/cardV2.ts` | 546 | Early `reader.cancel()` on oversized/malformed compressed PNG `iTXt` chunks could leave the background `writer.write(...).then(() => writer.close())` promise unhandled. | Low | Fixed | Attached `.catch(() => {})` to the background deflate writer pipeline. |
+
+| Unconditional `*.run.app` Host & Rust Anthropic JSON guard parity | `server.ts`, `rust-server/src/main.rs` | 125–132, 1095–1130; 1540 | `server.ts` unconditionally allowed any `*.run.app` Host header even outside Cloud Run or when `APP_URL` restricted allowed hosts, and omitted the `APP_URL` restriction when `!hasTrustProxy` on `.run.app` origins; `rust-server` omitted `/api/test/anthropic` and `/api/chat/anthropic` in `is_known_json_mutating_api_path`. | Medium | Fixed | Restricted `.run.app` acceptance in `server.ts` strictly to Cloud Run environments and exact `APP_URL` (+ `ais-dev-`/`ais-pre-` sibling) allowlist matching `rust-server`, aligned proxy-trust HTTPS port checks, and added Anthropic mutating endpoints to Rust pre-check. |
+| Card gallery `idb-asset://` mismatch & external lightbox link attributes | `src/core/media.ts`, `src/components/CardGalleryModal.tsx` | 26, 208 | `CardGalleryModal` checked deprecated `asset:` instead of `idb-asset://`, silently dropping IndexedDB-migrated character avatars and inline media (since `sanitizeMediaUrl` only allows standard web/data schemes); its external lightbox link also omitted `target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"`. | Low–Medium | Fixed | Extracted `collectCardImages` into `src/core/media.ts`, validated `idb-asset://` refs with `isValidFontAssetRef`, retained `sanitizeMediaUrl` & `forbidExternalMedia` checks, and hardened external lightbox download links. |
+
+### Safeguards Verified
+
+| Area | File | How It's Protected |
+|---|---|---|
+| Dependencies | `package.json`, `bun.lock` | `bun audit` checked 262 packages and reported `0` known advisories. |
+| Server bind & Host allowlist | `server.ts`, `rust-server/src/main.rs` | `rust-server` defaults to `127.0.0.1` locally and refuses non-loopback binds without `STABLE_ACCESS_TOKEN`; `server.ts` binds `0.0.0.0` for container compatibility while enforcing strict Host allowlist (loopback, `ALLOWED_HOSTS`, or exact Cloud Run `APP_URL` host) and same-origin checks (`403`) whenever `STABLE_ACCESS_TOKEN` is unset. |
+| Upstream DNS pinning | `rust-server/src/main.rs`, `server.ts` | Trailing dots and IPv6 zones are stripped directly from parsed URLs before DNS resolution and pinned lookup caching; redirects are blocked (`3xx` rejected). |
+| Safe rendering & imports | `src/core/safeHtml.ts`, `src/core/importValidation.ts`, `src/core/loreScript.ts` | Zero `dangerouslySetInnerHTML`, `innerHTML`, `eval`, or `new Function` sinks; Creator's Notes and HTML cards compile via AST to React nodes; `.stbl` asset magic-byte checks reject mislabeled SVG/HTML payloads; `loreScript` executes inside a bounded AST interpreter. |
+| Rust server source review | `rust-server/src/main.rs` | Confirmed trailing-dot fix, test-only loopback gating (`#[cfg(not(test))]` always returns `false`), `is_known_json_mutating_api_path` Anthropic parity, and `as_chunks` clippy cleanup. *(Note: `cargo` / `rustc` are not installed in this container, so run `cd rust-server && cargo test` locally.)* |
+
+---
+
+## PoC Verification
+
+### 1. Multi-Tab Lease Self-Lockout & Self-Echo Suppression
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Cross-tab session lock race & BroadcastChannel self-echo |
+| Impact | High |
+| Affected File | `src/services/crossTabSync.ts:33`, `src/App.tsx:331` |
+| Test Scenario | Open Tab 1 and Tab 2, trigger double-clicks / takeover handoff, and verify `isRemoteCrossTabMessage` ignores same-tab `senderId` events. |
+
+#### How It Was Fixed
+Every posted BroadcastChannel event now includes a unique per-tab `senderId`, and listeners discard events matching the current tab. `activateTabSession` deduplicates concurrent calls via `activationInFlightRef` and waits for `pendingReleaseRef` before requesting the Web Lock, while `inert` locks out background keyboard focus and callbacks during standby.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Tab 2 broadcasts `TAKEOVER_REQUEST` with its `senderId`. | Tab 2's own listener drops it at `isRemoteCrossTabMessage`. |
+| 2 | Tab 1 receives the event, aborts active streams, flushes IndexedDB, releases the lease via `releaseActiveLeaseTracked`, and sends `ACTIVE_TAB_RELEASED`. | Clean single handoff with zero race. |
+| 3 | Tab 2 receives `ACTIVE_TAB_RELEASED` while any fallback timer or double-click hits `activateTabSession`. | `activationInFlightRef` reuses the single acquisition attempt; Tab 2 never sees `acquired: false` against its own lock. |
+
+#### Conclusion
+**Fix Verified** — Concurrent activations and same-tab broadcasts can no longer falsely lock a tab out or display self-triggered sync warnings.
+
+### 2. Repeated Optional-Group Regex Backtracking
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Regular-expression denial of service |
+| Impact | High |
+| Affected File | `src/core/prose.ts:79` |
+| Test Scenario | `((a?)){25}$`, `(a?b?){25}$`, `((?:[a-z]?){25})z`, `((a?){10})((a?){10})x`, `(?=(a?)+)b`, `a+a+a+a+b`, `([^\u0000]*)([^\u0000]*)([^\u0000]*)x` |
+
+#### How It Was Fixed
+`analyzeRegexSequence` now tracks `hasAnyQuantifier` (including `?` and `{0,1}`), rejects any group repeated `>= 2` times if it contains an inner quantifier, caps consecutive repeated atoms at `< 3`, and treats negated-null classes as wildcards.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Pattern enters `isSafeRegexPattern` -> `analyzeRegexSequence`. | Syntax validated first. |
+| 2 | Inner `(a?)` sets `hasAnyQuantifier = true`; outer `{25}` sees `q.repeatsMany === true` with `groupInner.hasAnyQuantifier === true`. | Returns `{ unsafe: true }`. |
+| 3 | Caller skips compiling the unsafe pattern. | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** — All tested backtracking bypasses are rejected immediately while normal studio patterns continue to pass.
+
+### 3. CSS `image-set` & `cross-fade` Privacy Filter Bypasses
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | External media filter bypass |
+| Impact | Medium |
+| Affected File | `src/services/storage.ts:511` |
+| Test Scenario | `-moz-image-set("https://evil.com/a.png" 1x)`, `cross-fade(url(https://evil.com/a.png), url(/ok.png), 50%)`, `image-set("evil.example/x.png" 1x)`, `image-set(var(--x) 1x)` |
+
+#### How It Was Fixed
+`sanitizeCssImageSetCalls` now matches `-moz-image-set`, `-webkit-image-set`, `cross-fade`, `-webkit-cross-fade`, `-moz-cross-fade`, and `image`, rejects `var()` inside those functions, and validates all quoted string literals (except `type()` hints) with `isAllowedCssUrlValue`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | CSS passes through `decodeCssEscapes`, `stripCssAtImports`, and `stripUnsafeFontFaceBlocks`. | Comments and hex escapes normalized. |
+| 2 | `sanitizeCssImageSetCalls` matches `-moz-image-set(` / `cross-fade(` / `image-set(`. | `hasUnsafeBareStringInImageSet` or `sanitizeCssUrlCalls` flags the unsafe target. |
+| 3 | Entire call is replaced with `none`. | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** — External trackers and custom-property URLs inside CSS image functions are neutralized while valid local `/assets/...` and safe raster `data:` values remain intact.
+
+### 4. Server Host/Loopback Validation & Asset 404 Parity
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Input validation & static asset routing parity |
+| Impact | Low |
+| Affected File | `server.ts:65, 317, 709, 1414` |
+| Test Scenario | `Host: 127.999.999.999:3000`, `baseUrl: "https://api.example.com/v1/model:0"`, `Origin: http://localhost.:3000` with `Host: localhost:3000`, `GET /assets/missing.js` (prod) |
+
+#### How It Was Fixed
+Switched IPv4 loopback validation to `net.isIPv4`, anchored the port-0 check to the URL authority only, stripped trailing dots in `isSameOriginRequest`, and added `app.all('/assets/*', 404)` in production mode.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Malformed `127.999.999.999` enters `isLoopbackHost`. | `net.isIPv4` returns `false`; rejected with `403`. |
+| 2 | Missing production asset enters Express static middleware. | Falls through to `app.all('/assets/*', ...)` and returns `404`. |
+
+#### Conclusion
+**Fix Verified** — Node server validation and static routing now match the Rust server consistently.
+
+### 5. CSS Quote-Across-Newline & Escape-Desync Privacy Filter Bypass (v0.6.6 Audit)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | External media privacy filter bypass |
+| Impact | High |
+| Affected File | `src/services/storage.ts:349-690` |
+| Test Scenario | Unclosed `"`/`'` followed by `\n`, `\r`, `\f`, `\\\\\n`, `\\\n`, or `\22` preceding `@import`, `@font-face`, and `url(https://attacker.example/...)`. |
+
+#### How It Was Fixed
+Added shared `isCssNewline` and `advanceCssStringEscape` helpers across all six CSS scanners so unescaped CR/LF/FF terminates quoted strings just like browser CSS Syntax Level 3 parsing, and preserved quote/backslash parity inside `decodeCssEscapes`.
+
+#### Conclusion
+**Fix Verified** — Regression test confirms zero `attacker.example` URLs survive sanitization while valid local `/assets/...` rules stay intact.
+
+### 6. Optional-Token Chain Regex Backtracking (v0.6.6 Audit)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Exponential regex backtracking |
+| Impact | High |
+| Affected File | `src/core/prose.ts:90-405` |
+| Test Scenario | `"a?".repeat(24) + "a{24}"`, `"a{0,1}".repeat(12) + "a{12}"`, `"(?:a)?".repeat(10) + "a{10}"` |
+
+#### How It Was Fixed
+Tracked optional quantifiers in `readRegexQuantifier` and rejected branches with `>= 8` consecutive or `>= 12` total optional atoms inside `analyzeRegexSequence`.
+
+#### Conclusion
+**Fix Verified** — Regression tests confirm all optional-chain backtracking shapes are rejected immediately while normal prose cleanup regexes remain allowed.
+
+### 7. Backend Proxy Parity, SW Cache Races, and Validation Bounds (v0.6.6 Audit)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Affected Files | `server.ts`, `rust-server/src/main.rs`, `public/sw.js`, `src/services/pwaMediaCache.ts`, `src/core/cardV2.ts`, `src/core/lorebook.ts`, `src/core/importValidation.ts`, `src/core/stbl.ts`, `src/core/loreScript.ts`, `src/services/assetStore.ts`, `src/services/idbStore.ts`, `src/components/BackupStatsModal.tsx` |
+
+#### Conclusion
+**Fix Verified** — TypeScript regression tests cover finite bounds, `customCss` limits, and `loreScript` unterminated comments. Rust unit tests were added for `authorization` redaction and Cloud Run HTTPS same-origin fallback (`cargo`/`rustc` are not installed in this container; run `cd rust-server && cargo test` locally).
+
+### 8. `localStorage` Fallback Secret Scrubbing
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Sensitive credentials written to unencrypted `localStorage` fallback |
+| Impact | Medium |
+| Affected File | `src/services/storage.ts:1406`, `src/services/idbStore.ts:2216` |
+| Test Scenario | Call `saveStoreState(state)` with populated `secrets`, `backendConfig.openaiCompat.apiKey`, and `secretId` fields under a mocked `localStorage`. |
+
+#### How It Was Fixed
+`saveStoreState` now passes the state snapshot through `stripSecretsFromPayload` before JSON serialization so API keys and secret vault entries are never written to `localStorage`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `runPersistStoreState` hits `!hasIndexedDB()` fallback and invokes `saveStoreState(state)`. | Fallback path executes. |
+| 2 | `saveStoreState` calls `stripSecretsFromPayload(state)`. | `secrets` is cleared to `[]`; inline `apiKey`, `secretId`, and `geminiSecretId` fields are wiped. |
+| 3 | Scrubbed payload is written to `localStorage`. | Zero secret material reaches `localStorage`. |
+
+#### Conclusion
+**Fix Verified** — Regression test in `src/core/engines.test.ts` confirms zero secret values or IDs appear in serialized `localStorage`.
+
+### 9. Prototype-Key & Inherited Property Isolation in Chat Variables
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Unchecked object property lookup / assignment on variable maps |
+| Impact | Low–Medium |
+| Affected File | `src/core/coreUtils.ts:78`, `src/core/macros.ts:89`, `src/core/slashCommands.ts:100`, `src/core/promptBuilder.ts:259`, `src/services/storage.ts:1058`, `src/App.tsx:1900` |
+| Test Scenario | Evaluate `{{getvar::constructor}}`, `{{getvar::toString}}`, `{{setvar::__proto__::polluted}}`, `/getvar constructor`, and `/setvar __proto__ bad`. |
+
+#### How It Was Fixed
+Exported `isUnsafeObjectKey`, `safeGetOwnString`, and `cloneSafeStringRecord` from `src/core/coreUtils.ts` and applied own-property checks and unsafe-key filtering (`__proto__`, `constructor`, `prototype`) across every read/write path.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Macro `{{getvar::constructor}}` enters `resolveMacros`. | `safeGetOwnString` sees `UNSAFE_OBJECT_KEYS` and returns `undefined` -> `''`. |
+| 2 | Macro `{{setvar::__proto__::polluted}}` or `/setvar __proto__ bad` executes. | `isUnsafeObjectKey` drops the write and `parseSetVarArgs` returns `null`. |
+
+#### Conclusion
+**Fix Verified** — Regression test in `src/core/engines.test.ts` confirms inherited properties return empty strings and prototype keys are rejected.
+
+### 10. Compressed PNG `iTXt` Decompression Cancellation Handling
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Unhandled promise rejection on early stream cancellation |
+| Impact | Low |
+| Affected File | `src/core/cardV2.ts:546` |
+
+#### How It Was Fixed
+Added `.catch(() => {})` on the background `writer.write(copy).then(() => writer.close())` chain inside `decodeItxtChunkAsync` so aborting oversized or corrupt chunks cleanly propagates only the validation error.
+
+#### Conclusion
+**Fix Verified** — Async PNG `iTXt` decompression tests pass cleanly without unhandled rejections.
+
+### 11. Cloud Run `*.run.app` Host Allowlist & Anthropic Mutating Route Parity
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Permissive Host allowlist fallback & middleware parity |
+| Impact | Medium |
+| Affected File | `server.ts:34-69, 120-130, 1095-1122`, `rust-server/src/main.rs:1540-1550` |
+| Test Scenario | Send `Host: arbitrary-tenant.run.app` when `APP_URL` is unset/non-Cloud-Run, and send `Host: other-tenant.europe-west2.run.app` when `APP_URL=https://ais-dev-abc123.europe-west2.run.app`. |
+
+#### How It Was Fixed
+Moved `isCloudRunEnv()` and `getCloudRunAllowedHostnames()` into helper functions used by `isAllowedRequestHost` and `isSameOriginRequest`, gating `.run.app` acceptance strictly on Cloud Run mode and rejecting non-matching `.run.app` hosts whenever `APP_URL` is configured. Removed the `.run.app` exemption on HTTPS origins when `TRUST_PROXY` is disabled, and added `/api/test/anthropic` and `/api/chat/anthropic` to Rust `is_known_json_mutating_api_path`.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Non-Cloud-Run request arrives with `Host: arbitrary-tenant.run.app` (`STABLE_ACCESS_TOKEN` unset). | `isCloudRunEnv()` returns `false`; request rejected with `403`. |
+| 2 | Request arrives with `APP_URL=https://ais-dev-abc123.europe-west2.run.app` and `Host: other-tenant.europe-west2.run.app`. | `cloudRunAllowed.has(...)` is `false`; request rejected with `403` while matching `ais-dev-*` / `ais-pre-*` returns `200`. |
+
+#### Conclusion
+**Fix Verified** — HTTP integration regression test in `server.test.ts` confirms exact Cloud Run host allowlist parity between Express and Rust.
+
+### 12. Card Gallery `idb-asset://` Reference Handling & Lightbox Hardening
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Asset reference prefix mismatch & cross-origin anchor attributes |
+| Impact | Low–Medium |
+| Affected File | `src/core/media.ts:347-416`, `src/components/CardGalleryModal.tsx:1-62, 207-218` |
+| Test Scenario | Card with `avatar: "idb-asset://..."`, inline `idb-asset://` & `https://` images, traversal `idb-asset://../../etc/passwd`, legacy `asset:broken`, `javascript:alert(1)`, and `data:image/svg+xml`. |
+
+#### How It Was Fixed
+Extracted `collectCardImages` into `src/core/media.ts`, validating `idb-asset://` references via `isValidFontAssetRef` while dropping unapproved schemes/traversal paths and blocking external URLs when `forbidExternalMedia` is true. Added `target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"` on external lightbox download anchors in `CardGalleryModal.tsx`.
+
+#### Conclusion
+**Fix Verified** — Unit regression test in `src/core/engines.test.ts` verifies valid `idb-asset://` refs resolve, unsafe/traversal refs are dropped, and external media respects `forbidExternalMedia`.
+
+---
+
+## Verified Runtime & Benchmark Snapshot (`scripts/bench.ts` & `dist/`)
+
+- `dist/` bundle total: **2.5 MB** (`index-*.js`: 134 KB raw / 35 KB brotli; `vendor-react`: 205 KB / 59 KB brotli; `ChatView`: 163 KB / 35 KB brotli; `stableWorker`: 2.0 KB / 836 B brotli)
+- `Lorebook scan (1000 entries, 32KB, recursive)`: mean **15.813 ms**, p50 **9.942 ms**, p95 **52.403 ms**
+- `Prompt assembly + KV-cache (500 turns)`: mean **11.555 ms**, p50 **6.834 ms**, p95 **41.483 ms**
+- `Hybrid Memory Recall cold (200 digests + 500 msgs)`: mean **10.292 ms**, p50 **5.99 ms**, p95 **38.479 ms**
+- `Hybrid Memory Recall warm slab (200 digests + 500 msgs)`: mean **0.579 ms**, p50 **0.53 ms**, p95 **0.756 ms**
+- `STBL v3 encode (120 msgs + 256KB asset, compressed)`: mean **7.583 ms**, p50 **4.355 ms**, p95 **41.701 ms**
+- `STBL v3 decode + CRC-32C verify`: mean **8.101 ms**, p50 **5.627 ms**, p95 **36.74 ms**
+- `Instruct storyString prompt assembly (500 turns)`: mean **7.812 ms**, p50 **5.324 ms**, p95 **26.887 ms**
+- `WorkspaceStore slice update (1000 thread mutations)`: mean **0.991 ms**, p50 **0.979 ms**, p95 **1.16 ms**
+

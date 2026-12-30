@@ -1,0 +1,6 @@
+{
+  "name": "Stable",
+  "description": "Ultra-lightweight roleplay studio PWA with Character Card V2 import/export, Lorebooks, branching chats, and single- and double-brace pronoun macros.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

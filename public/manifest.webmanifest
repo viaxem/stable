@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Stable Roleplay Studio",
+  "short_name": "Stable",
+  "description": "Ultra-lightweight roleplay studio with Character Card V2 import/export, Lorebooks, branching chats, and pronoun macros.",
+  "theme_color": "#0b0a0c",
+  "background_color": "#0b0a0c",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

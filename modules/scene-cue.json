@@ -1,0 +1,22 @@
+{
+  "id": "scene-cue",
+  "name": "Scene Cue",
+  "version": "1.0.0",
+  "description": "Example custom Tack Room module loaded from /modules. Adds an optional scene pacing cue tag without executing arbitrary code.",
+  "author": "Community",
+  "source": "custom",
+  "kind": "declarative",
+  "engine": {
+    "triggerTag": "scene_cue",
+    "promptHint": "When shifting locations or time of day, optionally add a brief cue like <scene_cue=Dusk · Tavern>.",
+    "commands": [
+      {
+        "trigger": "*\\cue <text>",
+        "description": "Set a quick pacing cue for the next turn."
+      }
+    ],
+    "config": {
+      "enabledByDefault": false
+    }
+  }
+}

@@ -46,6 +46,7 @@ import {
   sanitizeSceneDigests,
 } from '../core/recallLite';
 import { DEFAULT_CHAT_WINDOW_SIZE, normalizeChatWindowSize } from '../core/chatWindow';
+import { DEFAULT_TACK_ROOM_SETTINGS, sanitizeTackRoomSettings } from '../core/tackRoom';
 import {
   isGeminiNoSamplingOverride,
   normalizeDiscoveredModelsPayload,
@@ -527,6 +528,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   memoryRecallTopK: DEFAULT_RECALL_TOP_K,
   memoryRecallBudget: DEFAULT_RECALL_BUDGET,
   ultraZenMode: false,
+  tackRoom: DEFAULT_TACK_ROOM_SETTINGS,
   showExtrasTab: false,
   showExtrasScratchpad: false,
   showBubbleNames: true,
@@ -1658,6 +1660,7 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
             ? Math.max(48, Math.min(2048, Math.floor(rawSettings.memoryRecallBudget)))
             : DEFAULT_RECALL_BUDGET,
         ultraZenMode: rawSettings.ultraZenMode === true,
+        tackRoom: sanitizeTackRoomSettings(rawSettings.tackRoom),
         showExtrasTab: rawSettings.showExtrasTab === true,
         showExtrasScratchpad: Boolean(rawSettings.showExtrasScratchpad),
         showBubbleNames: rawSettings.showBubbleNames !== false,

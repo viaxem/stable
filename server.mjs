@@ -1373,6 +1373,47 @@ function acceptsEncoding(header, target) {
   return false;
 }
 var rustBlueprintCache = null;
+var MAX_MODULE_FILE_BYTES = 256 * 1024;
+var MAX_DISCOVERED_MODULES = 64;
+var SAFE_MODULE_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.json$/;
+function readTackRoomModules() {
+  const modulesDir = path.resolve(__dirname, "modules");
+  if (!fs.existsSync(modulesDir)) return [];
+  let realBase;
+  try {
+    realBase = fs.realpathSync(modulesDir);
+  } catch {
+    return [];
+  }
+  let dirEntries;
+  try {
+    dirEntries = fs.readdirSync(realBase, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const results = [];
+  for (const entry of dirEntries) {
+    if (results.length >= MAX_DISCOVERED_MODULES) break;
+    if (!entry.isFile() || !SAFE_MODULE_FILENAME_RE.test(entry.name)) continue;
+    const candidate = path.resolve(realBase, entry.name);
+    if (!candidate.startsWith(realBase + path.sep)) continue;
+    try {
+      const lstat = fs.lstatSync(candidate);
+      if (!lstat.isFile() || lstat.isSymbolicLink() || lstat.size > MAX_MODULE_FILE_BYTES) {
+        continue;
+      }
+      const rawText = fs.readFileSync(candidate, "utf8");
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const obj = parsed;
+      if (typeof obj.id !== "string" || typeof obj.name !== "string") continue;
+      results.push({ filename: entry.name, manifest: obj });
+    } catch {
+    }
+  }
+  results.sort((a, b) => a.filename.localeCompare(b.filename));
+  return results;
+}
 function readRustBlueprintFiles() {
   const baseDir = path.resolve(__dirname, "rust-server");
   const cargoPath = path.resolve(baseDir, "Cargo.toml");
@@ -1635,6 +1676,14 @@ async function createStableApp(options) {
       res.json(files);
     } catch {
       res.status(500).json({ error: "Failed to read Rust server blueprint files." });
+    }
+  });
+  app.get("/api/modules", (_req, res) => {
+    try {
+      const modules = readTackRoomModules();
+      res.json({ modules });
+    } catch {
+      res.status(500).json({ error: "Failed to scan /modules directory." });
     }
   });
   app.post("/api/test/gemini", async (req, res) => {

@@ -11,6 +11,7 @@ import {
   EyeOff,
   HardDrive,
   Maximize2,
+  Package,
   Palette,
   RotateCcw,
   Server,
@@ -54,6 +55,7 @@ import { SegmentedToggle } from './SegmentedToggle';
 import {
   normalizeChatWindowSize,
 } from '../core/chatWindow';
+import { DEFAULT_TACK_ROOM_SETTINGS } from '../core/tackRoom';
 
 const BackupStatsModal = lazy(() =>
   import('./BackupStatsModal').then((m) => ({ default: m.BackupStatsModal }))
@@ -63,6 +65,9 @@ const RichTextEditorModal = lazy(() =>
 );
 const ThemePickerModal = lazy(() =>
   import('./ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
+);
+const TackRoomModal = lazy(() =>
+  import('./TackRoomModal').then((m) => ({ default: m.TackRoomModal }))
 );
 
 export const APP_VERSION = 'v0.1.0-beta';
@@ -142,6 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [rustBlueprintError, setRustBlueprintError] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [backupStatsModalOpen, setBackupStatsModalOpen] = useState(false);
+  const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [resetModalMode, setResetModalMode] = useState<null | 'settings' | 'factory'>(null);
   const [cacheStats, setCacheStats] = useState<OfflineCacheStats>({
     imageCount: 0,
@@ -546,6 +552,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* # Tack Room */}
+        <section aria-label="Tack Room" className="border-t border-[var(--border-subtle)] pt-5">
+          {(() => {
+            const tr = settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS;
+            const activeCount = tr.enabled
+              ? tr.enabledIds.filter((id) => tr.installedIds.includes(id)).length
+              : 0;
+            return (
+              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Package className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                      <span>Tack Room</span>
+                      <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
+                        {tr.enabled ? `${activeCount} active` : 'Off'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                      Manage built-in Stable and custom /modules extensions. Toggle off to unload everything for maximum speed.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setTackRoomModalOpen(true)}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    Manage
+                  </button>
+                  <SegmentedToggle
+                    checked={Boolean(tr.enabled)}
+                    onChange={(checked) => {
+                      onUpdateSettings({
+                        ...settings,
+                        tackRoom: { ...tr, enabled: checked },
+                      });
+                      onNotify(checked ? 'Tack Room enabled' : 'Tack Room disabled');
+                    }}
+                    ariaLabel="Enable Tack Room"
+                  />
+                </div>
+              </div>
+            );
+          })()}
+        </section>
 
         {/* # Extras Tab */}
         <section aria-label="Extras" className="border-t border-[var(--border-subtle)] pt-5">
@@ -1751,6 +1805,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onApplyOptimizedStore={onApplyOptimizedStore}
             onNotify={onNotify}
             onClose={() => setBackupStatsModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {tackRoomModalOpen && (
+        <Suspense fallback={null}>
+          <TackRoomModal
+            open={tackRoomModalOpen}
+            tackRoom={settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS}
+            onChangeTackRoom={(nextTackRoom) => {
+              onUpdateSettings({ ...settings, tackRoom: nextTackRoom });
+            }}
+            onClose={() => setTackRoomModalOpen(false)}
+            onNotify={onNotify}
           />
         </Suspense>
       )}

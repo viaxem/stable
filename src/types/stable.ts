@@ -684,6 +684,8 @@ export interface UserSettings {
   memoryRecallBudget?: number;
   /** Beta mode: replaces top nav bar outside chat with a floating droplet blob navigator and condenses chat header controls */
   ultraZenMode?: boolean;
+  /** Master toggle & registry for Tack Room modules/extensions (disabled by default for zero overhead) */
+  tackRoom?: import('../core/tackRoom').TackRoomSettings;
   /** Toggle in Settings tab that reveals the icon-only Extras tab beside Settings */
   showExtrasTab?: boolean;
   /** Toggle for the lazy-loaded infinite whiteboard scratchpad inside Extras */

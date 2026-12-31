@@ -451,6 +451,7 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
         `${baseUrl}/api/test/gemini`,
         {
           method: 'POST',
+          agent: false,
           headers: {
             'Content-Type': 'application/json',
             'Content-Length': String(5 * 1024 * 1024),
@@ -478,5 +479,37 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
 
     const healthAfter = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthAfter.status, 200);
+  });
+
+  it('scans /modules JSON manifests safely on /api/modules', async () => {
+    const res = await new Promise<{ status: number; contentEncoding: string | undefined; body: string }>(
+      (resolve, reject) => {
+        const req = http.request(
+          `${baseUrl}/api/modules`,
+          { agent: false, headers: { 'Accept-Encoding': 'br, gzip' } },
+          (resp) => {
+            const chunks: Buffer[] = [];
+            resp.on('data', (c: Buffer) => chunks.push(c));
+            resp.on('end', () => {
+              resolve({
+                status: resp.statusCode ?? 0,
+                contentEncoding:
+                  typeof resp.headers['content-encoding'] === 'string'
+                    ? resp.headers['content-encoding']
+                    : undefined,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          }
+        );
+        req.on('error', reject);
+        req.end();
+      }
+    );
+    assert.equal(res.status, 200);
+    assert.equal(res.contentEncoding, undefined);
+    const parsed = JSON.parse(res.body) as { modules?: Array<{ filename: string; manifest: { id: string } }> };
+    assert.ok(Array.isArray(parsed.modules));
+    assert.ok(parsed.modules.some((m) => m.filename === 'scene-cue.json' && m.manifest.id === 'scene-cue'));
   });
 });

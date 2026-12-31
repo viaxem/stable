@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildDicePromptInstruction,
   DEFAULT_DICE_ROLL_CONFIG,
+  formatDiceRollBreakdown,
   formatDiceRollForModel,
   parseDiceExpression,
   rollDiceExpression,
@@ -195,5 +196,48 @@ test('chatTree preserves swipesDiceRolls per swipe across append and swipe delet
   assert.equal(pruned.messages[0].swipes.length, 1);
   assert.equal(pruned.messages[0].activeSwipeIndex, 0);
   assert.equal(pruned.messages[0].swipesDiceRolls?.[0]?.[0].label, 'Swipe1');
+});
+
+test('v0.1.1-alpha dice customization: anchorCharOffset, customTag, dividerStyle, continueCueTemplate', () => {
+  const cfg = sanitizeDiceRollConfig({
+    markerPlacement: 'both',
+    dividerStyle: 'callout',
+    showOutcomeText: false,
+    autoScrollOnContinue: false,
+    customTag: 'fate_check',
+    continueCueTemplate: 'Result {{total}} ({{expression}}) — {{outcome}}',
+  });
+  assert.equal(cfg.markerPlacement, 'both');
+  assert.equal(cfg.dividerStyle, 'callout');
+  assert.equal(cfg.showOutcomeText, false);
+  assert.equal(cfg.autoScrollOnContinue, false);
+  assert.equal(cfg.customTag, 'fate_check');
+
+  const cue = buildDicePromptInstruction(cfg);
+  assert.match(cue, /<fate_check=/);
+
+  const fallbackCfg = sanitizeDiceRollConfig({
+    markerPlacement: 'bogus',
+    dividerStyle: 'bogus',
+    customTag: 'Fate Check!!',
+  });
+  assert.equal(fallbackCfg.markerPlacement, 'both');
+  assert.equal(fallbackCfg.dividerStyle, 'hairline');
+  assert.equal(fallbackCfg.customTag, 'roll_dice');
+
+  const rec = rollDiceExpression({
+    expression: '1d20+3',
+    dc: 15,
+    label: 'Lockpick',
+    rng: () => 14,
+  });
+  const anchored = sanitizeDiceRollRecord({ ...rec, anchorCharOffset: 42 });
+  assert.equal(anchored?.anchorCharOffset, 42);
+  const badAnchor = sanitizeDiceRollRecord({ ...rec, anchorCharOffset: -5 });
+  assert.equal(badAnchor?.anchorCharOffset, undefined);
+
+  const modelMsg = formatDiceRollForModel(rec, cfg);
+  assert.equal(modelMsg, 'Result 17 (1d20+3) — SUCCESS vs DC 15');
+  assert.match(formatDiceRollBreakdown(rec), /\[14\]/);
 });
 

@@ -18,6 +18,9 @@ export type DiceRollPresetId =
   | 'brutal-d20'
   | 'custom';
 
+export type DiceMarkerPlacement = 'both' | 'inline' | 'top' | 'footer' | 'off';
+export type DiceDividerStyle = 'hairline' | 'callout' | 'compact';
+
 export interface DiceRollConfig {
   mode: DiceRollMode;
   presetId: DiceRollPresetId;
@@ -30,14 +33,20 @@ export interface DiceRollConfig {
   fumbleThreshold: 'min' | 'off';
   showBreakdown: boolean;
   showRollBadges: boolean;
+  showOutcomeText: boolean;
+  markerPlacement: DiceMarkerPlacement;
+  dividerStyle: DiceDividerStyle;
   traySide: 'right' | 'left';
   animationSpeed: 'snappy' | 'dramatic' | 'instant';
   soundFx: boolean;
   autoRollDelayMs: number;
+  autoScrollOnContinue: boolean;
   showHeaderButton: boolean;
   showDiceButton: boolean;
   injectPromptHint: boolean;
+  customTag: string;
   customPromptHint: string;
+  continueCueTemplate: string;
 }
 
 export interface ParsedDiceExpression {
@@ -87,6 +96,8 @@ export interface DiceRollRecord {
   natural?: number;
   createdAt: number;
   source: 'model' | 'manual' | 'command';
+  /** Character offset in the message raw swipe text where generation paused for this roll. */
+  anchorCharOffset?: number;
 }
 
 export interface PendingDiceRoll {
@@ -193,14 +204,20 @@ export const DEFAULT_DICE_ROLL_CONFIG: DiceRollConfig = {
   fumbleThreshold: 'min',
   showBreakdown: true,
   showRollBadges: true,
+  showOutcomeText: true,
+  markerPlacement: 'both',
+  dividerStyle: 'hairline',
   traySide: 'right',
   animationSpeed: 'snappy',
   soundFx: true,
   autoRollDelayMs: 450,
+  autoScrollOnContinue: true,
   showHeaderButton: true,
   showDiceButton: true,
   injectPromptHint: true,
+  customTag: 'roll_dice',
   customPromptHint: '',
+  continueCueTemplate: '',
 };
 
 function clampInt(raw: unknown, min: number, max: number, fallback: number): number {
@@ -246,6 +263,25 @@ export function sanitizeDiceRollConfig(raw: unknown): DiceRollConfig {
       ? obj.animationSpeed
       : DEFAULT_DICE_ROLL_CONFIG.animationSpeed;
 
+  const markerPlacement: DiceMarkerPlacement =
+    obj.markerPlacement === 'both' ||
+    obj.markerPlacement === 'inline' ||
+    obj.markerPlacement === 'top' ||
+    obj.markerPlacement === 'footer' ||
+    obj.markerPlacement === 'off'
+      ? obj.markerPlacement
+      : DEFAULT_DICE_ROLL_CONFIG.markerPlacement;
+
+  const dividerStyle: DiceDividerStyle =
+    obj.dividerStyle === 'hairline' || obj.dividerStyle === 'callout' || obj.dividerStyle === 'compact'
+      ? obj.dividerStyle
+      : DEFAULT_DICE_ROLL_CONFIG.dividerStyle;
+
+  const rawTag = typeof obj.customTag === 'string' ? obj.customTag.trim() : '';
+  const customTag = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(rawTag)
+    ? rawTag
+    : DEFAULT_DICE_ROLL_CONFIG.customTag;
+
   return {
     mode,
     presetId,
@@ -258,15 +294,22 @@ export function sanitizeDiceRollConfig(raw: unknown): DiceRollConfig {
     fumbleThreshold,
     showBreakdown: obj.showBreakdown !== false,
     showRollBadges: obj.showRollBadges !== false,
+    showOutcomeText: obj.showOutcomeText !== false,
+    markerPlacement,
+    dividerStyle,
     traySide,
     animationSpeed,
     soundFx: obj.soundFx !== false,
     autoRollDelayMs: clampInt(obj.autoRollDelayMs, 0, 3000, DEFAULT_DICE_ROLL_CONFIG.autoRollDelayMs),
+    autoScrollOnContinue: obj.autoScrollOnContinue !== false,
     showHeaderButton: obj.showHeaderButton !== false,
     showDiceButton: obj.showDiceButton !== false,
     injectPromptHint: obj.injectPromptHint !== false,
+    customTag,
     customPromptHint:
       typeof obj.customPromptHint === 'string' ? obj.customPromptHint.trim().slice(0, 1200) : '',
+    continueCueTemplate:
+      typeof obj.continueCueTemplate === 'string' ? obj.continueCueTemplate.trim().slice(0, 1200) : '',
   };
 }
 
@@ -745,13 +788,14 @@ export function scanStreamForDiceTrigger(
 export function buildDicePromptInstruction(
   config: DiceRollConfig,
   manifestHint?: string,
-  tagName = 'roll_dice'
+  tagName?: string
 ): string {
   if (!config.injectPromptHint) return '';
   if (config.customPromptHint.trim()) {
     return config.customPromptHint.trim();
   }
-  const cleanTag = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(tagName) ? tagName : 'roll_dice';
+  const candidateTag = (tagName || config.customTag || 'roll_dice').trim();
+  const cleanTag = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(candidateTag) ? candidateTag : 'roll_dice';
   const preset =
     config.presetId !== 'custom' ? DICE_ROLL_PRESETS[config.presetId] : undefined;
   const exampleExpr =
@@ -764,10 +808,7 @@ export function buildDicePromptInstruction(
   const advHint = config.allowAdvantage
     ? ' Optional attributes: dc=15 label="Stealth" adv/dis.'
     : ' Optional attributes: dc=15 label="Check".';
-  const baseHint = manifestHint?.trim()
-    ? ''
-    : '';
-  void baseHint;
+  void manifestHint;
   return [
     `[Dice Check Rule]`,
     `When an action has a risky or uncertain outcome, emit <${cleanTag}=${exampleExpr}> (or a formula like <${cleanTag}=2d6+2 dc=10 label="Persuade">) and STOP writing immediately after '>' so the user can roll.${advHint} ${ruleLine} Never invent or state the roll result yourself.`,
@@ -782,7 +823,28 @@ export function formatDiceRollOutcomeText(record: DiceRollRecord): string {
   return 'Rolled';
 }
 
-export function formatDiceRollForModel(record: DiceRollRecord): string {
+export function formatDiceRollBreakdown(record: DiceRollRecord): string {
+  const keptSet = new Set(record.keptIndices);
+  const diceDetail = record.rolls
+    .map((v, idx) => (keptSet.has(idx) ? `${v}` : `~${v}~`))
+    .join(', ');
+  const explText =
+    record.explodedRolls && record.explodedRolls.length > 0
+      ? ` +${record.explodedRolls.join('+')}`
+      : '';
+  const modText =
+    record.modifier === 0
+      ? ''
+      : record.modifier > 0
+        ? `+${record.modifier}`
+        : `${record.modifier}`;
+  return `[${diceDetail}${explText}]${modText}`;
+}
+
+export function formatDiceRollForModel(
+  record: DiceRollRecord,
+  config?: Partial<Pick<DiceRollConfig, 'continueCueTemplate' | 'customTag'>>
+): string {
   const keptSet = new Set(record.keptIndices);
   const diceDetail = record.rolls
     .map((v, idx) => (keptSet.has(idx) ? `${v}` : `~${v}~`))
@@ -807,8 +869,22 @@ export function formatDiceRollForModel(record: DiceRollRecord): string {
           : record.outcome === 'fail'
             ? `FAILURE vs DC ${record.dc}`
             : 'RESOLVED';
+  const rawTag = config?.customTag?.trim() || 'roll_dice';
+  const cleanTag = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(rawTag) ? rawTag : 'roll_dice';
+  const customTpl = config?.continueCueTemplate?.trim();
+  if (customTpl) {
+    return customTpl
+      .replace(/\{\{\s*label\s*\}\}/gi, record.label || 'Check')
+      .replace(/\{\{\s*expression\s*\}\}/gi, record.expression)
+      .replace(/\{\{\s*total\s*\}\}/gi, String(record.total))
+      .replace(/\{\{\s*outcome\s*\}\}/gi, outcomeLabel)
+      .replace(/\{\{\s*dc\s*\}\}/gi, record.dc !== undefined ? String(record.dc) : 'none')
+      .replace(/\{\{\s*rolls\s*\}\}/gi, diceDetail)
+      .replace(/\{\{\s*modifier\s*\}\}/gi, String(record.modifier))
+      .replace(/\{\{\s*tag\s*\}\}/gi, cleanTag);
+  }
   const labelPart = record.label ? ` for "${record.label}"` : '';
-  return `[Dice Roll Result${labelPart}: ${record.expression} -> [${diceDetail}]${explText}${modText} = ${record.total} (${outcomeLabel}). Continue seamlessly from where your previous text paused, weaving this roll result naturally into the scene without repeating already-written sentences or immediately emitting another <roll_dice> tag unless a separate check is genuinely required.]`;
+  return `[Dice Roll Result${labelPart}: ${record.expression} -> [${diceDetail}]${explText}${modText} = ${record.total} (${outcomeLabel}). Continue seamlessly from where your previous text paused, weaving this roll result naturally into the scene without repeating already-written sentences or immediately emitting another <${cleanTag}> tag unless a separate check is genuinely required.]`;
 }
 
 export function sanitizeDiceRollRecord(raw: unknown): DiceRollRecord | null {
@@ -866,6 +942,13 @@ export function sanitizeDiceRollRecord(raw: unknown): DiceRollRecord | null {
     typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now();
   const source: 'model' | 'manual' | 'command' =
     obj.source === 'model' || obj.source === 'command' ? obj.source : 'manual';
+  const anchorCharOffset =
+    typeof obj.anchorCharOffset === 'number' &&
+    Number.isInteger(obj.anchorCharOffset) &&
+    obj.anchorCharOffset >= 0 &&
+    obj.anchorCharOffset <= 200_000
+      ? obj.anchorCharOffset
+      : undefined;
 
   return {
     id,
@@ -883,5 +966,6 @@ export function sanitizeDiceRollRecord(raw: unknown): DiceRollRecord | null {
     ...(natural !== undefined ? { natural } : {}),
     createdAt,
     source,
+    ...(anchorCharOffset !== undefined ? { anchorCharOffset } : {}),
   };
 }

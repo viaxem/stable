@@ -33,9 +33,11 @@ import { resolveMacros } from '../../core/macros';
 import { applyRegexRules, splitReasoning } from '../../core/prose';
 import { DEFAULT_REASONING_CONFIG } from '../../core/seedData';
 import { getActiveDiceRollConfig } from '../../core/tackRoom';
+import { mergeRegexRules } from '../../core/tackRoomRuntime';
 import { AvatarPortrait, getAvatarShapeClass } from '../AvatarPortrait';
 import { AttachmentThumb } from '../ChatComposer';
 import { ColorfulEditor } from '../ColorfulEditor';
+import { DiceRollTopStrip } from './DiceRollMarkers';
 import type { FindHighlightOptions } from '../ProseText';
 import { StreamingMessageBody } from '../StreamingMessageBody';
 
@@ -213,10 +215,37 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     const combinedThinking = [storedReasoning, parsed.thinking].filter(Boolean).join('\n\n').trim();
     const rawDisplayBody =
       !isUser && reasoningEnabled && reasoningCfg.autoParse ? parsed.content : resolvedText;
-    const displayBody = useMemo(
-      () => applyRegexRules(rawDisplayBody, settings.regexRules, 'display'),
-      [rawDisplayBody, settings.regexRules]
+    const effectiveRegexRules = useMemo(
+      () => mergeRegexRules(settings.regexRules, settings.tackRoom),
+      [settings.regexRules, settings.tackRoom]
     );
+    const displayBody = useMemo(
+      () => applyRegexRules(rawDisplayBody, effectiveRegexRules, 'display'),
+      [rawDisplayBody, effectiveRegexRules]
+    );
+    const activeDiceRolls = !isOoc && settings.tackRoom?.enabled
+      ? msg.swipesDiceRolls?.[msg.activeSwipeIndex] ?? null
+      : null;
+    const activeDiceCfg = useMemo(
+      () => (activeDiceRolls && activeDiceRolls.length > 0 ? getActiveDiceRollConfig(settings.tackRoom) : null),
+      [activeDiceRolls, settings.tackRoom]
+    );
+    const dicePlacement = activeDiceCfg?.markerPlacement ?? 'both';
+    const showDiceMarkers = Boolean(
+      activeDiceCfg && activeDiceCfg.showRollBadges && dicePlacement !== 'off' && activeDiceRolls && activeDiceRolls.length > 0
+    );
+    const showTopDiceStrip = showDiceMarkers && (dicePlacement === 'both' || dicePlacement === 'top');
+    const showInlineDiceDividers = showDiceMarkers && (dicePlacement === 'both' || dicePlacement === 'inline');
+    const unanchoredDiceRolls = showDiceMarkers && activeDiceRolls
+      ? activeDiceRolls.filter((r) => typeof r.anchorCharOffset !== 'number')
+      : [];
+    const footerDiceRolls = showDiceMarkers && activeDiceRolls
+      ? dicePlacement === 'footer'
+        ? activeDiceRolls
+        : dicePlacement === 'inline'
+          ? unanchoredDiceRolls
+          : []
+      : [];
 
     const avatarSrc = isOoc ? '' : isUser ? personaAvatar : characterAvatar;
     const displayName = isOoc && !isUser ? 'OOC' : isUser ? personaName : (msg.speakerName || characterName);
@@ -711,6 +740,10 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                     </div>
                   );
                 })()}
+                {showTopDiceStrip && activeDiceRolls && activeDiceCfg && (
+                  <DiceRollTopStrip rolls={activeDiceRolls} config={activeDiceCfg} />
+                )}
+
                 <StreamingMessageBody
                   threadId={threadId}
                   messageId={msg.id}
@@ -725,79 +758,76 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   committedRawDisplayBody={rawDisplayBody}
                   committedDisplayBody={displayBody}
                   committedIsUnclosed={parsed.isUnclosed}
+                  rawMessageText={showInlineDiceDividers ? rawText : undefined}
+                  diceRolls={showInlineDiceDividers && activeDiceRolls ? activeDiceRolls : undefined}
+                  diceConfig={showInlineDiceDividers && activeDiceCfg ? activeDiceCfg : undefined}
+                  effectiveRegexRules={effectiveRegexRules}
                   findHighlight={findHighlight}
                   onZoomImage={onZoomImage}
                 />
 
-                {(() => {
-                  if (isOoc || !settings.tackRoom?.enabled) return null;
-                  const activeRolls = msg.swipesDiceRolls?.[msg.activeSwipeIndex];
-                  if (!activeRolls || activeRolls.length === 0) return null;
-                  const diceCfg = getActiveDiceRollConfig(settings.tackRoom);
-                  if (!diceCfg.showRollBadges) return null;
-                  return (
-                    <div
-                      data-testid="message-dice-rolls"
-                      className="mt-2 flex flex-wrap gap-1.5"
-                    >
-                      {activeRolls.map((rec) => {
-                        const tone =
-                          rec.outcome === 'crit'
-                            ? 'border-emerald-500/60 bg-emerald-500/12 text-[var(--text-primary)]'
-                            : rec.outcome === 'success'
-                              ? 'border-emerald-500/40 bg-emerald-500/8 text-[var(--text-primary)]'
-                              : rec.outcome === 'fumble'
-                                ? 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]'
-                                : rec.outcome === 'fail'
-                                  ? 'border-amber-500/50 bg-amber-500/10 text-[var(--text-primary)]'
-                                  : 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)]';
-                        const totalTone =
-                          rec.outcome === 'crit' || rec.outcome === 'success'
-                            ? 'text-emerald-500'
+                {footerDiceRolls.length > 0 && activeDiceCfg && (
+                  <div
+                    data-testid="message-dice-rolls"
+                    className="mt-2 flex flex-wrap gap-1.5"
+                  >
+                    {footerDiceRolls.map((rec) => {
+                      const tone =
+                        rec.outcome === 'crit'
+                          ? 'border-emerald-500/60 bg-emerald-500/12 text-[var(--text-primary)]'
+                          : rec.outcome === 'success'
+                            ? 'border-emerald-500/40 bg-emerald-500/8 text-[var(--text-primary)]'
                             : rec.outcome === 'fumble'
-                              ? 'text-[var(--danger)]'
+                              ? 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]'
                               : rec.outcome === 'fail'
-                                ? 'text-amber-500'
-                                : 'text-[var(--accent)]';
-                        return (
-                          <div
-                            key={rec.id}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${tone}`}
-                          >
-                            <Dices className={`w-3 h-3 shrink-0 ${totalTone}`} />
-                            {rec.label && (
-                              <span className="font-semibold truncate max-w-[140px]">
-                                {rec.label}
-                              </span>
-                            )}
-                            <span className="font-mono text-[10px] opacity-80">
-                              {rec.expression}
+                                ? 'border-amber-500/50 bg-amber-500/10 text-[var(--text-primary)]'
+                                : 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)]';
+                      const totalTone =
+                        rec.outcome === 'crit' || rec.outcome === 'success'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : rec.outcome === 'fumble'
+                            ? 'text-[var(--danger)]'
+                            : rec.outcome === 'fail'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-[var(--accent)]';
+                      return (
+                        <div
+                          key={rec.id}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${tone}`}
+                        >
+                          <Dices className={`w-3 h-3 shrink-0 ${totalTone}`} />
+                          {rec.label && (
+                            <span className="font-semibold truncate max-w-[140px]">
+                              {rec.label}
                             </span>
-                            <span className={`font-mono-tabular font-bold ${totalTone}`}>
-                              {rec.total}
+                          )}
+                          <span className="font-mono text-[10px] opacity-80">
+                            {rec.expression}
+                          </span>
+                          <span className={`font-mono-tabular font-bold ${totalTone}`}>
+                            {rec.total}
+                          </span>
+                          {rec.dc !== undefined && (
+                            <span className="font-mono-tabular text-[10px] opacity-80">
+                              / DC {rec.dc}
                             </span>
-                            {rec.dc !== undefined && (
-                              <span className="font-mono-tabular text-[10px] opacity-80">
-                                / DC {rec.dc}
-                              </span>
-                            )}
-                            {diceCfg.showBreakdown && rec.rolls.length > 0 && (
-                              <span className="font-mono-tabular text-[10px] opacity-75">
-                                [{rec.rolls.join(', ')}
-                                {rec.explodedRolls?.length ? ` +${rec.explodedRolls.join('+')}` : ''}]
-                                {rec.modifier !== 0
-                                  ? rec.modifier > 0
-                                    ? `+${rec.modifier}`
-                                    : rec.modifier
-                                  : ''}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
+                          )}
+                          {activeDiceCfg.showBreakdown && rec.rolls.length > 0 && (
+                            <span className="font-mono-tabular text-[10px] opacity-75">
+                              [{rec.rolls.join(', ')}
+                              {rec.explodedRolls?.length ? ` +${rec.explodedRolls.join('+')}` : ''}]
+                              {rec.modifier !== 0
+                                ? rec.modifier > 0
+                                  ? `+${rec.modifier}`
+                                  : rec.modifier
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {!isOoc && !isUser && (msg.swipes.length > 1 || isLastAssistant) && (
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">

@@ -31,6 +31,12 @@ import {
   type TackRoomSettings,
 } from './core/tackRoom';
 import {
+  applyTackRoomTagRules,
+  compileTackRoomRuntime,
+  evaluateTackRoomHooks,
+  mergeRegexRules,
+} from './core/tackRoomRuntime';
+import {
   formatDiceRollForModel,
   formatDiceRollOutcomeText,
   parseDiceExpression,
@@ -1082,9 +1088,46 @@ export default function App() {
     [activeModelKey, calibrationVersion]
   );
 
-  const activeTackRoomHints = useMemo(
-    () => getActiveTackRoomPromptHints(store.settings.tackRoom),
+  const tackRoomRuntime = useMemo(
+    () => compileTackRoomRuntime(store.settings.tackRoom),
     [store.settings.tackRoom]
+  );
+
+  const activeTackRoomHints = useMemo(() => {
+    const baseHints = getActiveTackRoomPromptHints(store.settings.tackRoom);
+    if (!tackRoomRuntime.active || tackRoomRuntime.promptRules.length === 0) {
+      return baseHints;
+    }
+    const msgs = inspectorMessagesRef.current;
+    const hookOut = evaluateTackRoomHooks({
+      runtime: { ...tackRoomRuntime, scripts: [] },
+      messages: msgs
+        .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'system')
+        .map((m) => ({
+          role: m.role as 'user' | 'assistant' | 'system',
+          content: getActiveMessageText(m),
+        })),
+      characterName: effectiveActiveCharacter?.name ?? '',
+      characterDescription: effectiveActiveCharacter?.description,
+      characterPersonality: effectiveActiveCharacter?.personality,
+      characterScenario: effectiveActiveCharacter?.scenario,
+      chatVariables: threadForInspector?.chatVariables,
+    });
+    return [baseHints, hookOut.systemAppend, hookOut.scenarioAppend, hookOut.personalityAppend]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join('\n\n');
+  }, [
+    store.settings.tackRoom,
+    tackRoomRuntime,
+    effectiveActiveCharacter,
+    threadForInspector?.chatVariables,
+    promptMessagesSignature,
+  ]);
+
+  const effectiveRegexRules = useMemo(
+    () => mergeRegexRules(store.settings.regexRules, store.settings.tackRoom),
+    [store.settings.regexRules, store.settings.tackRoom]
   );
 
   const promptBuildParams = useMemo(() => {
@@ -1105,7 +1148,7 @@ export default function App() {
       reasoning: store.backendConfig.reasoning,
       promptManager: store.backendConfig.promptManager,
       contextTemplate: store.backendConfig.contextTemplate,
-      regexRules: store.settings.regexRules,
+      regexRules: effectiveRegexRules,
       authorNoteOverride: threadForInspector?.authorNoteOverride,
       memorySummary: threadForInspector?.memorySummary,
       stateTracker: threadForInspector?.stateTracker,
@@ -1150,7 +1193,7 @@ export default function App() {
     store.backendConfig.reasoning,
     store.backendConfig.promptManager,
     store.backendConfig.contextTemplate,
-    store.settings.regexRules,
+    effectiveRegexRules,
     store.settings.preferCharPrompt,
     store.settings.preferCharInstructions,
     store.settings.stripSpeakerPrefix,
@@ -1858,10 +1901,39 @@ export default function App() {
     }
 
     const tackRoomSettings = currentStore.settings.tackRoom;
+    const activeRuntime = compileTackRoomRuntime(tackRoomSettings);
     const diceRollActive = isTackRoomModuleActive(tackRoomSettings, 'dice-roll');
     const diceCfg = diceRollActive ? getActiveDiceRollConfig(tackRoomSettings) : null;
     const diceTriggerTag = diceRollActive ? getActiveDiceTriggerTag(tackRoomSettings) : 'roll_dice';
-    const tackRoomHints = getActiveTackRoomPromptHints(tackRoomSettings);
+    const baseTackRoomHints = getActiveTackRoomPromptHints(tackRoomSettings);
+    const genEffectiveRegex = activeRuntime.active
+      ? mergeRegexRules(currentStore.settings.regexRules, tackRoomSettings)
+      : currentStore.settings.regexRules;
+    const hookEval = activeRuntime.active
+      ? evaluateTackRoomHooks({
+          runtime: activeRuntime,
+          messages: historyForPrompt
+            .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'system')
+            .map((m) => ({
+              role: m.role as 'user' | 'assistant' | 'system',
+              content: getActiveMessageText(m),
+            })),
+          characterName: primaryChar.name,
+          characterDescription: primaryChar.description,
+          characterPersonality: primaryChar.personality,
+          characterScenario: primaryChar.scenario,
+          chatVariables: threadObj?.chatVariables,
+        })
+      : null;
+    const tackRoomHints = [
+      baseTackRoomHints,
+      hookEval?.systemAppend ?? '',
+      hookEval?.scenarioAppend ?? '',
+      hookEval?.personalityAppend ?? '',
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join('\n\n');
 
     const prevCalibrationFactor = getModelCalibrationMultiplier(activeModelName);
     const assembled = assemblePrompt({
@@ -1876,7 +1948,7 @@ export default function App() {
       reasoning: effectiveBackend.reasoning,
       promptManager: effectiveBackend.promptManager,
       contextTemplate: effectiveBackend.contextTemplate,
-      regexRules: currentStore.settings.regexRules,
+      regexRules: genEffectiveRegex,
       authorNoteOverride: threadObj?.authorNoteOverride,
       memorySummary: threadObj?.memorySummary,
       stateTracker: threadObj?.stateTracker,
@@ -1887,7 +1959,9 @@ export default function App() {
       precomputedRecall,
       pendingGuide: oneShotGuide,
       tackRoomHints: tackRoomHints || undefined,
-      trailingUserCue: continueDice ? formatDiceRollForModel(continueDice.rollRecord) : undefined,
+      trailingUserCue: continueDice
+        ? formatDiceRollForModel(continueDice.rollRecord, diceCfg ?? undefined)
+        : undefined,
       groupMembers,
       preferCharPrompt: currentStore.settings.preferCharPrompt,
       preferCharInstructions: currentStore.settings.preferCharInstructions,
@@ -1961,7 +2035,7 @@ export default function App() {
         accumulatedReasoning: combinedReasoning,
         stripSpeakerPrefix: shouldStrip,
         speakerAliases,
-        regexRules: latestSettings.regexRules,
+        regexRules: genEffectiveRegex,
         startedAt,
         firstTokenAt,
         finishedAt: performance.now(),
@@ -2096,14 +2170,62 @@ export default function App() {
           persistTokenCalibrationToStorage();
           setCalibrationVersion((v) => v + 1);
         }
-        if (assembled.nextLoreLastFired || assembled.nextChatVariables) {
+        const hasHookVars = Boolean(
+          hookEval &&
+            (Object.keys(hookEval.variablePatch).length > 0 || hookEval.deletedVars.length > 0)
+        );
+        const tagResult =
+          activeRuntime.active && activeRuntime.tagRules.length > 0 && outcome.text
+            ? (() => {
+                // Keep pre-roll anchored prose untouched so anchorCharOffset stays exact.
+                const splitOffset = continueDice ? Math.min(prefixText.length, outcome.text.length) : 0;
+                const frozenHead = outcome.text.slice(0, splitOffset);
+                const tail = outcome.text.slice(splitOffset);
+                const res = applyTackRoomTagRules(tail, activeRuntime);
+                return {
+                  ...res,
+                  cleanedText: splitOffset > 0 ? `${frozenHead}${res.cleanedText}` : res.cleanedText,
+                };
+              })()
+            : null;
+        const hasTagVars = Boolean(tagResult && Object.keys(tagResult.variablePatch).length > 0);
+        const textChangedByTags = Boolean(
+          tagResult && tagResult.capturedCount > 0 && tagResult.cleanedText !== outcome.text
+        );
+        if (
+          assembled.nextLoreLastFired ||
+          assembled.nextChatVariables ||
+          hasHookVars ||
+          hasTagVars ||
+          textChangedByTags
+        ) {
           const nextMap = assembled.nextLoreLastFired;
-          const nextVars = assembled.nextChatVariables;
-          updateThread(targetThreadId, (t) => ({
-            ...t,
-            ...(nextMap ? { loreLastFired: nextMap } : {}),
-            ...(nextVars ? { chatVariables: nextVars } : {}),
-          }));
+          const baseVars = assembled.nextChatVariables;
+          updateThread(targetThreadId, (t) => {
+            let next = t;
+            if (textChangedByTags && tagResult) {
+              next = updateActiveSwipeText(next, targetAssistantMsgId, tagResult.cleanedText, false);
+            }
+            const mergedVars: Record<string, string> = {
+              ...(baseVars ?? next.chatVariables ?? {}),
+            };
+            if (hookEval) {
+              for (const dk of hookEval.deletedVars) delete mergedVars[dk];
+              for (const [k, v] of Object.entries(hookEval.variablePatch)) {
+                mergedVars[k] = v;
+              }
+            }
+            if (tagResult) {
+              for (const [k, v] of Object.entries(tagResult.variablePatch)) {
+                mergedVars[k] = v;
+              }
+            }
+            return {
+              ...next,
+              ...(nextMap ? { loreLastFired: nextMap } : {}),
+              ...(baseVars || hasHookVars || hasTagVars ? { chatVariables: mergedVars } : {}),
+            };
+          });
         }
         const interval = latestStoreRef.current.settings.autoSummarizeEvery ?? 0;
         if (interval > 0) {
@@ -2160,14 +2282,18 @@ export default function App() {
             : targetMsg.activeSwipeIndex;
         const prefixText = targetMsg.swipes[targetSwipeIdx] ?? pending.partialText ?? '';
         const prefixReasoning = targetMsg.swipesReasoning?.[targetSwipeIdx] ?? '';
+        const anchoredRecord: DiceRollRecord =
+          record.anchorCharOffset !== undefined
+            ? record
+            : { ...record, anchorCharOffset: prefixText.length };
         const updatedThread = appendDiceRollToActiveSwipe(
           hydrated,
           pending.messageId,
-          record,
+          anchoredRecord,
           targetSwipeIdx
         );
         updateThread(pending.threadId, () => updatedThread);
-        recordRecentDiceRoll(pending.threadId, record);
+        recordRecentDiceRoll(pending.threadId, anchoredRecord);
         setPendingDiceRoll(null);
         setPendingDiceDraft(null);
         if (closeTray) setDiceTrayOpen(false);
@@ -2184,7 +2310,7 @@ export default function App() {
             continueDice: {
               prefixText,
               prefixReasoning,
-              rollRecord: record,
+              rollRecord: anchoredRecord,
             },
           }
         );
@@ -2364,6 +2490,53 @@ export default function App() {
       }
     },
     [handleExecuteDiceRoll, pendingDiceRoll, notify]
+  );
+
+  const handleRunTackRoomScript = useCallback(
+    (moduleId: string, threadId: string) => {
+      const current = latestStoreRef.current;
+      const runtime = compileTackRoomRuntime(current.settings.tackRoom);
+      if (!runtime.active) return;
+      const script = runtime.scripts.find((s) => s.moduleId === moduleId);
+      if (!script) {
+        notify('Module has no LoreScript to run.');
+        return;
+      }
+      const thread = current.threads.find((t) => t.id === threadId);
+      if (!thread) return;
+      const char = current.characters.find((c) => c.id === thread.characterId);
+      const res = evaluateTackRoomHooks({
+        runtime,
+        messages: thread.messages
+          .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'system')
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant' | 'system',
+            content: getActiveMessageText(m),
+          })),
+        characterName: char?.name ?? '',
+        characterDescription: char?.description,
+        characterPersonality: char?.personality,
+        characterScenario: char?.scenario,
+        chatVariables: thread.chatVariables,
+        singleModuleScript: script,
+      });
+      if (Object.keys(res.variablePatch).length > 0 || res.deletedVars.length > 0) {
+        updateThread(threadId, (t) => {
+          const nextVars: Record<string, string> = { ...(t.chatVariables ?? {}) };
+          for (const dk of res.deletedVars) delete nextVars[dk];
+          for (const [k, v] of Object.entries(res.variablePatch)) nextVars[k] = v;
+          return { ...t, chatVariables: nextVars };
+        });
+      }
+      if (res.errors.length > 0) {
+        notify(`${script.moduleName}: ${res.errors[0].error}`);
+      } else if (res.logs.length > 0) {
+        notify(res.logs[0]);
+      } else {
+        notify(`Ran ${script.moduleName}.`);
+      }
+    },
+    [notify, updateThread]
   );
 
   const resolveSpeakerForThread = (
@@ -4522,6 +4695,7 @@ export default function App() {
                 onOpenTackRoom={() => setTackRoomModalOpen(true)}
                 onOpenDiceTray={() => setDiceTrayOpen((v) => !v)}
                 onRollCommand={handleRollCommand}
+                onRunTackRoomScript={handleRunTackRoomScript}
                 onResumePendingDiceRoll={() => setDiceTrayOpen(true)}
                 onDismissPendingDiceRoll={handleDismissPendingDiceRoll}
                 zenMode={effectiveZenMode}

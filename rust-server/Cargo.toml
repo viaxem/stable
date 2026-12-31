@@ -1,6 +1,6 @@
 [package]
 name = "stable-server"
-version = "0.1.0-beta"
+version = "0.1.1-alpha"
 edition = "2021"
 description = "Lightweight standalone Axum backend and static asset server for Stable"
 

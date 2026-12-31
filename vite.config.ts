@@ -113,8 +113,8 @@ export default defineConfig(() => {
           }
           const pkgJsonPath = path.resolve(ROOT_DIR, 'package.json');
           const version = fs.existsSync(pkgJsonPath)
-            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.0-beta')
-            : '0.1.0-beta';
+            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.1-alpha')
+            : '0.1.1-alpha';
           const buildHash = hasher.digest('hex').slice(0, 8);
           const cacheName = `stable-shell-v${version}-${buildHash}`;
 

@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo
 import {
   ArrowDown,
   ArrowLeft,
+  Backpack,
   Bookmark,
   BookOpen,
   BookPlus,
@@ -14,17 +15,22 @@ import {
   ChevronRight,
   ChevronUp,
   Code2,
+  Coins,
   Columns2,
   Command,
+  Compass,
   Copy,
   Dices,
   Download,
   Edit3,
+  Eye,
   EyeOff,
   FileImage,
   FileJson,
   FileText,
+  Flame,
   GitBranch,
+  Heart,
   Image as ImageIcon,
   ImagePlus,
   Info,
@@ -38,7 +44,10 @@ import {
   Pin,
   Plus,
   RotateCcw,
+  Scroll,
   Search,
+  Shield,
+  Sliders,
   Sparkles,
   Star,
   Trash2,
@@ -48,7 +57,9 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AssembledPrompt,
@@ -89,7 +100,16 @@ import {
   normalizeChatLorebookMode,
 } from '../core/lorebook';
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
-import { getActiveDiceRollConfig, isTackRoomModuleActive } from '../core/tackRoom';
+import {
+  getActiveDiceRollConfig,
+  isTackRoomModuleActive,
+  type TackRoomIconName,
+} from '../core/tackRoom';
+import {
+  compileTackRoomRuntime,
+  type CompiledTackRoomCommand,
+  type CompiledTackRoomHeaderAction,
+} from '../core/tackRoomRuntime';
 import type { PendingDiceRoll } from '../core/diceEngine';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
@@ -171,6 +191,38 @@ const CardGalleryModal = lazy(() =>
 const ExtrasWhiteboard = lazy(() =>
   import('./ExtrasWhiteboard').then((m) => ({ default: m.ExtrasWhiteboard }))
 );
+const StatusHudBar = lazy(() =>
+  import('./StatusHudBar').then((m) => ({ default: m.StatusHudBar }))
+);
+
+function renderTackRoomIcon(name: TackRoomIconName | undefined, className = 'w-3.5 h-3.5') {
+  switch (name) {
+    case 'heart':
+      return <Heart className={className} />;
+    case 'shield':
+      return <Shield className={className} />;
+    case 'coins':
+      return <Coins className={className} />;
+    case 'backpack':
+      return <Backpack className={className} />;
+    case 'flame':
+      return <Flame className={className} />;
+    case 'compass':
+      return <Compass className={className} />;
+    case 'scroll':
+      return <Scroll className={className} />;
+    case 'bolt':
+      return <Zap className={className} />;
+    case 'sliders':
+      return <Sliders className={className} />;
+    case 'wand':
+      return <Wand2 className={className} />;
+    case 'eye':
+      return <Eye className={className} />;
+    default:
+      return <Sparkles className={className} />;
+  }
+}
 
 interface ChatViewProps {
   character: CharacterCard;
@@ -269,6 +321,7 @@ interface ChatViewProps {
   onOpenTackRoom?: () => void;
   onOpenDiceTray?: () => void;
   onRollCommand?: (expr: string) => void;
+  onRunTackRoomScript?: (moduleId: string, threadId: string) => void;
   onResumePendingDiceRoll?: () => void;
   onDismissPendingDiceRoll?: () => void;
   zenMode?: boolean;
@@ -362,6 +415,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onOpenTackRoom,
   onOpenDiceTray,
   onRollCommand,
+  onRunTackRoomScript,
   onResumePendingDiceRoll,
   onDismissPendingDiceRoll,
   zenMode: controlledZenMode,
@@ -418,6 +472,106 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [headerSkewerOpen, setHeaderSkewerOpen] = useState(false);
   const headerSkewerRef = useRef<HTMLDivElement>(null);
+  const [hudTopOpen, setHudTopOpen] = useState(false);
+  const [hudSideOpen, setHudSideOpen] = useState(false);
+  const tackRoomRuntime = useMemo(
+    () => compileTackRoomRuntime(settings.tackRoom),
+    [settings.tackRoom]
+  );
+  const handleUpdateChatVar = useCallback(
+    (varKey: string, value: string) => {
+      onUpdateThread(thread.id, (t) => ({
+        ...t,
+        chatVariables: {
+          ...(t.chatVariables ?? {}),
+          [varKey]: value,
+        },
+      }));
+    },
+    [onUpdateThread, thread.id]
+  );
+  const runTackRoomAction = useCallback(
+    (
+      action:
+        | Pick<CompiledTackRoomCommand, 'moduleId' | 'action' | 'varKey' | 'value' | 'template'>
+        | CompiledTackRoomHeaderAction,
+      arg = ''
+    ) => {
+      const kind = 'action' in action ? action.action : undefined;
+      if (kind === 'open_hud' || kind === 'toggle_hud') {
+        const target = 'target' in action ? action.target : undefined;
+        if (target === 'side') setHudSideOpen((v) => !v);
+        else if (target === 'top') setHudTopOpen((v) => !v);
+        else {
+          const hasTop = tackRoomRuntime.topMeters.length > 0;
+          const hasSide = tackRoomRuntime.sideWidgets.length > 0;
+          if (hasTop) setHudTopOpen((v) => !v);
+          if (hasSide && !hasTop) setHudSideOpen((v) => !v);
+        }
+        return;
+      }
+      if (kind === 'set_var' && action.varKey) {
+        const val = arg.trim() || action.value || '';
+        handleUpdateChatVar(action.varKey, val);
+        onNotify?.(`${action.varKey} = ${val}`);
+        return;
+      }
+      if (kind === 'inc_var' && action.varKey) {
+        const delta = Number.parseFloat(arg.trim() || action.value || '1');
+        if (!Number.isFinite(delta)) return;
+        onUpdateThread(thread.id, (t) => {
+          const curr = Number.parseFloat(t.chatVariables?.[action.varKey!] ?? '0');
+          const next = (Number.isFinite(curr) ? curr : 0) + delta;
+          return {
+            ...t,
+            chatVariables: { ...(t.chatVariables ?? {}), [action.varKey!]: String(next) },
+          };
+        });
+        return;
+      }
+      if (kind === 'run_script') {
+        onRunTackRoomScript?.(action.moduleId, thread.id);
+        return;
+      }
+      if (kind === 'command' && 'target' in action && action.target) {
+        const cmd = tackRoomRuntime.commands.find(
+          (c) => c.trigger.toLowerCase() === action.target!.toLowerCase()
+        );
+        if (cmd) {
+          if (cmd.action === 'send' && cmd.template) {
+            onSendMessage(cmd.template);
+          } else if (cmd.action === 'insert' && cmd.template) {
+            composerHandleRef.current?.setText(cmd.template);
+          } else {
+            runTackRoomAction(cmd);
+          }
+        }
+        return;
+      }
+      if ('template' in action && action.template) {
+        const resolved = arg.trim()
+          ? `${action.template.replace(/\{\{\s*arg\s*\}\}/gi, arg.trim())}`
+          : action.template.replace(/\{\{\s*arg\s*\}\}/gi, '').trim();
+        if (kind === 'send') {
+          onSendMessage(resolved);
+        } else {
+          composerHandleRef.current?.setText((prev) => {
+            const stripped = prev.replace(/(?:^|\s)\*\\[^\s]*$/, '').trim();
+            return stripped ? `${stripped} ${resolved}` : resolved;
+          });
+        }
+      }
+    },
+    [
+      tackRoomRuntime,
+      handleUpdateChatVar,
+      onUpdateThread,
+      thread.id,
+      onRunTackRoomScript,
+      onSendMessage,
+      onNotify,
+    ]
+  );
   const [exportCardMenuOpen, setExportCardMenuOpen] = useState(false);
   const [exportChatMenuOpen, setExportChatMenuOpen] = useState(false);
   const [exportPromptFormat, setExportPromptFormat] = useState<null | 'png' | 'json' | 'stbl'>(null);
@@ -1302,7 +1456,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       };
     });
 
-    return [...builtins, ...customItems];
+    const tackRoomItems: StarCommandDef[] = tackRoomRuntime.commands.map((cmd) => {
+      const normalized = cmd.trigger.startsWith('*\\') ? cmd.trigger : `*\\${cmd.trigger.replace(/^\/+/, '')}`;
+      return {
+        trigger: normalized,
+        label: cmd.moduleName,
+        description: cmd.description,
+        needsArg: cmd.action === 'set_var' || cmd.action === 'inc_var',
+        run: (arg) => runTackRoomAction(cmd, arg),
+      };
+    });
+
+    if (tackRoomRuntime.hudWidgets.length > 0) {
+      tackRoomItems.push({
+        trigger: '*\\hud',
+        label: 'Toggle Status HUD',
+        description: 'Open or collapse the Status HUD (top | side)',
+        run: (arg) => {
+          const target = arg.trim().toLowerCase();
+          if (target === 'side') setHudSideOpen((v) => !v);
+          else if (target === 'top') setHudTopOpen((v) => !v);
+          else {
+            if (tackRoomRuntime.topMeters.length > 0) setHudTopOpen((v) => !v);
+            if (tackRoomRuntime.sideWidgets.length > 0) setHudSideOpen((v) => !v);
+          }
+        },
+      });
+    }
+
+    return [...builtins, ...tackRoomItems, ...customItems];
   }, [
     persona.name,
     isStreaming,
@@ -1312,6 +1494,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     thread.id,
     hasCheckpoint,
     settings.quickReplies,
+    tackRoomRuntime,
+    runTackRoomAction,
     onImpersonate,
     onCreateCheckpoint,
     onRespawnCheckpoint,
@@ -2073,6 +2257,23 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                           <span>Tack Room</span>
                         </button>
                       )}
+                      {tackRoomRuntime.headerActions.map((ha) => (
+                        <button
+                          key={`${ha.moduleId}:${ha.id}`}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            runTackRoomAction(ha);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <span className="text-[var(--accent)]">
+                            {renderTackRoomIcon(ha.icon, 'w-3.5 h-3.5')}
+                          </span>
+                          <span className="truncate">{ha.label}</span>
+                        </button>
+                      ))}
                       {settings.showFindButton !== false && (
                         <button
                           type="button"
@@ -2164,6 +2365,19 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       {pendingForThread && <span className="hidden sm:inline">Roll</span>}
                     </button>
                   )}
+                  {tackRoomRuntime.headerActions.map((ha) => (
+                    <button
+                      key={`${ha.moduleId}:${ha.id}`}
+                      type="button"
+                      data-testid={`tack-room-header-action-${ha.id}`}
+                      onClick={() => runTackRoomAction(ha)}
+                      aria-label={ha.label}
+                      title={`${ha.label} (${ha.moduleName})`}
+                      className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                    >
+                      {renderTackRoomIcon(ha.icon, 'w-3.5 h-3.5')}
+                    </button>
+                  ))}
                   {showTackHeaderBtn && (
                     <button
                       type="button"
@@ -2377,6 +2591,21 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               </button>
             </div>
           </div>
+        )}
+
+        {tackRoomRuntime.hudWidgets.length > 0 && (
+          <Suspense fallback={null}>
+            <StatusHudBar
+              topMeters={tackRoomRuntime.topMeters}
+              sideWidgets={tackRoomRuntime.sideWidgets}
+              chatVariables={thread.chatVariables}
+              topOpen={hudTopOpen}
+              sideOpen={hudSideOpen}
+              onToggleTop={() => setHudTopOpen((v) => !v)}
+              onToggleSide={() => setHudSideOpen((v) => !v)}
+              onUpdateVar={handleUpdateChatVar}
+            />
+          </Suspense>
         )}
 
         {/* Message Stream */}

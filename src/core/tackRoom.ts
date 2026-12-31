@@ -2,8 +2,9 @@
  * Tack Room module manifest schema, strict validator, built-in Stable registry,
  * and `/modules` discovery client.
  *
- * Modules are strictly declarative JSON + typed built-in engines (never raw eval
- * or arbitrary DOM scripts) so Tack Room stays fast, safe, and zero-bloat when off.
+ * Modules combine declarative JSON hooks (prompt injections, variable ops,
+ * regex transforms, custom tags, star commands, header actions, Status HUD
+ * widgets) with the sandboxed, zero-eval LoreScript interpreter.
  */
 import { stripPrototypeKeys } from './coreUtils';
 import {
@@ -18,9 +19,110 @@ export type TackRoomViewLayout = 'default' | 'compact';
 export type TackRoomModuleKind = 'dice-roll' | 'status-hud' | 'declarative';
 export type TackRoomModuleOrigin = 'builtin' | 'folder' | 'imported';
 
+export type TackRoomPromptPosition =
+  | 'system'
+  | 'before_char'
+  | 'after_char'
+  | 'post_history'
+  | 'in_chat';
+
+export type TackRoomRegexPlacement = 'user_input' | 'ai_output' | 'display' | 'prompt';
+
+export type TackRoomHudSlot = 'top-meter' | 'side-drawer';
+export type TackRoomHudFormat = 'bar' | 'counter' | 'list' | 'text';
+export type TackRoomHudTone = 'accent' | 'emerald' | 'amber' | 'danger' | 'indigo';
+
+export interface TackRoomPromptRule {
+  id: string;
+  label?: string;
+  position: TackRoomPromptPosition;
+  depth?: number;
+  content: string;
+  keys?: string[];
+  enabled?: boolean;
+}
+
+export interface TackRoomRegexRule {
+  id: string;
+  label?: string;
+  pattern: string;
+  flags?: string;
+  replacement: string;
+  placements: TackRoomRegexPlacement[];
+  enabled?: boolean;
+}
+
+export interface TackRoomTagRule {
+  id: string;
+  /** XML-like tag name, e.g. `hp` matching `<hp=85>` or `<hp>85</hp>` */
+  tag: string;
+  mode: 'strip' | 'capture_var' | 'callout';
+  /** Variable key updated when `mode === 'capture_var'`. */
+  varKey?: string;
+  /** Display template for `mode === 'callout'`, supports `{{value}}` and `{{tag}}`. */
+  template?: string;
+  enabled?: boolean;
+}
+
+export type TackRoomCommandAction =
+  | 'insert'
+  | 'send'
+  | 'set_var'
+  | 'inc_var'
+  | 'run_script'
+  | 'open_hud';
+
 export interface TackRoomModuleCommand {
   trigger: string;
   description: string;
+  action?: TackRoomCommandAction;
+  varKey?: string;
+  value?: string;
+  template?: string;
+}
+
+export type TackRoomHeaderActionKind =
+  | 'command'
+  | 'set_var'
+  | 'inc_var'
+  | 'run_script'
+  | 'toggle_hud';
+
+export type TackRoomIconName =
+  | 'sparkles'
+  | 'heart'
+  | 'shield'
+  | 'coins'
+  | 'backpack'
+  | 'flame'
+  | 'compass'
+  | 'scroll'
+  | 'bolt'
+  | 'sliders'
+  | 'wand'
+  | 'eye';
+
+export interface TackRoomHeaderAction {
+  id: string;
+  label: string;
+  icon?: TackRoomIconName;
+  action: TackRoomHeaderActionKind;
+  target?: string;
+  varKey?: string;
+  value?: string;
+}
+
+export interface TackRoomHudWidget {
+  id: string;
+  label: string;
+  slot: TackRoomHudSlot;
+  format: TackRoomHudFormat;
+  varKey: string;
+  maxVarKey?: string;
+  max?: number;
+  unit?: string;
+  tone?: TackRoomHudTone;
+  defaultValue?: string;
 }
 
 export interface TackRoomModuleEngine {
@@ -28,8 +130,20 @@ export interface TackRoomModuleEngine {
   promptHint?: string;
   /** Optional XML-like tag name (e.g. "roll_dice") the engine listens for. */
   triggerTag?: string;
-  /** Optional command hints surfaced by the module. */
+  /** Structured prompt injection rules. */
+  promptRules?: TackRoomPromptRule[];
+  /** Scoped safe regex replacement rules. */
+  regexRules?: TackRoomRegexRule[];
+  /** Declarative custom stream/output tag hooks. */
+  tagRules?: TackRoomTagRule[];
+  /** Custom `*\cmd` star commands surfaced in the chat composer. */
   commands?: TackRoomModuleCommand[];
+  /** Custom quick-action buttons added to the chat header / skewer menu. */
+  headerActions?: TackRoomHeaderAction[];
+  /** Declarative Status HUD meters & side-drawer inventory/note widgets. */
+  hudWidgets?: TackRoomHudWidget[];
+  /** Optional sandboxed, zero-eval LoreScript source code. */
+  script?: string;
   /** Optional JSON-safe module configuration defaults. */
   config?: Record<string, string | number | boolean>;
 }
@@ -66,7 +180,8 @@ export interface TackRoomSettings {
 }
 
 export const TACK_ROOM_MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
-const TRIGGER_TAG_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
+export const TACK_ROOM_TRIGGER_TAG_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
+const VAR_KEY_RE = /^[a-zA-Z0-9._-]{1,48}$/;
 const MAX_CUSTOM_MODULES = 64;
 const MAX_PROMPT_HINT_CHARS = 2000;
 const MAX_DESCRIPTION_CHARS = 360;
@@ -74,6 +189,12 @@ const MAX_NAME_CHARS = 64;
 const MAX_AUTHOR_CHARS = 48;
 const MAX_VERSION_CHARS = 24;
 const MAX_COMMANDS = 16;
+const MAX_PROMPT_RULES = 16;
+const MAX_REGEX_RULES = 20;
+const MAX_TAG_RULES = 16;
+const MAX_HEADER_ACTIONS = 8;
+const MAX_HUD_WIDGETS = 16;
+const MAX_SCRIPT_CHARS = 16_000;
 const MAX_CONFIG_KEYS = 24;
 
 export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
@@ -92,9 +213,9 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
   {
     id: 'dice-roll',
     name: 'Dice Roll',
-    version: '0.2.0',
+    version: '0.3.0',
     description:
-      'Model-triggered <roll_dice=...> checks with slide-out dice tray, formulas (2d20kh1, 4d6dl1, !), DC targets, and seamless continuation.',
+      'Model-triggered <roll_dice=...> checks with persistent inline continuation anchors, top roll strip, slide-out tray, formulas (2d20kh1, 4d6dl1, !), and DC targets.',
     author: 'Stable',
     source: 'stable',
     kind: 'dice-roll',
@@ -111,10 +232,238 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
   },
 ];
 
+export const TACK_ROOM_STARTER_TEMPLATES: readonly TackRoomModuleManifest[] = [
+  {
+    id: 'rpg-status-hud',
+    name: 'RPG Status HUD',
+    version: '1.0.0',
+    description:
+      'Adds a peek-down HP/MP/Gold meter bar, side inventory drawer, <stat=...>/<loot=...> auto-tracking tags, and quick heal command.',
+    author: 'Community',
+    source: 'custom',
+    kind: 'status-hud',
+    engine: {
+      promptHint:
+        'When HP, MP, or Gold changes, emit a compact tag like <hp=85>, <mp=30>, or <gold=120>. When the player finds an item, emit <inventory=Silver Key, Health Potion>.',
+      tagRules: [
+        { id: 'tag-hp', tag: 'hp', mode: 'capture_var', varKey: 'hp', enabled: true },
+        { id: 'tag-mp', tag: 'mp', mode: 'capture_var', varKey: 'mp', enabled: true },
+        { id: 'tag-gold', tag: 'gold', mode: 'capture_var', varKey: 'gold', enabled: true },
+        { id: 'tag-inv', tag: 'inventory', mode: 'capture_var', varKey: 'inventory', enabled: true },
+      ],
+      hudWidgets: [
+        {
+          id: 'hud-hp',
+          label: 'HP',
+          slot: 'top-meter',
+          format: 'bar',
+          varKey: 'hp',
+          maxVarKey: 'hp_max',
+          max: 100,
+          tone: 'emerald',
+          defaultValue: '100',
+        },
+        {
+          id: 'hud-mp',
+          label: 'MP',
+          slot: 'top-meter',
+          format: 'bar',
+          varKey: 'mp',
+          maxVarKey: 'mp_max',
+          max: 50,
+          tone: 'indigo',
+          defaultValue: '50',
+        },
+        {
+          id: 'hud-gold',
+          label: 'Gold',
+          slot: 'top-meter',
+          format: 'counter',
+          varKey: 'gold',
+          unit: 'g',
+          tone: 'amber',
+          defaultValue: '0',
+        },
+        {
+          id: 'hud-inv',
+          label: 'Inventory',
+          slot: 'side-drawer',
+          format: 'list',
+          varKey: 'inventory',
+          tone: 'accent',
+          defaultValue: 'Traveler Pack, Waterskin',
+        },
+      ],
+      commands: [
+        {
+          trigger: '*\\heal',
+          description: 'Restore 15 HP',
+          action: 'inc_var',
+          varKey: 'hp',
+          value: '15',
+        },
+      ],
+      headerActions: [
+        {
+          id: 'act-hud',
+          label: 'HUD',
+          icon: 'shield',
+          action: 'toggle_hud',
+        },
+      ],
+      script: `// Keeps HP clamped cleanly between 0 and hp_max.\nvar maxHp = parseInt(context.vars.hp_max || "100", 10);\nvar hp = parseInt(context.vars.hp || String(maxHp), 10);\nif (isNaN(hp)) hp = maxHp;\nif (hp > maxHp) hp = maxHp;\nif (hp < 0) hp = 0;\ncontext.vars.hp = String(hp);\ncontext.vars.hp_max = String(maxHp);\nif (hp <= 25) {\n  context.character.scenario += "\\n[Condition: The protagonist is badly wounded and low on strength.]";\n}\n`,
+    },
+  },
+  {
+    id: 'scene-mood-director',
+    name: 'Scene Director',
+    version: '1.0.0',
+    description:
+      'Captures <scene=...> tags as inline atmospheric dividers and shifts pacing automatically after long exchanges using sandboxed LoreScript.',
+    author: 'Community',
+    source: 'custom',
+    kind: 'declarative',
+    engine: {
+      promptRules: [
+        {
+          id: 'pr-scene',
+          label: 'Scene Cue Rule',
+          position: 'post_history',
+          content:
+            'Whenever the time of day, weather, or location changes noticeably, add a single cue tag like <scene=Rainy Alley · Dusk>.',
+          enabled: true,
+        },
+      ],
+      tagRules: [
+        {
+          id: 'tag-scene',
+          tag: 'scene',
+          mode: 'callout',
+          varKey: 'scene',
+          template: 'Scene: {{value}}',
+          enabled: true,
+        },
+      ],
+      hudWidgets: [
+        {
+          id: 'hud-scene',
+          label: 'Scene',
+          slot: 'top-meter',
+          format: 'text',
+          varKey: 'scene',
+          tone: 'accent',
+          defaultValue: 'Opening',
+        },
+      ],
+      script: `var count = context.chat.message_count || 0;\nif (count >= 12) {\n  context.character.scenario += "\\n[Pacing: Deepen character tension and bring unresolved threads forward.]";\n}\n`,
+    },
+  },
+  {
+    id: 'prose-polish-pack',
+    name: 'Prose Polish Pack',
+    version: '1.0.0',
+    description:
+      'Example regex formatting & prompt style module that cleans repeated dashes, strips stray AI meta tags, and adds a concise style note.',
+    author: 'Community',
+    source: 'custom',
+    kind: 'declarative',
+    engine: {
+      promptRules: [
+        {
+          id: 'pr-style',
+          label: 'Tight Prose',
+          position: 'after_char',
+          content: 'Keep prose vivid, grounded, and concrete. Avoid cliché filler transitions.',
+          enabled: true,
+        },
+      ],
+      regexRules: [
+        {
+          id: 'rx-emdash',
+          label: 'Normalize triple hyphen',
+          pattern: '---',
+          flags: 'g',
+          replacement: '—',
+          placements: ['display'],
+          enabled: true,
+        },
+      ],
+      commands: [
+        {
+          trigger: '*\\focus',
+          description: 'Insert a concise sensory direction note',
+          action: 'insert',
+          template: '(Focus tightly on sensory detail and subtext in this next beat.)',
+        },
+      ],
+    },
+  },
+];
+
 function sanitizeString(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, maxLen);
 }
+
+function sanitizeId(raw: unknown, fallback: string): string {
+  const s = sanitizeString(raw, 48).toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+  return s || fallback;
+}
+
+const VALID_PROMPT_POSITIONS = new Set<TackRoomPromptPosition>([
+  'system',
+  'before_char',
+  'after_char',
+  'post_history',
+  'in_chat',
+]);
+
+const VALID_REGEX_PLACEMENTS = new Set<TackRoomRegexPlacement>([
+  'user_input',
+  'ai_output',
+  'display',
+  'prompt',
+]);
+
+const VALID_COMMAND_ACTIONS = new Set<TackRoomCommandAction>([
+  'insert',
+  'send',
+  'set_var',
+  'inc_var',
+  'run_script',
+  'open_hud',
+]);
+
+const VALID_HEADER_ACTIONS = new Set<TackRoomHeaderActionKind>([
+  'command',
+  'set_var',
+  'inc_var',
+  'run_script',
+  'toggle_hud',
+]);
+
+const VALID_ICONS = new Set<TackRoomIconName>([
+  'sparkles',
+  'heart',
+  'shield',
+  'coins',
+  'backpack',
+  'flame',
+  'compass',
+  'scroll',
+  'bolt',
+  'sliders',
+  'wand',
+  'eye',
+]);
+
+const VALID_HUD_TONES = new Set<TackRoomHudTone>([
+  'accent',
+  'emerald',
+  'amber',
+  'danger',
+  'indigo',
+]);
 
 function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -124,20 +473,210 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
   if (typeof obj.promptHint === 'string' && obj.promptHint.trim()) {
     out.promptHint = obj.promptHint.trim().slice(0, MAX_PROMPT_HINT_CHARS);
   }
-  if (typeof obj.triggerTag === 'string' && TRIGGER_TAG_RE.test(obj.triggerTag.trim())) {
+  if (typeof obj.triggerTag === 'string' && TACK_ROOM_TRIGGER_TAG_RE.test(obj.triggerTag.trim())) {
     out.triggerTag = obj.triggerTag.trim();
+  }
+  if (Array.isArray(obj.promptRules)) {
+    const rules: TackRoomPromptRule[] = [];
+    for (let i = 0; i < obj.promptRules.length && rules.length < MAX_PROMPT_RULES; i++) {
+      const item = obj.promptRules[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const content = sanitizeString(rec.content, 2000);
+      if (!content) continue;
+      const posRaw = typeof rec.position === 'string' ? rec.position : 'post_history';
+      const position: TackRoomPromptPosition = VALID_PROMPT_POSITIONS.has(
+        posRaw as TackRoomPromptPosition
+      )
+        ? (posRaw as TackRoomPromptPosition)
+        : 'post_history';
+      const keys = Array.isArray(rec.keys)
+        ? rec.keys
+            .filter((k): k is string => typeof k === 'string' && Boolean(k.trim()))
+            .map((k) => k.trim().slice(0, 64))
+            .slice(0, 16)
+        : undefined;
+      const depth =
+        typeof rec.depth === 'number' && Number.isFinite(rec.depth)
+          ? Math.max(0, Math.min(20, Math.round(rec.depth)))
+          : undefined;
+      const label = sanitizeString(rec.label, 64);
+      rules.push({
+        id: sanitizeId(rec.id, `pr-${i}`),
+        ...(label ? { label } : {}),
+        position,
+        ...(depth !== undefined ? { depth } : {}),
+        content,
+        ...(keys && keys.length > 0 ? { keys } : {}),
+        enabled: rec.enabled !== false,
+      });
+    }
+    if (rules.length > 0) out.promptRules = rules;
+  }
+  if (Array.isArray(obj.regexRules)) {
+    const rules: TackRoomRegexRule[] = [];
+    for (let i = 0; i < obj.regexRules.length && rules.length < MAX_REGEX_RULES; i++) {
+      const item = obj.regexRules[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const pattern = typeof rec.pattern === 'string' ? rec.pattern.slice(0, 240) : '';
+      if (!pattern) continue;
+      const replacement = typeof rec.replacement === 'string' ? rec.replacement.slice(0, 1200) : '';
+      const rawFlags = typeof rec.flags === 'string' ? rec.flags.replace(/[^gimsu]/g, '') : 'gi';
+      const flags = Array.from(new Set(rawFlags.split(''))).join('') || 'g';
+      const placementsRaw = Array.isArray(rec.placements) ? rec.placements : ['display'];
+      const placements = placementsRaw.filter(
+        (p): p is TackRoomRegexPlacement =>
+          typeof p === 'string' && VALID_REGEX_PLACEMENTS.has(p as TackRoomRegexPlacement)
+      );
+      if (placements.length === 0) continue;
+      const label = sanitizeString(rec.label, 64);
+      rules.push({
+        id: sanitizeId(rec.id, `rx-${i}`),
+        ...(label ? { label } : {}),
+        pattern,
+        flags,
+        replacement,
+        placements: Array.from(new Set(placements)),
+        enabled: rec.enabled !== false,
+      });
+    }
+    if (rules.length > 0) out.regexRules = rules;
+  }
+  if (Array.isArray(obj.tagRules)) {
+    const rules: TackRoomTagRule[] = [];
+    for (let i = 0; i < obj.tagRules.length && rules.length < MAX_TAG_RULES; i++) {
+      const item = obj.tagRules[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const tag = sanitizeString(rec.tag, 32);
+      if (!TACK_ROOM_TRIGGER_TAG_RE.test(tag)) continue;
+      const mode: TackRoomTagRule['mode'] =
+        rec.mode === 'capture_var' || rec.mode === 'callout' ? rec.mode : 'strip';
+      const rawVarKey = sanitizeString(rec.varKey, 48);
+      const varKey = VAR_KEY_RE.test(rawVarKey) ? rawVarKey : undefined;
+      const template = sanitizeString(rec.template, 160);
+      rules.push({
+        id: sanitizeId(rec.id, `tag-${i}`),
+        tag,
+        mode,
+        ...(varKey ? { varKey } : {}),
+        ...(template ? { template } : {}),
+        enabled: rec.enabled !== false,
+      });
+    }
+    if (rules.length > 0) out.tagRules = rules;
   }
   if (Array.isArray(obj.commands)) {
     const cmds: TackRoomModuleCommand[] = [];
     for (const item of obj.commands) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const rec = item as Record<string, unknown>;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
       const trigger = sanitizeString(rec.trigger, 48);
       const description = sanitizeString(rec.description, 160);
-      if (trigger) cmds.push({ trigger, description });
+      if (!trigger) continue;
+      const actionRaw = typeof rec.action === 'string' ? rec.action : undefined;
+      const action =
+        actionRaw && VALID_COMMAND_ACTIONS.has(actionRaw as TackRoomCommandAction)
+          ? (actionRaw as TackRoomCommandAction)
+          : undefined;
+      const rawVarKey = sanitizeString(rec.varKey, 48);
+      const varKey = VAR_KEY_RE.test(rawVarKey) ? rawVarKey : undefined;
+      const value = sanitizeString(rec.value, 240);
+      const template = sanitizeString(rec.template, 400);
+      cmds.push({
+        trigger,
+        description,
+        ...(action ? { action } : {}),
+        ...(varKey ? { varKey } : {}),
+        ...(value ? { value } : {}),
+        ...(template ? { template } : {}),
+      });
       if (cmds.length >= MAX_COMMANDS) break;
     }
     if (cmds.length > 0) out.commands = cmds;
+  }
+  if (Array.isArray(obj.headerActions)) {
+    const actions: TackRoomHeaderAction[] = [];
+    for (let i = 0; i < obj.headerActions.length && actions.length < MAX_HEADER_ACTIONS; i++) {
+      const item = obj.headerActions[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const label = sanitizeString(rec.label, 24);
+      if (!label) continue;
+      const actRaw = typeof rec.action === 'string' ? rec.action : 'toggle_hud';
+      const action: TackRoomHeaderActionKind = VALID_HEADER_ACTIONS.has(
+        actRaw as TackRoomHeaderActionKind
+      )
+        ? (actRaw as TackRoomHeaderActionKind)
+        : 'toggle_hud';
+      const iconRaw = typeof rec.icon === 'string' ? rec.icon : undefined;
+      const icon =
+        iconRaw && VALID_ICONS.has(iconRaw as TackRoomIconName)
+          ? (iconRaw as TackRoomIconName)
+          : undefined;
+      const target = sanitizeString(rec.target, 64);
+      const rawVarKey = sanitizeString(rec.varKey, 48);
+      const varKey = VAR_KEY_RE.test(rawVarKey) ? rawVarKey : undefined;
+      const value = sanitizeString(rec.value, 160);
+      actions.push({
+        id: sanitizeId(rec.id, `ha-${i}`),
+        label,
+        ...(icon ? { icon } : {}),
+        action,
+        ...(target ? { target } : {}),
+        ...(varKey ? { varKey } : {}),
+        ...(value ? { value } : {}),
+      });
+    }
+    if (actions.length > 0) out.headerActions = actions;
+  }
+  if (Array.isArray(obj.hudWidgets)) {
+    const widgets: TackRoomHudWidget[] = [];
+    for (let i = 0; i < obj.hudWidgets.length && widgets.length < MAX_HUD_WIDGETS; i++) {
+      const item = obj.hudWidgets[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const label = sanitizeString(rec.label, 32);
+      const rawVarKey = sanitizeString(rec.varKey, 48);
+      if (!label || !VAR_KEY_RE.test(rawVarKey)) continue;
+      const slot: TackRoomHudSlot = rec.slot === 'side-drawer' ? 'side-drawer' : 'top-meter';
+      const format: TackRoomHudFormat =
+        rec.format === 'bar' ||
+        rec.format === 'counter' ||
+        rec.format === 'list' ||
+        rec.format === 'text'
+          ? rec.format
+          : 'counter';
+      const rawMaxKey = sanitizeString(rec.maxVarKey, 48);
+      const maxVarKey = VAR_KEY_RE.test(rawMaxKey) ? rawMaxKey : undefined;
+      const max =
+        typeof rec.max === 'number' && Number.isFinite(rec.max) && rec.max > 0
+          ? Math.min(1_000_000, Math.round(rec.max))
+          : undefined;
+      const unit = sanitizeString(rec.unit, 12);
+      const toneRaw = typeof rec.tone === 'string' ? rec.tone : 'accent';
+      const tone: TackRoomHudTone = VALID_HUD_TONES.has(toneRaw as TackRoomHudTone)
+        ? (toneRaw as TackRoomHudTone)
+        : 'accent';
+      const defaultValue = sanitizeString(rec.defaultValue, 240);
+      widgets.push({
+        id: sanitizeId(rec.id, `hud-${i}`),
+        label,
+        slot,
+        format,
+        varKey: rawVarKey,
+        ...(maxVarKey ? { maxVarKey } : {}),
+        ...(max !== undefined ? { max } : {}),
+        ...(unit ? { unit } : {}),
+        tone,
+        ...(defaultValue ? { defaultValue } : {}),
+      });
+    }
+    if (widgets.length > 0) out.hudWidgets = widgets;
+  }
+  if (typeof obj.script === 'string' && obj.script.trim()) {
+    out.script = obj.script.slice(0, MAX_SCRIPT_CHARS);
   }
   if (obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config)) {
     const cfg: Record<string, string | number | boolean> = {};
@@ -171,7 +710,7 @@ export type ModuleValidationResult =
 
 /**
  * Validates and normalizes an untrusted Tack Room module JSON object.
- * Never executes code; rejects malformed IDs, missing fields, or oversized strings.
+ * Never executes arbitrary JS; rejects malformed IDs, missing fields, or oversized strings.
  */
 export function validateTackRoomModuleJson(
   raw: unknown,
@@ -304,11 +843,36 @@ export function getActiveDiceRollConfig(tackRoom?: TackRoomSettings): DiceRollCo
 }
 
 export function getActiveDiceTriggerTag(tackRoom?: TackRoomSettings): string {
+  const customTag = tackRoom?.diceRoll?.customTag?.trim();
+  if (customTag && TACK_ROOM_TRIGGER_TAG_RE.test(customTag)) return customTag;
   const builtin = BUILTIN_STABLE_MODULES.find((m) => m.id === 'dice-roll');
   const tag = builtin?.engine?.triggerTag?.trim();
-  if (tag && TRIGGER_TAG_RE.test(tag)) return tag;
-  void tackRoom;
+  if (tag && TACK_ROOM_TRIGGER_TAG_RE.test(tag)) return tag;
   return 'roll_dice';
+}
+
+export function getActiveTackRoomModules(
+  tackRoom: TackRoomSettings | undefined
+): TackRoomModuleManifest[] {
+  if (!tackRoom?.enabled) return [];
+  const installed = new Set(tackRoom.installedIds);
+  const enabled = new Set(tackRoom.enabledIds);
+  const active: TackRoomModuleManifest[] = [];
+  const seen = new Set<string>();
+  // Custom modules always resolve before Stable so creators see their workflows prioritized cleanly.
+  for (const mod of tackRoom.customModules) {
+    if (installed.has(mod.id) && enabled.has(mod.id) && !seen.has(mod.id)) {
+      seen.add(mod.id);
+      active.push(mod);
+    }
+  }
+  for (const mod of BUILTIN_STABLE_MODULES) {
+    if (installed.has(mod.id) && enabled.has(mod.id) && !seen.has(mod.id)) {
+      seen.add(mod.id);
+      active.push(mod);
+    }
+  }
+  return active;
 }
 
 /**
@@ -317,23 +881,17 @@ export function getActiveDiceTriggerTag(tackRoom?: TackRoomSettings): string {
  */
 export function getActiveTackRoomPromptHints(tackRoom?: TackRoomSettings): string {
   if (!tackRoom?.enabled) return '';
-  const installed = new Set(tackRoom.installedIds);
-  const enabled = new Set(tackRoom.enabledIds);
-  const byId = new Map<string, TackRoomModuleManifest>();
-  for (const m of BUILTIN_STABLE_MODULES) byId.set(m.id, m);
-  for (const m of tackRoom.customModules) byId.set(m.id, m);
+  const active = getActiveTackRoomModules(tackRoom);
+  if (active.length === 0) return '';
 
   const hints: string[] = [];
-  for (const id of enabled) {
-    if (!installed.has(id)) continue;
-    const mod = byId.get(id);
-    if (!mod) continue;
+  for (const mod of active) {
     if (mod.id === 'dice-roll' || mod.kind === 'dice-roll') {
       const cfg = getActiveDiceRollConfig(tackRoom);
       const cue = buildDicePromptInstruction(
         cfg,
         mod.engine?.promptHint,
-        mod.engine?.triggerTag || 'roll_dice'
+        cfg.customTag || mod.engine?.triggerTag || 'roll_dice'
       );
       if (cue) hints.push(cue);
       continue;

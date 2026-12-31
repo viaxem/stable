@@ -4,7 +4,9 @@ import type { MacroContext, RegexRule, UserSettings } from '../types/sable';
 import { DEFAULT_REASONING_CONFIG } from '../core/seedData';
 import { resolveMacros } from '../core/macros';
 import { applyRegexRules, splitReasoning } from '../core/prose';
+import type { DiceRollConfig, DiceRollRecord } from '../core/diceEngine';
 import { streamBufferStore, type StreamBufferSnapshot } from '../core/streamBuffer';
+import { DiceRollInlineDivider } from './chat/DiceRollMarkers';
 import { ProseText, type FindHighlightOptions } from './ProseText';
 
 const INACTIVE_SNAPSHOT: StreamBufferSnapshot = Object.freeze({
@@ -144,6 +146,13 @@ export interface StreamingMessageBodyProps {
   committedRawDisplayBody: string;
   committedDisplayBody: string;
   committedIsUnclosed: boolean;
+  /** Optional raw active swipe text used strictly when inline dice anchors are present. */
+  rawMessageText?: string;
+  /** Optional settled dice rolls anchored to exact pause offsets inside this swipe. */
+  diceRolls?: DiceRollRecord[];
+  diceConfig?: DiceRollConfig;
+  /** Optional pre-merged regex rules (user + Tack Room modules). */
+  effectiveRegexRules?: RegexRule[];
   findHighlight?: FindHighlightOptions;
   onZoomImage: (img: { src: string; alt: string }) => void;
 }
@@ -170,9 +179,14 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
     committedRawDisplayBody,
     committedDisplayBody,
     committedIsUnclosed,
+    rawMessageText,
+    diceRolls,
+    diceConfig,
+    effectiveRegexRules,
     findHighlight,
     onZoomImage,
   }) => {
+    const activeRegexRules = effectiveRegexRules ?? settings.regexRules;
     const subscribe = useCallback(
       (cb: () => void) => (isStreamingRow ? streamBufferStore.subscribe(messageId, cb) : () => {}),
       [isStreamingRow, messageId]
@@ -186,8 +200,8 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
     const useLive = isStreamingRow && snap.active && snap.threadId === threadId && !isUser;
     const reasoningEnabled = reasoningCfg.requestReasoning !== false;
     const crossParagraphRules = useMemo(
-      () => hasCrossParagraphDisplayRule(settings.regexRules),
-      [settings.regexRules]
+      () => hasCrossParagraphDisplayRule(activeRegexRules),
+      [activeRegexRules]
     );
 
     const commitCacheRef = useRef<StreamCommitCache | null>(null);
@@ -210,9 +224,9 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
       const depsChanged =
         !parseConfigRef.current ||
         parseConfigRef.current.macroCtx !== macroCtx ||
-        parseConfigRef.current.rules !== settings.regexRules;
+        parseConfigRef.current.rules !== activeRegexRules;
       if (depsChanged) {
-        parseConfigRef.current = { macroCtx, rules: settings.regexRules };
+        parseConfigRef.current = { macroCtx, rules: activeRegexRules };
         commitCacheRef.current = null;
       }
 
@@ -232,7 +246,7 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
             ? splitReasoning(resolved, reasoningCfg.prefix, reasoningCfg.suffix)
             : { thinking: '', content: resolved, isUnclosed: false };
         const rawDisplay = reasoningEnabled && reasoningCfg.autoParse ? parsed.content : resolved;
-        const display = applyRegexRules(rawDisplay, settings.regexRules, 'display');
+        const display = applyRegexRules(rawDisplay, activeRegexRules, 'display');
         return {
           thinking: parsed.thinking,
           rawDisplay,
@@ -317,7 +331,7 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
       reasoningCfg.autoParse,
       reasoningCfg.prefix,
       reasoningCfg.suffix,
-      settings.regexRules,
+      activeRegexRules,
       crossParagraphRules,
     ]);
 
@@ -349,6 +363,73 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
         : liveParsed.tailDisplayPart
       : committedDisplayBody;
 
+    const anchoredRolls = useMemo(() => {
+      if (!diceRolls || !diceConfig || diceRolls.length === 0) return null;
+      const withOffsets = diceRolls
+        .filter(
+          (r): r is DiceRollRecord & { anchorCharOffset: number } =>
+            typeof r.anchorCharOffset === 'number' &&
+            Number.isInteger(r.anchorCharOffset) &&
+            r.anchorCharOffset >= 0
+        )
+        .sort((a, b) => a.anchorCharOffset - b.anchorCharOffset || a.createdAt - b.createdAt);
+      return withOffsets.length > 0 ? withOffsets : null;
+    }, [diceRolls, diceConfig]);
+
+    const anchoredSegments = useMemo(() => {
+      if (!anchoredRolls || !diceConfig) return null;
+      const source = useLive ? snap.text : (rawMessageText ?? '');
+      if (!source) return null;
+
+      const parseSegment = (sliceText: string): string => {
+        if (!sliceText) return '';
+        const resolved = resolveMacros(sliceText, { ...macroCtx, seed: messageId });
+        const parsed =
+          !isUser && reasoningEnabled && reasoningCfg.autoParse
+            ? splitReasoning(resolved, reasoningCfg.prefix, reasoningCfg.suffix)
+            : { thinking: '', content: resolved, isUnclosed: false };
+        const rawDisp =
+          !isUser && reasoningEnabled && reasoningCfg.autoParse ? parsed.content : resolved;
+        return applyRegexRules(rawDisp, activeRegexRules, 'display');
+      };
+
+      const nodes: Array<
+        | { kind: 'text'; key: string; text: string }
+        | { kind: 'roll'; key: string; record: DiceRollRecord }
+      > = [];
+      let cursor = 0;
+      for (const roll of anchoredRolls) {
+        const clamped = Math.max(cursor, Math.min(source.length, roll.anchorCharOffset));
+        const beforeSlice = source.slice(cursor, clamped);
+        const beforeText = parseSegment(beforeSlice);
+        if (beforeText.trim()) {
+          nodes.push({ kind: 'text', key: `seg-${cursor}-${clamped}`, text: beforeText });
+        }
+        nodes.push({ kind: 'roll', key: `roll-${roll.id}`, record: roll });
+        cursor = clamped;
+      }
+      const tailSlice = source.slice(cursor);
+      const tailText = parseSegment(tailSlice);
+      if (tailText.trim()) {
+        nodes.push({ kind: 'text', key: `seg-${cursor}-end`, text: tailText });
+      }
+      return nodes.length > 0 ? nodes : null;
+    }, [
+      anchoredRolls,
+      diceConfig,
+      useLive,
+      snap.text,
+      rawMessageText,
+      macroCtx,
+      messageId,
+      isUser,
+      reasoningEnabled,
+      reasoningCfg.autoParse,
+      reasoningCfg.prefix,
+      reasoningCfg.suffix,
+      activeRegexRules,
+    ]);
+
     return (
       <>
         {!isUser && reasoningEnabled && reasoningCfg.showThinking && combinedThinking && (
@@ -371,7 +452,24 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
           </details>
         )}
 
-        {hasLiveSplit && liveParsed ? (
+        {anchoredSegments && diceConfig ? (
+          <div className="space-y-1">
+            {anchoredSegments.map((seg) =>
+              seg.kind === 'roll' ? (
+                <DiceRollInlineDivider key={seg.key} record={seg.record} config={diceConfig} />
+              ) : (
+                <ProseText
+                  key={seg.key}
+                  text={seg.text}
+                  settings={settings}
+                  variables={macroCtx.variables}
+                  onImageClick={handleImageClick}
+                  findHighlight={findHighlight}
+                />
+              )
+            )}
+          </div>
+        ) : hasLiveSplit && liveParsed ? (
           <div className="space-y-2.5">
             <ProseText
               text={liveParsed.committedDisplayPart}

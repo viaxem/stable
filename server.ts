@@ -46,7 +46,7 @@ const CLI_ARGS = process.argv.slice(2);
 const IS_PROD =
   !CLI_ARGS.includes('--dev') &&
   (CLI_ARGS.includes('--prod') || process.env.NODE_ENV === 'production');
-const APP_VERSION = '0.1.0-beta';
+const APP_VERSION = '0.1.1-alpha';
 const MAX_MESSAGES_COUNT = 2048;
 const MAX_ADDITIONAL_PARAMS_CHARS = 16_000;
 const MAX_ADDITIONAL_PARAMS_DEPTH = 6;

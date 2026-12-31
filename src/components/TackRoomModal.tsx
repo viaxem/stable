@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dices,
   Download,
+  Edit3,
   FolderOpen,
   LayoutGrid,
   List,
@@ -43,6 +44,10 @@ import { deferredDownload } from '../core/media';
 import { getAccessToken } from '../services/storage';
 import { SegmentedToggle } from './SegmentedToggle';
 
+const TackRoomStudioModal = lazy(() =>
+  import('./TackRoomStudioModal').then((m) => ({ default: m.TackRoomStudioModal }))
+);
+
 interface TackRoomModalProps {
   open: boolean;
   tackRoom: TackRoomSettings;
@@ -75,6 +80,8 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   const [search, setSearch] = useState('');
   const [diceConfigOpen, setDiceConfigOpen] = useState(false);
   const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioTarget, setStudioTarget] = useState<TackRoomModuleManifest | null>(null);
   const [inlineNotice, setInlineNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null
   );
@@ -625,13 +632,23 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               },
               {
                 key: 'showRollBadges',
-                label: 'Show Settled Badges Under Messages',
+                label: 'Show Roll Markers in Messages',
                 val: diceCfg.showRollBadges,
+              },
+              {
+                key: 'showOutcomeText',
+                label: 'Show Outcome Label (Success/Fail)',
+                val: diceCfg.showOutcomeText,
               },
               {
                 key: 'showBreakdown',
                 label: 'Show Individual Die Breakdown',
                 val: diceCfg.showBreakdown,
+              },
+              {
+                key: 'autoScrollOnContinue',
+                label: 'Keep View Following Continuation',
+                val: diceCfg.autoScrollOnContinue,
               },
               {
                 key: 'showDiceButton',
@@ -657,6 +674,62 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               />
             </div>
           ))}
+        </div>
+
+        {/* Persistent Anchor Placement, Divider Style & Custom Trigger Tag */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 border-t border-[var(--border-subtle)]">
+          <label className="space-y-1 block">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Roll Marker Placement
+            </span>
+            <select
+              value={diceCfg.markerPlacement}
+              onChange={(e) =>
+                updateDiceConfig({
+                  markerPlacement: e.target.value as DiceRollConfig['markerPlacement'],
+                })
+              }
+              aria-label="Roll marker placement"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="both">Inline + Top Strip</option>
+              <option value="inline">Inline Divider Only</option>
+              <option value="top">Top Strip Only</option>
+              <option value="footer">Bottom Footer Only</option>
+              <option value="off">Hidden</option>
+            </select>
+          </label>
+          <label className="space-y-1 block">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Inline Divider Style
+            </span>
+            <select
+              value={diceCfg.dividerStyle}
+              onChange={(e) =>
+                updateDiceConfig({
+                  dividerStyle: e.target.value as DiceRollConfig['dividerStyle'],
+                })
+              }
+              aria-label="Inline divider style"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="hairline">Editorial Hairline</option>
+              <option value="callout">Tinted Callout</option>
+              <option value="compact">Compact Strip</option>
+            </select>
+          </label>
+          <label className="space-y-1 block">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Trigger Tag Name
+            </span>
+            <input
+              type="text"
+              value={diceCfg.customTag}
+              onChange={(e) => updateDiceConfig({ customTag: e.target.value })}
+              placeholder="roll_dice"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </label>
         </div>
 
         {/* Model Prompt Cue */}
@@ -696,6 +769,18 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               )}
             </>
           )}
+          <div className="pt-2 space-y-1">
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Continuation Cue Template (optional)
+            </span>
+            <textarea
+              rows={2}
+              value={diceCfg.continueCueTemplate}
+              onChange={(e) => updateDiceConfig({ continueCueTemplate: e.target.value })}
+              placeholder="Supports {{label}}, {{expression}}, {{total}}, {{outcome}}, {{dc}}, {{rolls}}, {{modifier}}, {{tag}}"
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+            />
+          </div>
         </div>
       </div>
     );
@@ -730,6 +815,19 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {item.source === 'custom' && (
+                <button
+                  type="button"
+                  title="Edit in Module Studio"
+                  onClick={() => {
+                    setStudioTarget(item);
+                    setStudioOpen(true);
+                  }}
+                  className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+              )}
               {isDiceRoll && item.installed && (
                 <button
                   type="button"
@@ -857,6 +955,19 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {item.source === 'custom' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioTarget(item);
+                  setStudioOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <Edit3 className="w-3 h-3" />
+                Studio
+              </button>
+            )}
             {isDiceRoll && item.installed && (
               <button
                 type="button"
@@ -1004,6 +1115,19 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
 
             <button
               type="button"
+              data-testid="tack-room-new-module-btn"
+              onClick={() => {
+                setStudioTarget(null);
+                setStudioOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-3 h-3" />
+              New
+            </button>
+
+            <button
+              type="button"
               onClick={() => void scanModules(true)}
               disabled={scanning}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 transition-colors"
@@ -1050,13 +1174,52 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
             </div>
           )}
 
+          {/* Custom Section (placed above Stable per user spec) */}
+          <section aria-label="Custom modules" className="space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center gap-2">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Custom
+                </h3>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {scanAvailable === false
+                    ? 'Static host (import or build in Studio)'
+                    : 'Studio, imported JSON, or /modules'}
+                </span>
+              </div>
+              <span className="font-mono tabular-nums text-[10px]">{customModules.length}</span>
+            </div>
+            {customModules.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 px-4 py-5 text-center space-y-2">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
+                  No custom modules yet
+                </p>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Click <span className="font-medium text-[var(--text-primary)]">New</span> to open Module Studio, import a <span className="font-mono">.json</span> file, or drop one in <span className="font-mono">/modules</span>.
+                </p>
+              </div>
+            ) : (
+              <div className={normalized.viewLayout === 'compact' ? 'space-y-1.5' : 'space-y-2.5'}>
+                {customModules.map(renderModuleRow)}
+              </div>
+            )}
+          </section>
+
+          {/* Separator between Custom and Stable */}
+          <div className="flex items-center gap-3" role="separator" aria-label="Stable modules">
+            <div className="h-px flex-1 bg-[var(--border-strong)]" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Stable
+            </span>
+            <div className="h-px flex-1 bg-[var(--border-strong)]" />
+          </div>
+
           {/* Stable Section */}
           <section aria-label="Stable modules" className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Stable
-              </h3>
-              <span className="font-mono text-[10px] text-[var(--text-muted)]">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span>Built-in first-party modules</span>
+              <span className="font-mono tabular-nums text-[10px]">
                 {stableModules.length}
               </span>
             </div>
@@ -1070,44 +1233,39 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               </div>
             )}
           </section>
-
-          {/* Separator between Stable and Custom */}
-          <div className="flex items-center gap-3" role="separator" aria-label="Custom modules">
-            <div className="h-px flex-1 bg-[var(--border-strong)]" />
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Custom
-            </span>
-            <div className="h-px flex-1 bg-[var(--border-strong)]" />
-          </div>
-
-          {/* Custom Section */}
-          <section aria-label="Custom modules" className="space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-              <span>
-                {scanAvailable === false
-                  ? 'Local /modules scan unavailable on static host'
-                  : 'Loaded from /modules folder or imported JSON'}
-              </span>
-              <span className="font-mono text-[10px]">{customModules.length}</span>
-            </div>
-            {customModules.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/40 px-4 py-5 text-center space-y-1">
-                <p className="text-xs font-medium text-[var(--text-secondary)]">
-                  No custom modules yet
-                </p>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  Drop a <span className="font-mono">.json</span> manifest into{' '}
-                  <span className="font-mono">/modules</span> and click Rescan, or click Import.
-                </p>
-              </div>
-            ) : (
-              <div className={normalized.viewLayout === 'compact' ? 'space-y-1.5' : 'space-y-2.5'}>
-                {customModules.map(renderModuleRow)}
-              </div>
-            )}
-          </section>
         </div>
       </div>
+
+      {studioOpen && (
+        <Suspense fallback={null}>
+          <TackRoomStudioModal
+            open={studioOpen}
+            initialModule={studioTarget}
+            reservedIds={new Set(BUILTIN_STABLE_MODULES.map((m) => m.id))}
+            onClose={() => {
+              setStudioOpen(false);
+              setStudioTarget(null);
+            }}
+            onNotify={onNotify}
+            onSave={(mod) => {
+              const existed = normalized.customModules.some((m) => m.id === mod.id);
+              commit({
+                ...normalized,
+                customModules: [...normalized.customModules.filter((m) => m.id !== mod.id), mod],
+                installedIds: Array.from(new Set([...normalized.installedIds, mod.id])),
+                enabledIds: Array.from(new Set([...normalized.enabledIds, mod.id])),
+              });
+              setStudioOpen(false);
+              setStudioTarget(null);
+              setInlineNotice({
+                kind: 'info',
+                text: existed ? `Saved & updated "${mod.name}".` : `Created & enabled "${mod.name}".`,
+              });
+              onNotify(`Saved module: ${mod.name}`);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

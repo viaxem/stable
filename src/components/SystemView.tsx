@@ -1,7 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
+  ChevronRight,
   Download,
   ListOrdered,
   Lock,
@@ -27,9 +29,10 @@ import { stripPrototypeKeys } from '../core/coreUtils';
 import { deferredDownload } from '../core/media';
 import {
   DEFAULT_SAMPLING_VALUES,
-  getSupportedGeminiDepths,
   isGeminiSamplingOverrideUnsupported,
 } from '../services/storage';
+import { getSupportedThinkingLevelsForModel } from '../core/providerUtils';
+import { getCachedModelCatalog } from '../services/modelCatalog';
 
 interface SystemViewProps {
   config: BackendConfig;
@@ -232,11 +235,44 @@ export const SystemView: React.FC<SystemViewProps> = ({
   const [newPmProfileName, setNewPmProfileName] = useState('');
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [preHistoryOpen, setPreHistoryOpen] = useState(false);
+  const [impersonateOpen, setImpersonateOpen] = useState(false);
+  const [authorNoteOpen, setAuthorNoteOpen] = useState(false);
   const promptImportRef = useRef<HTMLInputElement | null>(null);
 
   const isGemini = config.activeBackend === 'gemini';
+  const activeModelId = isGemini
+    ? config.geminiModel
+    : config.activeBackend === 'anthropic'
+      ? (config.anthropic?.model ?? '')
+      : config.activeBackend === 'llamacpp'
+        ? config.llamaCpp.model
+        : config.openaiCompat.model;
+  const activeBaseUrl =
+    config.activeBackend === 'anthropic'
+      ? config.anthropic?.baseUrl
+      : config.activeBackend === 'llamacpp'
+        ? config.llamaCpp.baseUrl
+        : config.activeBackend === 'openai'
+          ? config.openaiCompat.baseUrl
+          : undefined;
   const isGeminiSamplingLocked = isGemini && isGeminiSamplingOverrideUnsupported(config.geminiModel);
-  const supportedDepths = getSupportedGeminiDepths(config.geminiModel);
+  const supportedDepths = useMemo(() => {
+    const cached = getCachedModelCatalog(config.activeBackend, activeBaseUrl);
+    return getSupportedThinkingLevelsForModel(
+      config.activeBackend,
+      activeModelId,
+      cached?.entries
+    );
+  }, [config.activeBackend, activeBaseUrl, activeModelId]);
+  useEffect(() => {
+    if (!supportedDepths.includes(activePreset.thinkingLevel)) {
+      const nextDepth = supportedDepths.includes('low') ? 'low' : supportedDepths[0];
+      if (nextDepth && nextDepth !== activePreset.thinkingLevel) {
+        onUpdatePreset({ ...activePreset, thinkingLevel: nextDepth });
+      }
+    }
+  }, [supportedDepths, activePreset, onUpdatePreset]);
   const enableStreaming = config.enableStreaming !== false;
 
   const promptManager = config.promptManager ?? DEFAULT_PROMPT_MANAGER;
@@ -601,10 +637,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
                     }
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
                   >
-                    {(isGemini
-                      ? supportedDepths
-                      : (['minimal', 'low', 'medium', 'high', 'xhigh'] as const)
-                    ).map((depth) => (
+                    {supportedDepths.map((depth) => (
                       <option key={depth} value={depth}>
                         {DEPTH_LABELS[depth]}
                       </option>
@@ -990,6 +1023,52 @@ export const SystemView: React.FC<SystemViewProps> = ({
           </div>
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
+            {/* Collapsed Pre-History Instructions */}
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={preHistoryOpen}
+                onClick={() => setPreHistoryOpen((v) => !v)}
+                className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  {preHistoryOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                    Pre-History Instructions
+                  </span>
+                  {(activePreset.preHistoryInstructions ?? '').trim() && (
+                    <span className="text-[11px] text-[var(--text-muted)] truncate">
+                      · Active
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  {preHistoryOpen ? 'Hide' : 'Edit'}
+                </span>
+              </button>
+              {preHistoryOpen && (
+                <div className="px-3 pb-3 pt-1 border-t border-[var(--border-subtle)]">
+                  <textarea
+                    id="system-pre-history"
+                    rows={4}
+                    value={activePreset.preHistoryInstructions ?? ''}
+                    onChange={(e) =>
+                      onUpdatePreset({
+                        ...activePreset,
+                        preHistoryInstructions: e.target.value,
+                      })
+                    }
+                    placeholder="Optional instructions prepended above Main System Prompt and chat history (supports {{char}}, {{user}}, and pronoun macros)..."
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
             <div>
               <label
                 htmlFor="system-main-prompt"
@@ -1031,6 +1110,52 @@ export const SystemView: React.FC<SystemViewProps> = ({
               />
             </div>
 
+            {/* Collapsed Impersonate Instructions */}
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={impersonateOpen}
+                onClick={() => setImpersonateOpen((v) => !v)}
+                className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  {impersonateOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <span className="text-xs font-medium text-[var(--text-primary)]">
+                    Impersonate Instructions
+                  </span>
+                  {(activePreset.impersonateInstructions ?? '').trim() && (
+                    <span className="text-[11px] text-[var(--text-muted)] truncate">
+                      · Custom
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  {impersonateOpen ? 'Hide' : 'Edit'}
+                </span>
+              </button>
+              {impersonateOpen && (
+                <div className="px-3 pb-3 pt-1 border-t border-[var(--border-subtle)]">
+                  <textarea
+                    id="system-impersonate-prompt"
+                    rows={4}
+                    value={activePreset.impersonateInstructions ?? ''}
+                    onChange={(e) =>
+                      onUpdatePreset({
+                        ...activePreset,
+                        impersonateInstructions: e.target.value,
+                      })
+                    }
+                    placeholder="Leave blank for the built-in impersonation prompt. Used when drafting a reply as {{user}} (supports {{char}}, {{user}}, and pronoun macros)."
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
             <div>
               <label
                 htmlFor="system-ooc-prompt"
@@ -1053,92 +1178,123 @@ export const SystemView: React.FC<SystemViewProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-6 gap-3">
-              <div className="sm:col-span-3">
-                <label
-                  htmlFor="system-authors-note"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  Author&apos;s Note
-                </label>
-                <input
-                  id="system-authors-note"
-                  type="text"
-                  value={activePreset.authorNote}
-                  placeholder="Optional scene steering note..."
-                  onChange={(e) =>
-                    onUpdatePreset({ ...activePreset, authorNote: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="system-authors-note-pos"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  Position
-                </label>
-                <select
-                  id="system-authors-note-pos"
-                  value={activePreset.authorNotePosition ?? 'in_chat'}
-                  onChange={(e) =>
-                    onUpdatePreset({
-                      ...activePreset,
-                      authorNotePosition: e.target.value as SamplingPreset['authorNotePosition'],
-                    })
-                  }
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-2 text-xs text-[var(--text-primary)]"
-                >
-                  <option value="in_chat">In Chat</option>
-                  <option value="before_char">Before Char</option>
-                  <option value="after_char">After Char</option>
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="system-authors-note-depth"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  Depth
-                </label>
-                <input
-                  id="system-authors-note-depth"
-                  type="number"
-                  min={0}
-                  max={20}
-                  value={activePreset.authorNoteDepth}
-                  onChange={(e) =>
-                    onUpdatePreset({
-                      ...activePreset,
-                      authorNoteDepth: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="system-authors-note-freq"
-                  className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  Every N Turns
-                </label>
-                <input
-                  id="system-authors-note-freq"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={activePreset.authorNoteFrequency ?? 1}
-                  onChange={(e) =>
-                    onUpdatePreset({
-                      ...activePreset,
-                      authorNoteFrequency: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
-                    })
-                  }
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
-                />
-              </div>
+            {/* Collapsible Author's Note with unrestricted textarea */}
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={authorNoteOpen}
+                onClick={() => setAuthorNoteOpen((v) => !v)}
+                className="w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  {authorNoteOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <span className="text-xs font-medium text-[var(--text-primary)] shrink-0">
+                    Author&apos;s Note
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)] truncate">
+                    · {(activePreset.authorNotePosition ?? 'in_chat').replace('_', ' ')} · Depth {activePreset.authorNoteDepth} · Every {activePreset.authorNoteFrequency ?? 1}
+                    {activePreset.authorNote.trim() ? ' · Set' : ''}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  {authorNoteOpen ? 'Hide' : 'Edit'}
+                </span>
+              </button>
+              {authorNoteOpen && (
+                <div className="px-3 pb-3 pt-2.5 border-t border-[var(--border-subtle)] space-y-3">
+                  <div>
+                    <label
+                      htmlFor="system-authors-note"
+                      className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                    >
+                      Note Text
+                    </label>
+                    <textarea
+                      id="system-authors-note"
+                      rows={4}
+                      value={activePreset.authorNote}
+                      placeholder="Optional scene steering note (supports {{char}}, {{user}}, and pronoun macros)..."
+                      onChange={(e) =>
+                        onUpdatePreset({ ...activePreset, authorNote: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label
+                        htmlFor="system-authors-note-pos"
+                        className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Position
+                      </label>
+                      <select
+                        id="system-authors-note-pos"
+                        value={activePreset.authorNotePosition ?? 'in_chat'}
+                        onChange={(e) =>
+                          onUpdatePreset({
+                            ...activePreset,
+                            authorNotePosition: e.target.value as SamplingPreset['authorNotePosition'],
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="in_chat">In Chat</option>
+                        <option value="before_char">Before Char</option>
+                        <option value="after_char">After Char</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="system-authors-note-depth"
+                        className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Depth
+                      </label>
+                      <input
+                        id="system-authors-note-depth"
+                        type="number"
+                        min={0}
+                        max={20}
+                        value={activePreset.authorNoteDepth}
+                        onChange={(e) =>
+                          onUpdatePreset({
+                            ...activePreset,
+                            authorNoteDepth: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="system-authors-note-freq"
+                        className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        Every N Turns
+                      </label>
+                      <input
+                        id="system-authors-note-freq"
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={activePreset.authorNoteFrequency ?? 1}
+                        onChange={(e) =>
+                          onUpdatePreset({
+                            ...activePreset,
+                            authorNoteFrequency: Math.max(1, Math.min(20, Number(e.target.value) || 1)),
+                          })
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-mono-tabular text-[var(--text-primary)]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </section>
@@ -1242,50 +1398,45 @@ export const SystemView: React.FC<SystemViewProps> = ({
           aria-label="Prompt Manager"
           className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2">
-              <ListOrdered className="w-4 h-4 text-[var(--accent)]" />
-              <div>
-                <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
-                  Prompts Order
-                </h2>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  Disabled uses Stable&apos;s default assembly. Enable to reorder, import, and add
-                  custom prompt blocks.
-                </p>
-              </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <ListOrdered className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Prompts Order
+              </h2>
+              <button
+                type="button"
+                data-testid="toggle-prompt-manager"
+                aria-pressed={promptManager.enabled}
+                aria-label={promptManager.enabled ? 'Lock prompts order' : 'Unlock prompts order'}
+                title={
+                  promptManager.enabled
+                    ? 'Unlocked (custom prompt order active) — click to lock and collapse'
+                    : 'Locked (default prompt order) — click to unlock and expand'
+                }
+                onClick={() => patchPromptManager({ enabled: !promptManager.enabled })}
+                className={`inline-flex items-center justify-center rounded-lg border min-w-[36px] min-h-[36px] p-1.5 transition-colors ${
+                  promptManager.enabled
+                    ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                {promptManager.enabled ? (
+                  <Unlock className="w-4 h-4" />
+                ) : (
+                  <Lock className="w-4 h-4" />
+                )}
+              </button>
             </div>
-
-            <button
-              type="button"
-              data-testid="toggle-prompt-manager"
-              aria-pressed={promptManager.enabled}
-              aria-label={promptManager.enabled ? 'Lock prompts order' : 'Unlock prompts order'}
-              title={
-                promptManager.enabled
-                  ? 'Unlocked (custom prompt order active) — click to lock'
-                  : 'Locked (default prompt order) — click to unlock'
-              }
-              onClick={() => patchPromptManager({ enabled: !promptManager.enabled })}
-              className={`inline-flex items-center justify-center rounded-lg border p-2 transition-colors ${
-                promptManager.enabled
-                  ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-              }`}
-            >
-              {promptManager.enabled ? (
-                <Unlock className="w-4 h-4" />
-              ) : (
-                <Lock className="w-4 h-4" />
-              )}
-            </button>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {promptManager.enabled
+                ? 'Unlocked — reorder, import, and customize prompt assembly blocks.'
+                : 'Locked — collapsed using Stable default prompt assembly. Unlock to expand.'}
+            </p>
           </div>
 
-          <div
-            className={`rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5 transition-opacity ${
-              !promptManager.enabled ? 'opacity-50' : ''
-            }`}
-          >
+          {promptManager.enabled && (
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
             <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-[var(--border-subtle)]">
               <select
                 aria-label="Select prompt profile"
@@ -1523,6 +1674,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
               </button>
             )}
           </div>
+          )}
         </section>
 
         {/* Bottom-right Reset to Default */}

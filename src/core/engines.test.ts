@@ -904,16 +904,26 @@ test('getSupportedGeminiDepths and isGeminiSamplingOverrideUnsupported match mod
     'xhigh',
   ]);
   assert.deepEqual(getSupportedGeminiDepths('gemini-3.5-flash-lite'), [
+    'minimal',
     'low',
     'medium',
     'high',
-    'xhigh',
   ]);
   assert.deepEqual(getSupportedGeminiDepths('gemini-3.6-flash'), [
     'low',
     'medium',
     'high',
+  ]);
+  assert.deepEqual(getSupportedGeminiDepths('gemini-4-neon'), [
+    'low',
+    'medium',
+    'high',
     'xhigh',
+  ]);
+  assert.deepEqual(getSupportedGeminiDepths('gemini-4-carbon'), [
+    'low',
+    'medium',
+    'high',
   ]);
   assert.equal(isGeminiSamplingOverrideUnsupported('gemini-helium'), true);
   assert.equal(isGeminiSamplingOverrideUnsupported('gemini-4-hydrogen'), true);

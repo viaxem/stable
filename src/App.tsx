@@ -61,6 +61,7 @@ import {
 } from './hooks/useWorkspaceSlice';
 import { streamBufferStore } from './core/streamBuffer';
 import { applyRegexRules, stripLeadingSpeakerPrefix } from './core/prose';
+import { resolveMacros } from './core/macros';
 import { buildCustomFontsCss } from './core/fonts';
 import { getCharacterDisplayTitle, resolveEffectiveCharacter } from './core/characters';
 import { FALLBACK_PERSONA } from './core/personas';
@@ -1035,7 +1036,7 @@ export default function App() {
   }, [activeResolvedLore.globalBook, activeResolvedLore.includeCharacterBook, activeStandaloneBooks, effectiveActiveCharacter?.character_book]);
 
   const isHeavyPromptPreview =
-    (threadForInspector?.messages?.length ?? 0) >= 24 || totalLoreEntryCount >= 30;
+    (threadForInspector?.messages?.length ?? 0) >= 16 || totalLoreEntryCount >= 20;
 
   const activeModelKey =
     store.backendConfig.activeBackend === 'gemini'
@@ -1309,23 +1310,9 @@ export default function App() {
 
   const handleSaveCharacterFromModal = (savedCard: CharacterCard) => {
     if (editorModal?.mode === 'create') {
-      const openingGreeting =
-        savedCard.first_mes.trim() ||
-        `*${savedCard.name} looks over as {user} enters.*`;
-      const newThread: ChatThread = {
-        id: `chat-${savedCard.id}-main`,
-        characterId: savedCard.id,
-        personaId: defaultPersonaId || activePersona.id,
-        branchName: 'Main Story',
-        messages: [createMessage('assistant', openingGreeting, savedCard.alternate_greetings)],
-        updatedAt: Date.now(),
-      };
       setStore((prev) => ({
         ...prev,
         characters: [savedCard, ...prev.characters],
-        threads: [newThread, ...prev.threads],
-        activeCharacterId: savedCard.id,
-        activeThreadId: newThread.id,
       }));
       setEditorModal(null);
       setActiveTab('characters');
@@ -1432,23 +1419,10 @@ export default function App() {
 
   const finalizeCardImports = (cards: CharacterCard[]) => {
     if (cards.length === 0) return;
-    const now = Date.now();
-    const personaId = defaultPersonaId || activePersona.id;
-    const freshThreads: ChatThread[] = cards.map((imported, idx) => ({
-      id: `chat-${imported.id}-main`,
-      characterId: imported.id,
-      personaId,
-      branchName: 'Main Story',
-      messages: [createMessage('assistant', imported.first_mes, imported.alternate_greetings)],
-      updatedAt: now + (cards.length - idx),
-    }));
 
     setStore((prev) => ({
       ...prev,
       characters: [...cards, ...prev.characters],
-      threads: [...freshThreads, ...prev.threads],
-      activeCharacterId: cards[0].id,
-      activeThreadId: freshThreads[0].id,
     }));
     setActiveTab('characters');
     notify(
@@ -2210,8 +2184,20 @@ export default function App() {
           return `${who}: ${m.swipes[m.activeSwipeIndex] ?? ''}`;
         })
         .join('\n\n');
+      const customImpersonate = (targetPreset.impersonateInstructions ?? '').trim();
+      const impersonateSystem = customImpersonate
+        ? resolveMacros(customImpersonate, {
+            user: targetPersona.name,
+            char: targetChar.name,
+            pronouns: targetPersona.pronouns,
+            personaDescription: targetPersona.description,
+            charDescription: targetChar.description,
+            charPrompt: targetChar.system_prompt,
+            variables: targetThread.chatVariables,
+          })
+        : `Write the next in-character message strictly from the perspective of ${targetPersona.name}. Match the scene's tone and formatting. Output only the message text, no labels or quotes around the whole reply.`;
       const draft = await runQuietPrompt({
-        systemInstruction: `Write the next in-character message strictly from the perspective of ${targetPersona.name}. Match the scene's tone and formatting. Output only the message text, no labels or quotes around the whole reply.`,
+        systemInstruction: impersonateSystem,
         prompt: `Character: ${targetChar.name}\nUser persona (${targetPersona.name}): ${targetPersona.description || 'N/A'}\n\nRecent transcript:\n${recent}\n\nNext reply as ${targetPersona.name}:`,
         preset: targetPreset,
         backend: current.backendConfig,

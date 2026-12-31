@@ -174,16 +174,23 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     );
   }
 
+  const isPolygonShape =
+    shape === 'diamond' || shape === 'hexagon' || shape === 'octagon';
+
   return (
-    <img
-      src={resolvedSrc}
-      alt={name}
-      decoding="async"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+    <div
       style={scaledStyle}
-      className={`stable-avatar-img object-cover bg-[var(--bg-surface-2)] shrink-0 ${boxClass} ${shapeClass} ${className}`}
-    />
+      className={`overflow-hidden bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0 ${boxClass} ${shapeClass} ${isPolygonShape ? 'p-[6%]' : ''} ${className}`}
+    >
+      <img
+        src={resolvedSrc}
+        alt={name}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="stable-avatar-img w-full h-full object-contain object-center"
+      />
+    </div>
   );
 };
 

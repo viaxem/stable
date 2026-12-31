@@ -335,3 +335,117 @@ test('assetStore bounds unpinned blob URL cache while protecting retained and pi
     URL.revokeObjectURL = origRevoke;
   }
 });
+
+test('applyLayoutPresetToSettings keeps custom colors and font when formattingPresetId is custom', async () => {
+  const { applyLayoutPresetToSettings } = await import('../services/storage');
+  const { CUSTOM_CSS_PRESETS } = await import('./cssPresets');
+  const baseSettings = createInitialState().settings;
+  const presetA = CUSTOM_CSS_PRESETS[0];
+  const presetB = CUSTOM_CSS_PRESETS[1] ?? CUSTOM_CSS_PRESETS[0];
+  const customSettings = {
+    ...baseSettings,
+    formattingPresetId: 'custom',
+    fontFamily: 'jetbrains-mono',
+    proseColor: '#112233',
+    quoteColor: '#223344',
+    actionColor: '#334455',
+    boldColor: '#445566',
+    codeColor: '#556677',
+  };
+
+  const kept = applyLayoutPresetToSettings(customSettings, presetB);
+  assert.equal(kept.formattingPresetId, 'custom');
+  assert.equal(kept.fontFamily, 'jetbrains-mono');
+  assert.equal(kept.proseColor, '#112233');
+  assert.equal(kept.quoteColor, '#223344');
+  assert.equal(kept.actionColor, '#334455');
+  assert.equal(kept.boldColor, '#445566');
+  assert.equal(kept.codeColor, '#556677');
+
+  const forced = applyLayoutPresetToSettings(customSettings, presetA, { forceColors: true });
+  assert.equal(forced.formattingPresetId, presetA.id);
+});
+
+test('getSupportedThinkingLevelsForModel enforces Gemini capability map and live catalog overrides', async () => {
+  const { getSupportedThinkingLevelsForModel } = await import('./providerUtils');
+
+  assert.deepEqual(
+    getSupportedThinkingLevelsForModel('gemini', 'gemini-3.5-flash-lite'),
+    ['minimal', 'low', 'medium', 'high']
+  );
+  assert.deepEqual(
+    getSupportedThinkingLevelsForModel('gemini', 'gemini-3.6-flash'),
+    ['low', 'medium', 'high']
+  );
+  assert.deepEqual(
+    getSupportedThinkingLevelsForModel('gemini', 'gemini-4-hydrogen'),
+    ['low', 'medium', 'high', 'xhigh']
+  );
+  assert.deepEqual(
+    getSupportedThinkingLevelsForModel('gemini', 'gemini-helium'),
+    ['minimal', 'low', 'medium', 'high', 'xhigh']
+  );
+
+  // Live catalog metadata overrides static fallback when present.
+  assert.deepEqual(
+    getSupportedThinkingLevelsForModel('gemini', 'gemini-3.5-flash-lite', [
+      { id: 'gemini-3.5-flash-lite', label: 'Flash Lite', supportedThinkingLevels: ['minimal', 'high'] },
+    ]),
+    ['minimal', 'high']
+  );
+});
+
+test('assemblePrompt injects macro-resolved preHistoryInstructions before System Prompt', () => {
+  const presetWithPre: SamplingPreset = {
+    ...basePreset,
+    preHistoryInstructions: 'PRE-HISTORY for {{char}} and {{user}}.',
+    systemPrompt: 'CORE-SYSTEM directive.',
+  };
+  const result = assemblePrompt({
+    character: baseChar,
+    persona: basePersona,
+    preset: presetWithPre,
+    globalLoreSettings: baseLoreSettings,
+    messages: sampleMessages,
+    preferCharPrompt: false,
+  });
+
+  const preIdx = result.systemInstruction.indexOf('PRE-HISTORY for Aria and Rowan.');
+  const sysIdx = result.systemInstruction.indexOf('CORE-SYSTEM directive.');
+  assert.ok(preIdx !== -1, 'Expected preHistoryInstructions in systemInstruction');
+  assert.ok(sysIdx !== -1, 'Expected systemPrompt in systemInstruction');
+  assert.ok(preIdx < sysIdx, 'Expected preHistoryInstructions before System Prompt');
+
+  // Also verify ordering when character system_prompt takes precedence.
+  const charResult = assemblePrompt({
+    character: baseChar,
+    persona: basePersona,
+    preset: presetWithPre,
+    globalLoreSettings: baseLoreSettings,
+    messages: sampleMessages,
+    preferCharPrompt: true,
+  });
+  const preCharIdx = charResult.systemInstruction.indexOf('PRE-HISTORY for Aria and Rowan.');
+  const charSysIdx = charResult.systemInstruction.indexOf(baseChar.system_prompt);
+  assert.ok(preCharIdx !== -1 && charSysIdx !== -1 && preCharIdx < charSysIdx);
+});
+
+test('parseProseBlocks caches repeated parses and returns identical block references', async () => {
+  const { parseProseBlocks, clearProseBlockCache, getProseBlockCacheSize } = await import(
+    '../components/ProseText'
+  );
+  clearProseBlockCache();
+  const sample = 'He smiles. "Ready?"\n\n```hud\nHP: 100/100\n```\n\n<hidden note>She nodded.';
+  const first = parseProseBlocks(sample, true);
+  const second = parseProseBlocks(sample, true);
+  assert.equal(getProseBlockCacheSize(), 1);
+  assert.equal(first, second, 'Expected cache hit to return identical parsed object reference');
+  assert.equal(first.blocks.some((b) => b.kind === 'hud'), true);
+  assert.equal(first.visibleText.includes('<hidden note>'), false);
+
+  const raw = parseProseBlocks(sample, false);
+  assert.equal(getProseBlockCacheSize(), 2);
+  assert.notEqual(raw, first);
+  clearProseBlockCache();
+});
+

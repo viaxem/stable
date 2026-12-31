@@ -103,6 +103,9 @@ export function saveCachedModelCatalog(
       ...(e.deprecated ? { deprecated: true } : {}),
       ...(e.retired ? { retired: true } : {}),
       ...(e.thinkingSupported ? { thinkingSupported: true } : {}),
+      ...(e.supportedThinkingLevels && e.supportedThinkingLevels.length > 0
+        ? { supportedThinkingLevels: e.supportedThinkingLevels }
+        : {}),
       ...(e.recommendedReplacement ? { recommendedReplacement: e.recommendedReplacement } : {}),
     }));
   const record: CachedCatalogEntry = {

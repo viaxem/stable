@@ -338,9 +338,14 @@ test('W4: flexible Gemini validation, deprecated rejection, samplerMode, and loc
   assert.equal(isDeprecatedGeminiModel('gemini-3.6-flash'), false);
 
   assert.equal(supportsGeminiMinimalThinking('gemini-helium'), true);
+  assert.equal(supportsGeminiMinimalThinking('gemini-3.5-flash-lite'), true);
   assert.equal(supportsGeminiMinimalThinking('gemini-3.6-flash'), false);
-  assert.equal(isGeminiXhighModel('gemini-3.6-flash'), true);
-  assert.equal(isGeminiXhighModel('gemini-3.5-flash-lite'), true);
+  assert.equal(isGeminiXhighModel('gemini-helium'), true);
+  assert.equal(isGeminiXhighModel('gemini-4-hydrogen'), true);
+  assert.equal(isGeminiXhighModel('gemini-4-neon'), true);
+  assert.equal(isGeminiXhighModel('gemini-4-carbon'), false);
+  assert.equal(isGeminiXhighModel('gemini-3.6-flash'), false);
+  assert.equal(isGeminiXhighModel('gemini-3.5-flash-lite'), false);
   assert.equal(isGeminiNoSamplingOverride('gemini-4-hydrogen'), true);
   assert.equal(isGeminiNoSamplingOverride('gemini-3.6-flash'), false);
 

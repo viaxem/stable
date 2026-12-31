@@ -10,6 +10,7 @@ import {
 import type { SyncTombstones, UserSettings } from '../types/stable';
 import type { SableStoreState } from '../services/storage';
 import { BetaLabel } from './BetaLabel';
+import { SegmentedToggle } from './SegmentedToggle';
 import { GLOBAL_DEFAULT_BOOK_ID } from '../core/lorebook';
 import type { FullWorkspaceLike } from '../core/stblDelta';
 import {
@@ -61,6 +62,7 @@ function mergeSyncTombstones(
 interface SyncVaultPanelProps {
   store: SableStoreState;
   settings: UserSettings;
+  onToggleEnabled?: (enabled: boolean) => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onApplyMergedStore: (next: SableStoreState) => void;
   onNotify: (msg: string) => void;
@@ -92,10 +94,12 @@ function downloadBinary(bytes: Uint8Array, filename: string): void {
 export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
   store,
   settings,
+  onToggleEnabled,
   onUpdateSettings,
   onApplyMergedStore,
   onNotify,
 }) => {
+  const syncEnabled = settings.enableCrossDeviceSync !== false;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [vaultUrl, setVaultUrl] = useState(settings.vaultSyncUrl ?? '');
   const [passphrase, setPassphrase] = useState('');
@@ -310,23 +314,37 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
       className="border-t border-[var(--border-subtle)] pt-5"
     >
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-0.5">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
               Cross-Device Sync <BetaLabel title="Experimental cross-device delta and encrypted vault sync." />
             </h2>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Merge devices with delta archives or an encrypted vault snapshot on your Node or Rust companion.
-            </p>
+            <SegmentedToggle
+              checked={syncEnabled}
+              onChange={(checked) => {
+                if (onToggleEnabled) onToggleEnabled(checked);
+                else onUpdateSettings({ enableCrossDeviceSync: checked });
+              }}
+              ariaLabel="Cross-Device Sync"
+            />
           </div>
-          {settings.lastSyncAt && (
-            <span className="font-mono-tabular text-[10px] text-[var(--text-muted)] shrink-0">
-              Last sync {new Date(settings.lastSyncAt).toLocaleString()}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {syncEnabled
+                ? 'Merge devices with delta archives or an encrypted vault snapshot on your Node or Rust companion.'
+                : 'Disabled — delta exports and vault sync controls are hidden.'}
+            </p>
+            {syncEnabled && settings.lastSyncAt && (
+              <span className="font-mono-tabular text-[10px] text-[var(--text-muted)] shrink-0">
+                Last sync {new Date(settings.lastSyncAt).toLocaleString()}
+              </span>
+            )}
+          </div>
         </div>
 
+        {syncEnabled && (
+        <>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label
@@ -464,6 +482,8 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
               </span>
             )}
           </div>
+        )}
+        </>
         )}
       </div>
     </section>

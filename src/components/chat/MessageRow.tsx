@@ -5,7 +5,6 @@ import {
   BookPlus,
   Check,
   CheckCheck,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -32,12 +31,11 @@ import { getActiveMessageText } from '../../core/coreUtils';
 import { resolveMacros } from '../../core/macros';
 import { applyRegexRules, splitReasoning } from '../../core/prose';
 import { DEFAULT_REASONING_CONFIG } from '../../core/seedData';
-import { AvatarPortrait } from '../AvatarPortrait';
+import { AvatarPortrait, getAvatarShapeClass } from '../AvatarPortrait';
 import { AttachmentThumb } from '../ChatComposer';
 import { ColorfulEditor } from '../ColorfulEditor';
 import type { FindHighlightOptions } from '../ProseText';
 import { StreamingMessageBody } from '../StreamingMessageBody';
-import type { ProviderModelOption } from './chatUtils';
 
 export interface MemoizedMessageRowProps {
   msg: ChatMessage;
@@ -59,6 +57,7 @@ export interface MemoizedMessageRowProps {
   personaName: string;
   personaAvatar: string;
   macroCtx: MacroContext;
+  lastMessageAt?: number;
   settings: UserSettings;
   reasoningCfg: typeof DEFAULT_REASONING_CONFIG;
   onStartEdit: (msgId: string, rawText: string) => void;
@@ -81,8 +80,6 @@ export interface MemoizedMessageRowProps {
   isSpeaking?: boolean;
   onToggleSpeak?: (msgId: string, resolvedText: string) => void;
   onRegenerateLast: (backendOverride?: Partial<BackendConfig>) => void;
-  activeBackend?: BackendConfig['activeBackend'];
-  providerModelOptions: ProviderModelOption[];
   onZoomImage: (img: { src: string; alt: string }) => void;
 }
 
@@ -107,6 +104,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     personaName,
     personaAvatar,
     macroCtx,
+    lastMessageAt,
     settings,
     reasoningCfg,
     onStartEdit,
@@ -129,12 +127,8 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     isSpeaking = false,
     onToggleSpeak,
     onRegenerateLast,
-    activeBackend,
-    providerModelOptions,
     onZoomImage,
   }) => {
-    const [regenMenuOpen, setRegenMenuOpen] = useState(false);
-    const regenMenuRef = useRef<HTMLDivElement>(null);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const deleteConfirmRef = useRef<HTMLDivElement>(null);
     const [gestureMenuAnchor, setGestureMenuAnchor] = useState<{
@@ -166,22 +160,18 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
       document.addEventListener('mousedown', onDown);
       return () => document.removeEventListener('mousedown', onDown);
     }, [confirmDelete]);
-    useEffect(() => {
-      if (!regenMenuOpen) return;
-      const onDown = (e: MouseEvent) => {
-        if (regenMenuRef.current && !regenMenuRef.current.contains(e.target as Node)) {
-          setRegenMenuOpen(false);
-        }
-      };
-      document.addEventListener('mousedown', onDown);
-      return () => document.removeEventListener('mousedown', onDown);
-    }, [regenMenuOpen]);
     const isOoc = Boolean(msg.ooc);
     const isUser = msg.role === 'user';
     const rawText = getActiveMessageText(msg);
     const resolvedText = useMemo(
-      () => resolveMacros(rawText, { ...macroCtx, seed: msg.id }),
-      [rawText, macroCtx, msg.id]
+      () =>
+        resolveMacros(
+          rawText,
+          lastMessageAt !== undefined
+            ? { ...macroCtx, lastMessageAt, seed: msg.id }
+            : { ...macroCtx, seed: msg.id }
+        ),
+      [rawText, macroCtx, lastMessageAt, msg.id]
     );
     const isSwipeStarred = Boolean(msg.starredSwipes?.includes(msg.activeSwipeIndex));
     const activeStats = msg.swipesStats?.[msg.activeSwipeIndex];
@@ -381,7 +371,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   type="button"
                   aria-label={`Expand ${displayName} portrait`}
                   onClick={() => onZoomImage({ src: avatarSrc, alt: displayName })}
-                  className="rounded-full cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className={`${getAvatarShapeClass(settings.avatarShape)} cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]`}
                 >
                   <AvatarPortrait
                     src={avatarSrc}
@@ -422,7 +412,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                       type="button"
                       aria-label={`Expand ${displayName} portrait`}
                       onClick={() => onZoomImage({ src: avatarSrc, alt: displayName })}
-                      className="shrink-0 rounded-full cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className={`shrink-0 ${getAvatarShapeClass(settings.avatarShape)} cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]`}
                     >
                       <AvatarPortrait
                         src={avatarSrc}
@@ -809,60 +799,16 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                     )}
 
                     {!isGesturesMode && isLastAssistant && (
-                      <div ref={regenMenuRef} className="relative inline-flex items-center">
-                        <button
-                          type="button"
-                          disabled={isStreaming}
-                          onClick={() => onRegenerateLast()}
-                          aria-label="Regenerate reply as new swipe"
-                          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors ${
-                            providerModelOptions.length > 1 ? 'rounded-l-md' : 'rounded-md'
-                          }`}
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          Regenerate
-                        </button>
-                        {providerModelOptions.length > 1 && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={isStreaming}
-                              onClick={() => setRegenMenuOpen((v) => !v)}
-                              aria-label="Regenerate with different model"
-                              title="Regenerate with different model"
-                              className="rounded-r-md px-1 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                            >
-                              <ChevronDown className="w-3 h-3" />
-                            </button>
-                            {regenMenuOpen && (
-                              <div
-                                role="menu"
-                                className="absolute bottom-full left-0 mb-1 w-48 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl z-30 text-[11px]"
-                              >
-                                <div className="px-2 py-1 text-[10px] text-[var(--text-muted)]">
-                                  Regenerate with ({activeBackend})
-                                </div>
-                                {providerModelOptions.map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setRegenMenuOpen(false);
-                                      onRegenerateLast(opt.override);
-                                    }}
-                                    className="w-full text-left px-2 py-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-between gap-2"
-                                  >
-                                    <span className="truncate">{opt.label}</span>
-                                    {opt.active && (
-                                      <Check className="w-3 h-3 text-[var(--accent)] shrink-0" />
-                                    )}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isStreaming}
+                        onClick={() => onRegenerateLast()}
+                        aria-label="Regenerate reply as new swipe"
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-40 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Regenerate
+                      </button>
                     )}
                   </div>
                 )}
@@ -899,26 +845,6 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>Regenerate</span>
                 </button>
-                {providerModelOptions.length > 1 && (
-                  <div className="px-2 py-0.5 space-y-0.5">
-                    {providerModelOptions.slice(0, 4).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="menuitem"
-                        disabled={isStreaming}
-                        onClick={() => {
-                          setGestureMenuPos(null);
-                          onRegenerateLast(opt.override);
-                        }}
-                        className="w-full flex items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-                      >
-                        <span className="truncate">Regen: {opt.label}</span>
-                        {opt.active && <Check className="w-3 h-3 text-[var(--accent)] shrink-0" />}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
 

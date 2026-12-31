@@ -362,8 +362,10 @@ export interface ThreadSummary {
 export interface SamplingPreset {
   id: string;
   name: string;
+  preHistoryInstructions?: string;
   systemPrompt: string;
   postHistoryInstructions: string;
+  impersonateInstructions?: string;
   oocSystemPrompt?: string;
   authorNote: string;
   authorNoteDepth: number;
@@ -608,6 +610,10 @@ export interface UserSettings {
   proseColor: string;
   codeColor: string;
   italicizeActions: boolean;
+  /** Tracks whether prose colors/font follow a layout preset or persistent 'custom' overrides */
+  formattingPresetId?: string;
+  /** Master toggle for Cross-Device Sync section in Settings */
+  enableCrossDeviceSync?: boolean;
   fontFamily: string;
   customFonts: CustomFontEntry[];
   proseFontSize: number;

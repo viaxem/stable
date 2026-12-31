@@ -52,6 +52,7 @@ import {
   resolveOpenAiSubpath,
   resolveSamplerMode,
   sanitizeAdditionalParamsJson,
+  getSupportedGeminiThinkingLevels,
   supportsGeminiMinimalThinking,
   type DiscoveredModelInfo,
 } from '../core/providerUtils';
@@ -60,10 +61,7 @@ import { saveCachedModelCatalog } from './modelCatalog';
 export function getSupportedGeminiDepths(
   model: string
 ): Array<'minimal' | 'low' | 'medium' | 'high' | 'xhigh'> {
-  if (supportsGeminiMinimalThinking(model)) {
-    return ['minimal', 'low', 'medium', 'high', 'xhigh'];
-  }
-  return ['low', 'medium', 'high', 'xhigh'];
+  return getSupportedGeminiThinkingLevels(model);
 }
 
 // Mirrors backend capability classification: Interactions API deprecates
@@ -450,20 +448,27 @@ export function getThemeProseDefaults(theme: ThemeId, customCss?: string): {
  */
 export function applyLayoutPresetToSettings(
   settings: UserSettings,
-  preset: CustomCssPreset
+  preset: CustomCssPreset,
+  options?: { forceColors?: boolean }
 ): UserSettings {
   const nextCss = preset.css;
+  const keepCustom = settings.formattingPresetId === 'custom' && !options?.forceColors;
   const light = isLightTheme(settings.theme, nextCss);
   const proseColors = preset.defaultProseColors[light ? 'light' : 'dark'];
   return {
     ...settings,
     customCss: nextCss,
-    fontFamily: preset.defaultFontId,
-    proseColor: proseColors.proseColor,
-    quoteColor: proseColors.quoteColor,
-    actionColor: proseColors.actionColor,
-    boldColor: proseColors.boldColor,
-    codeColor: proseColors.codeColor,
+    ...(keepCustom
+      ? {}
+      : {
+          formattingPresetId: preset.id,
+          fontFamily: preset.defaultFontId,
+          proseColor: proseColors.proseColor,
+          quoteColor: proseColors.quoteColor,
+          actionColor: proseColors.actionColor,
+          boldColor: proseColors.boldColor,
+          codeColor: proseColors.codeColor,
+        }),
     ...(preset.defaultBubbleToolsMode
       ? { bubbleToolsMode: preset.defaultBubbleToolsMode }
       : {}),

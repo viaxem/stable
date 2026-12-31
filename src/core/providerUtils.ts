@@ -9,6 +9,8 @@ export const DEPRECATED_GEMINI_MODEL_PATTERNS = [
   /^gemini-1\.5/i,
 ];
 
+export type ThinkingDepth = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+
 export interface DiscoveredModelInfo {
   id: string;
   label?: string;
@@ -17,6 +19,7 @@ export interface DiscoveredModelInfo {
   deprecated?: boolean;
   retired?: boolean;
   thinkingSupported?: boolean;
+  supportedThinkingLevels?: ThinkingDepth[];
   recommendedReplacement?: string;
 }
 
@@ -484,7 +487,12 @@ export function isGeminiNoSamplingOverride(model: string): boolean {
 
 export function supportsGeminiMinimalThinking(model: string): boolean {
   const clean = model.trim().toLowerCase();
-  return clean === 'gemini-helium' || clean.startsWith('gemini-helium-');
+  return (
+    clean === 'gemini-helium' ||
+    clean.startsWith('gemini-helium-') ||
+    clean === 'gemini-3.5-flash-lite' ||
+    clean.startsWith('gemini-3.5-flash-lite-')
+  );
 }
 
 export function isGeminiXhighModel(model: string): boolean {
@@ -492,9 +500,52 @@ export function isGeminiXhighModel(model: string): boolean {
   return (
     clean === 'gemini-helium' ||
     clean.startsWith('gemini-helium-') ||
-    clean.startsWith('gemini-4-') ||
-    clean.includes('flash')
+    clean === 'gemini-4-neon' ||
+    clean.startsWith('gemini-4-neon-') ||
+    clean === 'gemini-4-hydrogen' ||
+    clean.startsWith('gemini-4-hydrogen-')
   );
+}
+
+const ALL_THINKING_DEPTHS: readonly ThinkingDepth[] = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+
+export function normalizeThinkingDepthList(raw: unknown): ThinkingDepth[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ThinkingDepth[] = [];
+  for (const item of raw) {
+    const val = typeof item === 'string' ? item.trim().toLowerCase() : '';
+    if (
+      (val === 'minimal' || val === 'low' || val === 'medium' || val === 'high' || val === 'xhigh') &&
+      !out.includes(val)
+    ) {
+      out.push(val);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function getSupportedGeminiThinkingLevels(model: string): ThinkingDepth[] {
+  const levels: ThinkingDepth[] = [];
+  if (supportsGeminiMinimalThinking(model)) levels.push('minimal');
+  levels.push('low', 'medium', 'high');
+  if (isGeminiXhighModel(model)) levels.push('xhigh');
+  return levels;
+}
+
+export function getSupportedThinkingLevelsForModel(
+  backend: BackendKind,
+  modelId: string,
+  discovered?: ReadonlyArray<DiscoveredModelInfo>
+): ThinkingDepth[] {
+  const clean = modelId.trim().toLowerCase();
+  const match = discovered?.find((m) => m.id.toLowerCase() === clean);
+  if (match?.supportedThinkingLevels && match.supportedThinkingLevels.length > 0) {
+    return [...match.supportedThinkingLevels];
+  }
+  if (backend === 'gemini') {
+    return getSupportedGeminiThinkingLevels(modelId);
+  }
+  return [...ALL_THINKING_DEPTHS];
 }
 
 export interface ModelLifecycleNotice {
@@ -641,6 +692,12 @@ export function normalizeDiscoveredModelsPayload(payload: unknown): {
       const deprecated = Boolean(
         item.deprecationTime || item.deprecated || desc.includes('deprecated')
       );
+      const liveGeminiDepths = normalizeThinkingDepthList(
+        item.supportedThinkingLevels ??
+          item.supported_thinking_levels ??
+          item.thinkingLevels ??
+          item.thinking_levels
+      );
       pushEntry({
         id: cleanGeminiId,
         label:
@@ -653,6 +710,7 @@ export function normalizeDiscoveredModelsPayload(payload: unknown): {
             : undefined,
         ...(deprecated ? { deprecated: true } : {}),
         ...(item.thinking === true ? { thinkingSupported: true } : {}),
+        ...(liveGeminiDepths ? { supportedThinkingLevels: liveGeminiDepths } : {}),
       });
       continue;
     }

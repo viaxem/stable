@@ -245,6 +245,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     Boolean(draft.showMessageIds) !== Boolean(settings.showMessageIds) ||
     Boolean(draft.showGenStats) !== Boolean(settings.showGenStats) ||
     (draft.enableVoiceAndAudio !== false) !== (settings.enableVoiceAndAudio !== false) ||
+    (draft.enableCrossDeviceSync !== false) !== (settings.enableCrossDeviceSync !== false) ||
+    (draft.formattingPresetId ?? '') !== (settings.formattingPresetId ?? '') ||
     Boolean(draft.enableTts) !== Boolean(settings.enableTts) ||
     Boolean(draft.showGuidedBeatBar) !== Boolean(settings.showGuidedBeatBar) ||
     (draft.ttsProvider ?? 'browser') !== (settings.ttsProvider ?? 'browser') ||
@@ -343,7 +345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setHexInputs((prev) => ({ ...prev, [key]: rawVal }));
     const normalized = normalizeHexColor(rawVal);
     if (normalized) {
-      setDraft((prev) => ({ ...prev, [key]: normalized }));
+      setDraft((prev) => ({ ...prev, [key]: normalized, formattingPresetId: 'custom' }));
     }
   };
 
@@ -351,7 +353,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSavePromptMsg(null);
     const normalized = normalizeHexColor(hex) ?? hex;
     setHexInputs((prev) => ({ ...prev, [key]: normalized }));
-    setDraft((prev) => ({ ...prev, [key]: normalized }));
+    setDraft((prev) => ({ ...prev, [key]: normalized, formattingPresetId: 'custom' }));
   };
 
   const handleSaveSettings = () => {
@@ -872,7 +874,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         type="button"
                         onClick={() => {
                           setSavePromptMsg(null);
-                          setDraft((prev) => ({ ...prev, fontFamily: f.id }));
+                          setDraft((prev) => ({ ...prev, fontFamily: f.id, formattingPresetId: 'custom' }));
                         }}
                         className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
                           active
@@ -918,7 +920,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                               type="button"
                               onClick={() => {
                                 setSavePromptMsg(null);
-                                setDraft((prev) => ({ ...prev, fontFamily: cf.id }));
+                                setDraft((prev) => ({ ...prev, fontFamily: cf.id, formattingPresetId: 'custom' }));
                               }}
                               className="font-medium truncate max-w-[140px]"
                               style={{ fontFamily: `"${cf.familyName}", system-ui, sans-serif` }}
@@ -991,9 +993,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {/* ## Formatting Colors */}
           <div className="space-y-2.5 pt-1">
-            <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-              Formatting Colors
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Formatting Colors
+                </h3>
+                {draft.formattingPresetId === 'custom' && (
+                  <span className="text-[11px] font-medium text-[var(--accent)]">
+                    · Custom (kept on layout change)
+                  </span>
+                )}
+              </div>
+              {draft.formattingPresetId === 'custom' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaults = getThemeProseDefaults(draft.theme, draft.customCss);
+                    const next: UserSettings = {
+                      ...draft,
+                      formattingPresetId: undefined,
+                      proseColor: defaults.proseColor,
+                      quoteColor: defaults.quoteColor,
+                      actionColor: defaults.actionColor,
+                      boldColor: defaults.boldColor,
+                      codeColor: defaults.codeColor,
+                    };
+                    setSavePromptMsg(null);
+                    setDraft(next);
+                    setHexInputs(buildHexMap(next));
+                  }}
+                  className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
+                >
+                  Reset to theme defaults
+                </button>
+              )}
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {colorControls.map((ctrl) => {
@@ -1215,8 +1249,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* # Cross-Device Sync */}
         <SyncVaultPanel
           store={store}
-          settings={settings}
-          onUpdateSettings={(patch) => onUpdateSettings({ ...settings, ...patch })}
+          settings={draft}
+          onToggleEnabled={(checked) => {
+            setSavePromptMsg(null);
+            setDraft((prev) => ({ ...prev, enableCrossDeviceSync: checked }));
+          }}
+          onUpdateSettings={(patch) => {
+            setSavePromptMsg(null);
+            setDraft((prev) => ({ ...prev, ...patch }));
+            onUpdateSettings({ ...settings, ...patch });
+          }}
           onApplyMergedStore={onImportBackup}
           onNotify={onNotify}
         />
@@ -1582,6 +1624,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             currentCustomCss={settings.customCss || ''}
             onSelectTheme={onSelectTheme}
             onSelectLayout={(preset: CustomCssPreset) => {
+              const keptCustom = draft.formattingPresetId === 'custom';
               const nextSettings = applyLayoutPresetToSettings(draft, preset);
               const nextCss = nextSettings.customCss || '';
               setSavePromptMsg(null);
@@ -1592,9 +1635,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               setHexInputs(buildHexMap(nextSettings));
               onUpdateSettings(nextSettings);
               onNotify(
-                preset.id === 'studio-classic'
-                  ? 'Reset layout, font, and prose colors to Studio Classic'
-                  : `Applied ${preset.label} layout, font & formatting colors`
+                keptCustom
+                  ? `Applied ${preset.label} layout (kept Custom formatting colors)`
+                  : preset.id === 'studio-classic'
+                    ? 'Reset layout, font, and prose colors to Studio Classic'
+                    : `Applied ${preset.label} layout, font & formatting colors`
               );
             }}
             onClose={() => setThemeModalOpen(false)}

@@ -68,15 +68,20 @@ fn is_valid_gemini_model_id(model: &str) -> bool {
 
 fn supports_gemini_minimal_thinking(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
-    lower == "gemini-helium" || lower.starts_with("gemini-helium-")
+    lower == "gemini-helium"
+        || lower.starts_with("gemini-helium-")
+        || lower == "gemini-3.5-flash-lite"
+        || lower.starts_with("gemini-3.5-flash-lite-")
 }
 
 fn is_gemini_xhigh_model(model: &str) -> bool {
     let lower = model.trim().to_ascii_lowercase();
     lower == "gemini-helium"
         || lower.starts_with("gemini-helium-")
-        || lower.starts_with("gemini-4-")
-        || lower.contains("flash")
+        || lower == "gemini-4-neon"
+        || lower.starts_with("gemini-4-neon-")
+        || lower == "gemini-4-hydrogen"
+        || lower.starts_with("gemini-4-hydrogen-")
 }
 
 // Interactions API deprecates temperature/top_p on Helium and Gemini 4 models.
@@ -5728,8 +5733,20 @@ mod tests {
             "xhigh"
         );
         assert_eq!(
-            resolve_thinking_level("gemini-3.6-flash", Some("xhigh"), true),
+            resolve_thinking_level("gemini-4-hydrogen", Some("xhigh"), true),
             "xhigh"
+        );
+        assert_eq!(
+            resolve_thinking_level("gemini-3.5-flash-lite", Some("minimal"), true),
+            "minimal"
+        );
+        assert_eq!(
+            resolve_thinking_level("gemini-3.5-flash-lite", Some("xhigh"), true),
+            "high"
+        );
+        assert_eq!(
+            resolve_thinking_level("gemini-3.6-flash", Some("xhigh"), true),
+            "high"
         );
         assert_eq!(
             resolve_thinking_level("gemini-3.6-flash", Some("minimal"), false),

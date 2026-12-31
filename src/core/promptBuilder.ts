@@ -585,6 +585,20 @@ export function assemblePrompt(params: {
 
   const sections: PromptSectionPreview[] = [];
 
+  const preHistoryRaw = preset.preHistoryInstructions ?? '';
+  const preHistoryText = preHistoryRaw.trim()
+    ? resolveMacros(preHistoryRaw, macroCtx).trim()
+    : '';
+  if (preHistoryText) {
+    sections.push({
+      label: 'Pre-History Instructions',
+      role: 'system',
+      content: preHistoryText,
+      tokens: estimateTokens(preHistoryText),
+      cacheTier: hasVolatileMacro(preHistoryRaw) ? 'dynamic' : 'static',
+    });
+  }
+
   const mainSystem = resolveMacros(preset.systemPrompt, macroCtx).trim();
   const charOverrideSys = character.system_prompt
     ? resolveMacros(character.system_prompt, { ...macroCtx, original: mainSystem }).trim()

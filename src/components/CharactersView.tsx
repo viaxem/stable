@@ -309,19 +309,26 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   const filteredCharacters = useMemo(() => {
     const tagLower = activeTagFilter.toLowerCase();
     const q = query.trim().toLowerCase();
-    return characters.filter((c) => {
-      if (tagLower && !c.tags.some((t) => t.toLowerCase() === tagLower)) {
-        return false;
-      }
-      if (!q) return true;
-      const displayTitle = getCharacterDisplayTitle(c).toLowerCase();
-      const nickname = (c.nickname ?? '').toLowerCase();
-      return (
-        displayTitle.includes(q) ||
-        c.name.toLowerCase().includes(q) ||
-        nickname.includes(q)
+    return characters
+      .filter((c) => {
+        if (tagLower && !c.tags.some((t) => t.toLowerCase() === tagLower)) {
+          return false;
+        }
+        if (!q) return true;
+        const displayTitle = getCharacterDisplayTitle(c).toLowerCase();
+        const nickname = (c.nickname ?? '').toLowerCase();
+        return (
+          displayTitle.includes(q) ||
+          c.name.toLowerCase().includes(q) ||
+          nickname.includes(q)
+        );
+      })
+      .sort((a, b) =>
+        getCharacterDisplayTitle(a).localeCompare(getCharacterDisplayTitle(b), undefined, {
+          sensitivity: 'base',
+          numeric: true,
+        })
       );
-    });
   }, [characters, activeTagFilter, query]);
 
   return (

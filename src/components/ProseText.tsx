@@ -155,6 +155,115 @@ function areProsePropsEqual(prev: ProseTextProps, next: ProseTextProps): boolean
   );
 }
 
+export interface ProseBlock {
+  kind: 'codeblock' | 'hud' | 'prose';
+  lang?: string;
+  content: string;
+}
+
+export interface ParsedProseBlocks {
+  visibleText: string;
+  blocks: ProseBlock[];
+}
+
+const PROSE_BLOCK_CACHE_MAX = 256;
+const PROSE_BLOCK_CACHE_MAX_LEN = 16_384;
+const proseBlockCache = new Map<string, ParsedProseBlocks>();
+
+export function clearProseBlockCache(): void {
+  proseBlockCache.clear();
+}
+
+export function getProseBlockCacheSize(): number {
+  return proseBlockCache.size;
+}
+
+export function parseProseBlocks(text: string, stripOocTags: boolean): ParsedProseBlocks {
+  const rawSource = text.trim();
+  if (!rawSource) {
+    return {
+      visibleText: '',
+      blocks: [],
+    };
+  }
+
+  const shouldCache = text.length <= PROSE_BLOCK_CACHE_MAX_LEN;
+  const cacheKey = shouldCache ? `${stripOocTags ? '1' : '0'}:${text}` : '';
+  if (shouldCache) {
+    const cached = proseBlockCache.get(cacheKey);
+    if (cached) {
+      proseBlockCache.delete(cacheKey);
+      proseBlockCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  const parsedBlocks: ProseBlock[] = [];
+  // Anchor opening fences at start of line; allow unclosed fence tail while streaming
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceLang = '';
+  let buf: string[] = [];
+
+  const flushProse = () => {
+    if (buf.length === 0) return;
+    const prosePart = buf.join('\n');
+    buf = [];
+    const cleaned = stripOocTags
+      ? stripHiddenTags(prosePart, { preserveMediaTags: true })
+      : prosePart;
+    if (cleaned.trim()) {
+      parsedBlocks.push({ kind: 'prose', content: cleaned });
+    }
+  };
+
+  const flushCode = () => {
+    const codePart = buf.join('\n');
+    buf = [];
+    const normalizedLang = fenceLang.toLowerCase();
+    if (normalizedLang === 'hud' || normalizedLang === 'status') {
+      parsedBlocks.push({ kind: 'hud', lang: normalizedLang, content: codePart });
+    } else {
+      parsedBlocks.push({ kind: 'codeblock', lang: normalizedLang, content: codePart });
+    }
+    fenceLang = '';
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const openMatch = !inFence ? line.match(/^ {0,3}```([a-zA-Z0-9_+-]+)?\s*$/) : null;
+    if (openMatch) {
+      flushProse();
+      inFence = true;
+      fenceLang = openMatch[1] ?? '';
+    } else if (inFence && /^ {0,3}```\s*$/.test(line)) {
+      flushCode();
+      inFence = false;
+    } else {
+      buf.push(line);
+    }
+  }
+  if (inFence) {
+    flushCode();
+  } else {
+    flushProse();
+  }
+
+  const result: ParsedProseBlocks = {
+    visibleText: parsedBlocks.map((b) => b.content).join('\n').trim(),
+    blocks: parsedBlocks,
+  };
+
+  if (shouldCache) {
+    if (proseBlockCache.size >= PROSE_BLOCK_CACHE_MAX) {
+      const oldest = proseBlockCache.keys().next().value;
+      if (oldest !== undefined) proseBlockCache.delete(oldest);
+    }
+    proseBlockCache.set(cacheKey, result);
+  }
+  return result;
+}
+
 /**
  * Renders interactive fiction prose safely using React spans.
  * Automatically hides anything wrapped in <...> or ~~~...~~~,
@@ -186,68 +295,10 @@ export const ProseText: React.FC<ProseTextProps> = React.memo(({
   const formatInMonospace = Boolean(settings?.formatInMonospace);
   const forbidExternalMedia = Boolean(settings?.forbidExternalMedia);
 
-  const { visibleText, blocks } = useMemo(() => {
-    const rawSource = text.trim();
-    if (!rawSource) {
-      return {
-        visibleText: '',
-        blocks: [] as Array<{ kind: 'codeblock' | 'hud' | 'prose'; lang?: string; content: string }>,
-      };
-    }
-    const parsedBlocks: Array<{ kind: 'codeblock' | 'hud' | 'prose'; lang?: string; content: string }> = [];
-    // Anchor opening fences at start of line; allow unclosed fence tail while streaming
-    const lines = text.split('\n');
-    let inFence = false;
-    let fenceLang = '';
-    let buf: string[] = [];
-
-    const flushProse = () => {
-      if (buf.length === 0) return;
-      const prosePart = buf.join('\n');
-      buf = [];
-      const cleaned = stripOocTags
-        ? stripHiddenTags(prosePart, { preserveMediaTags: true })
-        : prosePart;
-      if (cleaned.trim()) {
-        parsedBlocks.push({ kind: 'prose', content: cleaned });
-      }
-    };
-
-    const flushCode = () => {
-      const codePart = buf.join('\n');
-      buf = [];
-      const normalizedLang = fenceLang.toLowerCase();
-      if (normalizedLang === 'hud' || normalizedLang === 'status') {
-        parsedBlocks.push({ kind: 'hud', lang: normalizedLang, content: codePart });
-      } else {
-        parsedBlocks.push({ kind: 'codeblock', lang: normalizedLang, content: codePart });
-      }
-      fenceLang = '';
-    };
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const openMatch = !inFence ? line.match(/^ {0,3}```([a-zA-Z0-9_+-]+)?\s*$/) : null;
-      if (openMatch) {
-        flushProse();
-        inFence = true;
-        fenceLang = openMatch[1] ?? '';
-      } else if (inFence && /^ {0,3}```\s*$/.test(line)) {
-        flushCode();
-        inFence = false;
-      } else {
-        buf.push(line);
-      }
-    }
-    if (inFence) {
-      flushCode();
-    } else {
-      flushProse();
-    }
-
-    const visible = parsedBlocks.map((b) => b.content).join('\n').trim();
-    return { visibleText: visible, blocks: parsedBlocks };
-  }, [text, stripOocTags]);
+  const { visibleText, blocks } = useMemo(
+    () => parseProseBlocks(text, stripOocTags),
+    [text, stripOocTags]
+  );
 
   const resolvedFontFamily = useMemo(
     () => resolveFontFamily(settings?.fontFamily || 'system-ui', settings?.customFonts),

@@ -221,15 +221,22 @@ const isValidGeminiModelId = (model: string): boolean => {
 };
 const supportsGeminiMinimalThinking = (model: string): boolean => {
   const clean = model.trim().toLowerCase();
-  return clean === 'gemini-helium' || clean.startsWith('gemini-helium-');
+  return (
+    clean === 'gemini-helium' ||
+    clean.startsWith('gemini-helium-') ||
+    clean === 'gemini-3.5-flash-lite' ||
+    clean.startsWith('gemini-3.5-flash-lite-')
+  );
 };
 const isGeminiXhighModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase();
   return (
     clean === 'gemini-helium' ||
     clean.startsWith('gemini-helium-') ||
-    clean.startsWith('gemini-4-') ||
-    clean.includes('flash')
+    clean === 'gemini-4-neon' ||
+    clean.startsWith('gemini-4-neon-') ||
+    clean === 'gemini-4-hydrogen' ||
+    clean.startsWith('gemini-4-hydrogen-')
   );
 };
 // Interactions API deprecates temperature/top_p on Helium and Gemini 4 models.

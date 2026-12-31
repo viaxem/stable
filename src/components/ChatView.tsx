@@ -152,12 +152,9 @@ import {
   type StarCommandDef,
 } from './ChatComposer';
 import {
-  EMPTY_PROVIDER_MODEL_OPTIONS,
-  GEMINI_QUICK_MODEL_OPTIONS,
   GUIDED_BEATS,
   getProviderModelOptions,
   renderPortraitToPngBytes,
-  type ProviderModelOption,
 } from './chat/chatUtils';
 import { MemoizedMessageRow } from './chat/MessageRow';
 import {
@@ -415,6 +412,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [confirmDeleteChatId, setConfirmDeleteChatId] = useState<string | null>(null);
   const [confirmDeleteCharSidebar, setConfirmDeleteCharSidebar] = useState(false);
   const [roomEditorOpen, setRoomEditorOpen] = useState(false);
+  const [expandedRoomMemberId, setExpandedRoomMemberId] = useState<string | null>(null);
   const [cardGalleryOpen, setCardGalleryOpen] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
   const [headerSkewerOpen, setHeaderSkewerOpen] = useState(false);
@@ -454,23 +452,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     [onSetZenMode, zenMode]
   );
   const [zenExitVisible, setZenExitVisible] = useState(false);
-  useEffect(() => {
-    if (!headerSkewerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (headerSkewerRef.current && !headerSkewerRef.current.contains(e.target as Node)) {
-        setHeaderSkewerOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setHeaderSkewerOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [headerSkewerOpen]);
   const zenLastScrollTopRef = useRef(0);
   const zenHideTimerRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
@@ -796,17 +777,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     return () => window.removeEventListener('keydown', onKey);
   }, [setZenMode]);
 
-  useEffect(() => {
-    if (!quickSwitchOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (quickSwitchRef.current && !quickSwitchRef.current.contains(e.target as Node)) {
-        setQuickSwitchOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [quickSwitchOpen]);
-
   const cardTokenStats = useMemo(() => estimateCardTokens(character), [character]);
 
   useEffect(() => {
@@ -860,37 +830,22 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   }, [visibleMsgCount]);
 
   useEffect(() => {
-    if (!menuOpen && !personaModalOpen && !chatsModalOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (
-        menuOpen &&
-        menuContainerRef.current &&
-        !menuContainerRef.current.contains(e.target as Node)
-      ) {
-        setMenuOpen(false);
-        setConfirmDeleteChat(false);
-      }
-    };
+    if (!personaModalOpen && !chatsModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMenuOpen(false);
-        setConfirmDeleteChat(false);
         setPersonaModalOpen(false);
         setChatsModalOpen(false);
         setConfirmDeleteChatId(null);
       }
     };
-    document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [menuOpen, personaModalOpen, chatsModalOpen]);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [personaModalOpen, chatsModalOpen]);
 
   const lastMessageAt = thread.messages.length > 0
     ? thread.messages[thread.messages.length - 1]?.createdAt
     : undefined;
+  // Decouple lastMessageAt so appending a reply does not bust MemoizedMessageRow props across unchanged rows.
   const macroCtx: MacroContext = useMemo(
     () => ({
       user: persona.name,
@@ -900,9 +855,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       charDescription: character.description,
       charPrompt: character.system_prompt,
       variables: thread.chatVariables,
-      lastMessageAt,
     }),
-    [persona, character, thread.chatVariables, lastMessageAt]
+    [persona, character, thread.chatVariables]
   );
 
   const reasoningCfg = useMemo(
@@ -2421,6 +2375,11 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     personaName={persona.name}
                     personaAvatar={persona.avatar || ''}
                     macroCtx={macroCtx}
+                    lastMessageAt={
+                      /\{\{\s*idle_duration\b/i.test(getActiveMessageText(msg))
+                        ? lastMessageAt
+                        : undefined
+                    }
                     settings={settings}
                     reasoningCfg={reasoningCfg}
                     onStartEdit={handleStartEdit}
@@ -2445,10 +2404,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     isSpeaking={speakingMsgId === msg.id}
                     onToggleSpeak={handleToggleSpeak}
                     onRegenerateLast={onRegenerateLast}
-                    activeBackend={isLastAssistant ? backendConfig.activeBackend : undefined}
-                    providerModelOptions={
-                      isLastAssistant ? providerModelOptions : EMPTY_PROVIDER_MODEL_OPTIONS
-                    }
                     onZoomImage={handleZoomImage}
                   />
                 );
@@ -2967,7 +2922,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {(
                   [
-                    { id: 'character', label: 'Character Info', show: true },
+                    { id: 'character', label: thread.isGroup ? 'Room Roster' : 'Character Info', show: true },
                     { id: 'tokens', label: 'Token Breakdown', show: settings.showTokensTab !== false },
                     { id: 'memory', label: 'Memory', show: settings.showMemoryTab !== false },
                     { id: 'tree', label: 'Chat Tree', show: settings.showChatTreeTab !== false },
@@ -3008,7 +2963,255 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                   : 'max-w-4xl mx-auto space-y-4 text-xs'
               }
             >
-              {sidebarTab === 'character' && (
+              {sidebarTab === 'character' && thread.isGroup && (
+                (() => {
+                  const strategyLabel =
+                    thread.groupStrategy === 'list'
+                      ? 'List Order'
+                      : thread.groupStrategy === 'pooled'
+                        ? 'Pooled'
+                        : thread.groupStrategy === 'manual'
+                          ? 'Manual'
+                          : 'Natural';
+                  const mutedSet = new Set(thread.groupMutedIds ?? []);
+                  const activeCount = groupMembers.filter((m) => !mutedSet.has(m.id)).length;
+                  const totalGroupLore = groupMembers.reduce(
+                    (sum, m) => sum + (m.character_book?.entries?.length ?? 0),
+                    0
+                  );
+                  const toggleMemberMute = (memberId: string) => {
+                    onUpdateThread(thread.id, (t) => {
+                      const nextMuted = new Set(t.groupMutedIds ?? []);
+                      if (nextMuted.has(memberId)) nextMuted.delete(memberId);
+                      else nextMuted.add(memberId);
+                      return {
+                        ...t,
+                        groupMutedIds: Array.from(nextMuted),
+                        updatedAt: Date.now(),
+                      };
+                    });
+                  };
+                  return (
+                    <div className="space-y-4" data-testid="room-roster-sidebar">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {groupMembers.length > 0 && settings.avatarShape !== 'none' && (
+                            <StackedRoomAvatars
+                              members={groupMembers}
+                              shape={settings.avatarShape}
+                              forbidExternalMedia={settings.forbidExternalMedia}
+                            />
+                          )}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <h2 className="font-display text-base font-semibold text-[var(--text-primary)] truncate">
+                              {thread.branchName || roomPlaceholder || 'Group Room'}
+                            </h2>
+                            <p className="text-[11px] text-[var(--text-muted)]">
+                              {strategyLabel} · {groupMembers.length} included · {activeCount} active
+                              {totalGroupLore > 0 ? ` · ${totalGroupLore} lore` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        {onUpdateRoom && (
+                          <button
+                            type="button"
+                            data-testid="room-sidebar-edit-btn"
+                            onClick={() => setRoomEditorOpen(true)}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/55 bg-[var(--bg-active)]/50 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors shrink-0"
+                          >
+                            <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            <span>Edit Room</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {activeCount === 0 && groupMembers.length > 0 && (
+                        <div className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+                          All participants are muted. Unmute a character or tap Speak Next to continue.
+                        </div>
+                      )}
+
+                      <div className="space-y-2.5">
+                        {groupMembers.map((member) => {
+                          const isMuted = mutedSet.has(member.id);
+                          const isExpanded = expandedRoomMemberId === member.id;
+                          const talkPct = Math.round((member.talkativeness ?? 0.5) * 100);
+                          const weight = thread.groupWeights?.[member.id];
+                          const loreCount = member.character_book?.entries?.length ?? 0;
+                          const hasSpoilerHidden = Boolean(settings.spoilerFreeMode);
+                          return (
+                            <div
+                              key={member.id}
+                              data-testid={`room-member-${member.id}`}
+                              className={`rounded-xl border transition-colors ${
+                                isMuted
+                                  ? 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/60 opacity-80'
+                                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                              }`}
+                            >
+                              <div className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  <AvatarPortrait
+                                    src={member.avatar}
+                                    name={member.name}
+                                    shape={settings.avatarShape}
+                                    size="md"
+                                    forbidExternalMedia={settings.forbidExternalMedia}
+                                    className="ring-1 ring-[var(--ring-avatar)] shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1 space-y-0.5">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
+                                        {getCharacterDisplayTitle(member)}
+                                      </span>
+                                      {isMuted && (
+                                        <span className="text-[10px] font-medium text-[var(--text-muted)] shrink-0">
+                                          Muted
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[11px] text-[var(--text-muted)]">
+                                      {talkPct}% talkativeness
+                                      {weight !== undefined && weight !== 1
+                                        ? ` · ×${Number(weight.toFixed(2))} weight`
+                                        : ''}
+                                      {loreCount > 0 ? ` · ${loreCount} lore` : ''}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`room-member-mute-${member.id}`}
+                                    aria-label={isMuted ? `Unmute ${member.name}` : `Mute ${member.name}`}
+                                    aria-pressed={isMuted}
+                                    onClick={() => toggleMemberMute(member.id)}
+                                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
+                                      isMuted
+                                        ? 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+                                    }`}
+                                  >
+                                    {isMuted ? (
+                                      <VolumeX className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                    )}
+                                    <span className="hidden sm:inline">{isMuted ? 'Unmute' : 'Mute'}</span>
+                                  </button>
+
+                                  {onGenerateAsSpeaker && (
+                                    <button
+                                      type="button"
+                                      data-testid={`room-member-speak-${member.id}`}
+                                      disabled={isStreaming}
+                                      onClick={() => {
+                                        setSidebarOpen(false);
+                                        onGenerateAsSpeaker(member.id);
+                                      }}
+                                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[var(--accent)]/50 bg-[var(--bg-active)]/40 px-3 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-active)] disabled:opacity-40 transition-colors whitespace-nowrap"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>Speak Next</span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    data-testid={`room-member-inspect-${member.id}`}
+                                    aria-expanded={isExpanded}
+                                    aria-label={`${isExpanded ? 'Hide' : 'Inspect'} ${member.name} details`}
+                                    onClick={() =>
+                                      setExpandedRoomMemberId((cur) =>
+                                        cur === member.id ? null : member.id
+                                      )
+                                    }
+                                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-4 h-4" />
+                                    ) : (
+                                      <ChevronDown className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="border-t border-[var(--border-subtle)] px-3.5 py-3 space-y-2.5 text-xs">
+                                  {hasSpoilerHidden ? (
+                                    <p className="italic text-[var(--text-muted)]">
+                                      Spoiler-Free Mode is enabled. Card description and lore details are hidden.
+                                    </p>
+                                  ) : (
+                                    <>
+                                      {member.description?.trim() ? (
+                                        <div>
+                                          <div className="text-[10px] font-medium text-[var(--text-muted)] mb-0.5">
+                                            Description
+                                          </div>
+                                          <p className="text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed line-clamp-6">
+                                            {member.description}
+                                          </p>
+                                        </div>
+                                      ) : null}
+                                      {member.personality?.trim() ? (
+                                        <div>
+                                          <div className="text-[10px] font-medium text-[var(--text-muted)] mb-0.5">
+                                            Personality
+                                          </div>
+                                          <p className="text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed line-clamp-4">
+                                            {member.personality}
+                                          </p>
+                                        </div>
+                                      ) : null}
+                                      {member.scenario?.trim() ? (
+                                        <div>
+                                          <div className="text-[10px] font-medium text-[var(--text-muted)] mb-0.5">
+                                            Scenario
+                                          </div>
+                                          <p className="text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed line-clamp-4">
+                                            {member.scenario}
+                                          </p>
+                                        </div>
+                                      ) : null}
+                                      {!member.description?.trim() &&
+                                        !member.personality?.trim() &&
+                                        !member.scenario?.trim() && (
+                                          <p className="italic text-[var(--text-muted)]">
+                                            No character profile text added yet.
+                                          </p>
+                                        )}
+                                    </>
+                                  )}
+                                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                                    <span>
+                                      Card lorebook: {loreCount} {loreCount === 1 ? 'entry' : 'entries'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSidebarOpen(false);
+                                        onOpenLorebooks();
+                                      }}
+                                      className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline"
+                                    >
+                                      <BookOpen className="w-3 h-3" />
+                                      Open Lorebooks
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+              {sidebarTab === 'character' && !thread.isGroup && (
                 <>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
                     <div className="flex items-center gap-3 flex-1 min-w-0">

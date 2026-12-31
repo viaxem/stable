@@ -27,6 +27,7 @@ export interface VaultSyncStatus {
   updatedAt: number | null;
   revision: number;
   deviceId: string | null;
+  ephemeralWarning?: boolean;
 }
 
 function normalizeVaultBaseUrl(rawUrl?: string): string {

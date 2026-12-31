@@ -266,6 +266,14 @@ export interface StateTrackerEntry {
 
 export type MemoryRecallMode = 'off' | 'bm25' | 'hybrid';
 
+export interface NeuralEmbeddingSettings {
+  enabled: boolean;
+  provider: 'gemini' | 'openai';
+  model: string;
+  dimensions?: number;
+  autoIndex?: boolean;
+}
+
 export interface SceneDigest {
   id: string;
   rangeStart: number;
@@ -275,6 +283,10 @@ export interface SceneDigest {
   keywords: string[];
   /** Base64-encoded 128-dim symmetric Int8 quantized embedding (128 bytes) */
   vec?: string;
+  /** Optional API-backed dense neural embedding (base64 symmetric Int8 quantized vector) */
+  neuralVec?: string;
+  /** Model identifier that produced neuralVec (e.g. gemini-embedding-2) */
+  neuralModel?: string;
   createdAt: number;
   pinned?: boolean;
 }
@@ -684,6 +696,8 @@ export interface UserSettings {
   memoryRecallTopK?: number;
   /** Max token budget allocated for recalled earlier scenes (48..2048) */
   memoryRecallBudget?: number;
+  /** Optional API-backed dense neural embeddings fused with offline StableSlab recall */
+  neuralEmbeddings?: NeuralEmbeddingSettings;
   /** Beta mode: replaces top nav bar outside chat with a floating droplet blob navigator and condenses chat header controls */
   ultraZenMode?: boolean;
   /** Master toggle & registry for Tack Room modules/extensions (disabled by default for zero overhead) */

@@ -51,6 +51,7 @@ import { ProseText } from './ProseText';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
 import { SyncVaultPanel } from './SyncVaultPanel';
+import { RustBlueprintPanel } from './RustBlueprintPanel';
 import { SegmentedToggle } from './SegmentedToggle';
 import {
   normalizeChatWindowSize,
@@ -141,12 +142,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savePromptMsg, setSavePromptMsg] = useState<string | null>(null);
   const [customCssOpen, setCustomCssOpen] = useState(false);
   const [cssEditorExpanded, setCssEditorExpanded] = useState(false);
-  const [rustBlueprintOpen, setRustBlueprintOpen] = useState(false);
-  const [rustBlueprintFiles, setRustBlueprintFiles] = useState<{
-    cargoToml: string;
-    mainRs: string;
-  } | null>(null);
-  const [rustBlueprintError, setRustBlueprintError] = useState<string | null>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [backupStatsModalOpen, setBackupStatsModalOpen] = useState(false);
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
@@ -174,49 +169,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       cancelled = true;
     };
   }, [backupStatsModalOpen]);
-
-  useEffect(() => {
-    if (!rustBlueprintOpen || rustBlueprintFiles || rustBlueprintError) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { getAccessToken } = await import('../services/storage');
-        const token = getAccessToken();
-        const headers: Record<string, string> = {};
-        if (token) headers['x-stable-token'] = token;
-        const resp = await fetch('/api/rust-blueprint', { headers });
-        if (
-          resp.status === 401 &&
-          resp.headers.get('x-stable-auth-required') === '1' &&
-          typeof window !== 'undefined'
-        ) {
-          window.dispatchEvent(new CustomEvent('stable:auth-required'));
-        }
-        if (!resp.ok) {
-          throw new Error('unavailable');
-        }
-        const data = (await resp.json()) as { cargoToml?: string; mainRs?: string };
-        if (!cancelled) {
-          if (typeof data.cargoToml === 'string' && typeof data.mainRs === 'string') {
-            setRustBlueprintFiles({ cargoToml: data.cargoToml, mainRs: data.mainRs });
-          } else {
-            setRustBlueprintError(
-              'Rust blueprint files are only served by a local Stable server (not static-only hosts).'
-            );
-          }
-        }
-      } catch {
-        if (!cancelled) {
-          setRustBlueprintError(
-            'Rust blueprint files are served by the Stable Node/Rust backend and are unavailable on static-only hosts.'
-          );
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [rustBlueprintOpen, rustBlueprintFiles, rustBlueprintError]);
 
   useEffect(() => {
     setDraft({
@@ -1473,116 +1425,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
 
         {/* # Rust Server Blueprint (Collapsed by default, moved below Backup & Stats) */}
-        <section
-          aria-label="Rust Server Blueprint"
-          className="border-t border-[var(--border-subtle)] pt-5"
-        >
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-            <button
-              type="button"
-              data-testid="toggle-rust-blueprint"
-              aria-expanded={rustBlueprintOpen}
-              onClick={() => setRustBlueprintOpen((v) => !v)}
-              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] transition-colors"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Server className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                <div className="min-w-0">
-                  <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                    Rust Server Blueprint
-                  </div>
-                  <div className="text-[11px] text-[var(--text-muted)] truncate">
-                    Optional single-binary <code className="font-mono">axum</code> companion server
-                    files (Cargo.toml &amp; src/main.rs).
-                  </div>
-                </div>
-              </div>
-              {rustBlueprintOpen ? (
-                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              ) : (
-                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-              )}
-            </button>
-
-            {rustBlueprintOpen && (
-              <div className="border-t border-[var(--border-subtle)] p-4 bg-[var(--bg-input)] space-y-3">
-                <p className="text-xs text-[var(--text-muted)]">
-                  Compile a tiny <code className="font-mono text-[var(--accent)]">axum</code> server
-                  (~5 MB RAM) to serve Stable&apos;s built <code className="font-mono">dist/</code>{' '}
-                  bundle and proxy endpoints with zero Node runtime.
-                </p>
-
-                {rustBlueprintError ? (
-                  <p className="text-xs text-[var(--text-muted)] py-2">{rustBlueprintError}</p>
-                ) : !rustBlueprintFiles ? (
-                  <p className="text-xs text-[var(--text-muted)] py-2">Loading blueprint files...</p>
-                ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono text-[var(--accent)]">Cargo.toml</span>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(rustBlueprintFiles.cargoToml);
-                              onNotify('Copied Cargo.toml');
-                            }}
-                            className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            Copy
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => downloadFile('Cargo.toml', rustBlueprintFiles.cargoToml)}
-                            className="inline-flex items-center gap-1 text-[var(--accent)] hover:opacity-80"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Download
-                          </button>
-                        </div>
-                      </div>
-                      <pre className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-[11px] font-mono text-[var(--text-secondary)] overflow-x-auto max-h-56">
-                        {rustBlueprintFiles.cargoToml}
-                      </pre>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-mono text-[var(--accent)]">src/main.rs</span>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(rustBlueprintFiles.mainRs);
-                              onNotify('Copied src/main.rs');
-                            }}
-                            className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            Copy
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => downloadFile('main.rs', rustBlueprintFiles.mainRs)}
-                            className="inline-flex items-center gap-1 text-[var(--accent)] hover:opacity-80"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Download
-                          </button>
-                        </div>
-                      </div>
-                      <pre className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-[11px] font-mono text-[var(--text-secondary)] overflow-x-auto max-h-56">
-                        {rustBlueprintFiles.mainRs}
-                      </pre>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
+        <RustBlueprintPanel onDownloadFile={downloadFile} onNotify={onNotify} />
 
         {/* # Offline Media & Font Cache */}
         <section

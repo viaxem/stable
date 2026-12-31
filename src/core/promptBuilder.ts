@@ -341,6 +341,10 @@ export function assemblePrompt(params: {
   memoryRecallMode?: MemoryRecallMode;
   memoryRecallTopK?: number;
   memoryRecallBudget?: number;
+  /** Optional dense neural query embedding vector (Int8 quantized) for hybrid neural recall. */
+  queryNeuralVec?: Int8Array | null;
+  /** Optional neural embedding model identifier matching SceneDigest.neuralModel. */
+  neuralModel?: string;
   pendingGuide?: string;
   groupMembers?: CharacterCard[];
   preferCharPrompt?: boolean;
@@ -393,6 +397,8 @@ export function assemblePrompt(params: {
     includeCharacterBook = true,
     memoryRecallTopK = DEFAULT_RECALL_TOP_K,
     memoryRecallBudget = DEFAULT_RECALL_BUDGET,
+    queryNeuralVec,
+    neuralModel,
     pendingGuide,
     groupMembers,
     preferCharPrompt = true,
@@ -1267,6 +1273,8 @@ export function assemblePrompt(params: {
         maxTokens: reservedRecallTokens || effectiveRecallBudget,
         userName: persona.name,
         charName: character.name,
+        ...(queryNeuralVec ? { queryNeuralVec } : {}),
+        ...(neuralModel ? { neuralModel } : {}),
       });
     if (!result.formattedBlock) return null;
     return {

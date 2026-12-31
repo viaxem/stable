@@ -486,6 +486,15 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
             )}
           </div>
         )}
+        {status?.ephemeralWarning && (
+          <div
+            role="status"
+            data-testid="vault-ephemeral-warning"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200"
+          >
+            This server appears to run on ephemeral disk without <code className="font-mono">STABLE_VAULT_DIR</code> configured. Vault snapshots may be cleared on container restart — also export a local delta file for safekeeping.
+          </div>
+        )}
         </>
         )}
       </div>

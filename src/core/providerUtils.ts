@@ -451,7 +451,13 @@ export function getMatchedProviderPreset(config: BackendConfig): ProviderPreset 
  */
 export function resolveOpenAiSubpath(
   cleanPath: string,
-  suffix: 'models' | 'chat/completions' | 'completions' | 'audio/speech' | 'audio/transcriptions',
+  suffix:
+    | 'models'
+    | 'chat/completions'
+    | 'completions'
+    | 'audio/speech'
+    | 'audio/transcriptions'
+    | 'embeddings',
   hostname = ''
 ): string {
   const host = hostname.toLowerCase();

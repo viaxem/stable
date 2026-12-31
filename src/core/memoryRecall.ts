@@ -1,6 +1,7 @@
 import type { ChatMessage, MemoryRecallMode, SceneDigest } from '../types/sable';
 import { FNV1A_PRIME, getActiveMessageText } from './coreUtils';
 import { estimateTokensCalibrated as estimateTokens } from './tokenEstimator';
+import { cosineInt8Arbitrary, decodeInt8Base64 } from '../services/embeddingsService';
 
 export const EMBEDDING_DIM = 128;
 export const SIMHASH_WORDS = 4; // 4 × 32-bit = 128-bit sign sketch
@@ -57,6 +58,8 @@ export interface RecalledMemoryItem {
   bm25Score: number;
   /** Quantized 128-dim Int8 cosine similarity in [0, 1] */
   vectorScore: number;
+  /** Optional API-backed dense neural cosine similarity in [0, 1] */
+  neuralScore?: number;
   /** Raw Reciprocal Rank Fusion score: sum(w / (60 + rank)) (Cormack et al., SIGIR 2009) */
   rrfScore?: number;
   /** HippoRAG-inspired Entity-Graph Personalized PageRank score (NeurIPS 2024) */
@@ -77,6 +80,7 @@ export interface MemorySlabStats {
   entityCount: number;
   pprHops: number;
   pprActivatedDocs: number;
+  neuralIndexedCount?: number;
 }
 
 export interface MemoryRecallResult {
@@ -900,6 +904,16 @@ export function sanitizeSceneDigests(raw: unknown): SceneDigest[] {
       : [];
     const vec =
       typeof obj.vec === 'string' && decodeDigestVector(obj.vec) !== null ? obj.vec : undefined;
+    const neuralVec =
+      typeof obj.neuralVec === 'string' &&
+      obj.neuralVec.length <= 16384 &&
+      decodeInt8Base64(obj.neuralVec) !== null
+        ? obj.neuralVec
+        : undefined;
+    const neuralModel =
+      neuralVec && typeof obj.neuralModel === 'string' && obj.neuralModel.trim()
+        ? obj.neuralModel.trim().slice(0, 120)
+        : undefined;
     out.push({
       id: obj.id,
       rangeStart,
@@ -908,6 +922,8 @@ export function sanitizeSceneDigests(raw: unknown): SceneDigest[] {
       text: text.slice(0, 2000),
       keywords,
       ...(vec ? { vec } : {}),
+      ...(neuralVec ? { neuralVec } : {}),
+      ...(neuralModel ? { neuralModel } : {}),
       createdAt:
         typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt)
           ? obj.createdAt
@@ -1768,6 +1784,10 @@ export function recallMemoryDigests(params: {
   charName?: string;
   /** Optional resident hot/cold slab session to skip rebuilding TypedArrays across turns. */
   session?: MemorySlabSession;
+  /** Optional dense neural query embedding from /api/embeddings (fused into RRF when present). */
+  queryNeuralVec?: Int8Array | null;
+  /** Optional neural model ID matching SceneDigest.neuralModel. */
+  neuralModel?: string;
 }): MemoryRecallResult {
   const mode = normalizeMemoryRecallMode(params.mode);
   if (mode === 'off') {
@@ -1806,8 +1826,14 @@ export function recallMemoryDigests(params: {
     querySource = tailParts.join(' ');
   }
 
+  const queryNeuralVec =
+    params.queryNeuralVec && params.queryNeuralVec.length > 0 ? params.queryNeuralVec : null;
+  const neuralModelFilter = params.neuralModel?.trim() || '';
+  const neuralCacheTag = queryNeuralVec
+    ? `|nv:${neuralModelFilter}:${queryNeuralVec.length}:${queryNeuralVec[0]}:${queryNeuralVec[queryNeuralVec.length >> 1]}`
+    : '';
   const recallCacheKey = params.session
-    ? `${mode}|${topK}|${maxTokens}|${recentQueryCount}|${userName}|${charName}|${cutoff}|${querySource}`
+    ? `${mode}|${topK}|${maxTokens}|${recentQueryCount}|${userName}|${charName}|${cutoff}|${querySource}${neuralCacheTag}`
     : '';
   if (params.session) {
     const cached = params.session.getCachedQueryResult(recallCacheKey, digests, messages);
@@ -2134,6 +2160,33 @@ export function recallMemoryDigests(params: {
     }
   }
 
+  // 3b. Optional dense neural cosine scoring over Scene Digests with matching neuralVec
+  const neuralScores = queryNeuralVec ? new Float32Array(totalSlots) : new Float32Array(0);
+  let neuralIndexedCount = 0;
+  if (queryNeuralVec && digests.length > 0) {
+    const digestById = new Map<string, SceneDigest>();
+    for (let dIdx = 0; dIdx < digests.length; dIdx++) {
+      const d = digests[dIdx];
+      if (!d.neuralVec) continue;
+      if (neuralModelFilter && d.neuralModel && d.neuralModel !== neuralModelFilter) continue;
+      digestById.set(d.id, d);
+    }
+    neuralIndexedCount = digestById.size;
+    if (neuralIndexedCount > 0) {
+      for (let i = 0; i < totalSlots; i++) {
+        if (i < coldN && tombstones && tombstones[i]) continue;
+        const meta = getMeta(i);
+        if (meta.source !== 'digest') continue;
+        const d = digestById.get(meta.id);
+        if (!d?.neuralVec) continue;
+        const docVec = decodeInt8Base64(d.neuralVec);
+        if (!docVec || docVec.length !== queryNeuralVec.length) continue;
+        const cos = cosineInt8Arbitrary(queryNeuralVec, docVec);
+        if (cos > 0) neuralScores[i] = cos;
+      }
+    }
+  }
+
   // 4. Reciprocal Rank Fusion over relevance signals first (skip sorting non-matching docs for ACT-R)
   const buildRankMap = (scores: Float32Array, minVal: number): Int32Array => {
     const idxList: number[] = [];
@@ -2152,6 +2205,8 @@ export function recallMemoryDigests(params: {
   const bm25Ranks = buildRankMap(bm25Scores, 0);
   const vecRanks = needsVec ? buildRankMap(vectorScores, 0.08) : new Int32Array(0);
   const graphRanks = needsVec ? buildRankMap(graphScores, 0.002) : new Int32Array(0);
+  const hasNeuralPool = Boolean(queryNeuralVec && neuralIndexedCount > 0);
+  const neuralRanks = hasNeuralPool ? buildRankMap(neuralScores, 0.12) : new Int32Array(0);
 
   const eligible: number[] = [];
   for (let i = 0; i < totalSlots; i++) {
@@ -2160,7 +2215,8 @@ export function recallMemoryDigests(params: {
     const hasLex = bm25Ranks[i] > 0;
     const hasVec = needsVec && vecRanks[i] > 0 && vectorScores[i] >= 0.14;
     const hasGraph = needsVec && graphRanks[i] > 0 && graphScores[i] >= 0.015;
-    if (isPinned || hasLex || hasVec || hasGraph) {
+    const hasNeural = hasNeuralPool && neuralRanks[i] > 0 && neuralScores[i] >= 0.18;
+    if (isPinned || hasLex || hasVec || hasGraph || hasNeural) {
       eligible.push(i);
     }
   }
@@ -2234,8 +2290,9 @@ export function recallMemoryDigests(params: {
   const wBm25 = 1.0;
   const wVec = needsVec ? 0.85 : 0;
   const wGraph = needsVec ? 0.78 : 0;
+  const wNeural = hasNeuralPool ? 1.15 : 0;
   const wActr = 0.22;
-  const maxTheoreticalRrf = (wBm25 + wVec + wGraph + wActr) / (RRF_K + 1);
+  const maxTheoreticalRrf = (wBm25 + wVec + wGraph + wNeural + wActr) / (RRF_K + 1);
 
   const rrfScores = new Float32Array(totalSlots);
   const combinedScores = new Float32Array(totalSlots);
@@ -2248,11 +2305,13 @@ export function recallMemoryDigests(params: {
     const hasLex = bm25Ranks[i] > 0;
     const hasVec = needsVec && vecRanks[i] > 0 && vectorScores[i] >= 0.14;
     const hasGraph = needsVec && graphRanks[i] > 0 && graphScores[i] >= 0.015;
+    const hasNeural = hasNeuralPool && neuralRanks[i] > 0 && neuralScores[i] >= 0.18;
 
     let rrf = 0;
     if (hasLex) rrf += wBm25 / (RRF_K + bm25Ranks[i]);
     if (hasVec) rrf += wVec / (RRF_K + vecRanks[i]);
     if (hasGraph) rrf += wGraph / (RRF_K + graphRanks[i]);
+    if (hasNeural) rrf += wNeural / (RRF_K + neuralRanks[i]);
     if (actrRanks[i] > 0) rrf += wActr / (RRF_K + actrRanks[i]);
 
     rrfScores[i] = rrf;
@@ -2348,6 +2407,9 @@ export function recallMemoryDigests(params: {
       score: Number(combinedScores[idx].toFixed(3)),
       bm25Score: Number(bm25Scores[idx].toFixed(3)),
       vectorScore: needsVec ? Number(vectorScores[idx].toFixed(3)) : 0,
+      ...(hasNeuralPool && neuralScores[idx] > 0
+        ? { neuralScore: Number(neuralScores[idx].toFixed(3)) }
+        : {}),
       rrfScore: Number(rrfScores[idx].toFixed(4)),
       graphScore: needsVec ? Number(graphScores[idx].toFixed(3)) : 0,
       actrScore: Number(actrScores[idx].toFixed(3)),
@@ -2375,6 +2437,7 @@ export function recallMemoryDigests(params: {
       entityCount: totalEntityCount,
       pprHops: needsVec && pprActivatedDocs > 0 ? PPR_HOPS : 0,
       pprActivatedDocs,
+      ...(neuralIndexedCount > 0 ? { neuralIndexedCount } : {}),
     },
   };
   if (params.session) {

@@ -48,6 +48,7 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({
   const [vaultNotice, setVaultNotice] = useState<string | null>(null);
   const [legacyWeakUnlocked, setLegacyWeakUnlocked] = useState(false);
   const [upgradePassphrase, setUpgradePassphrase] = useState('');
+  const [promptFirstKeyEncryption, setPromptFirstKeyEncryption] = useState(false);
 
   useEffect(() => subscribeSecretVaultStatus(setVaultStatus), []);
 
@@ -87,6 +88,7 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({
       await enableSecretVaultPassphrase(passphrase, secrets);
       setPassphrase('');
       setLegacyWeakUnlocked(false);
+      setPromptFirstKeyEncryption(false);
       setVaultNotice('Vault encrypted locally with AES-GCM-256 (PBKDF2 600k).');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not encrypt vault.');
@@ -163,11 +165,18 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({
       setError('Paste the API key or secret value.');
       return;
     }
+    const wasEmpty = secrets.length === 0;
     const createdId = onAddSecret(cleanLabel, cleanValue);
     onSelectSecret(createdId);
     setLabel('');
     setRawValue('');
     setError(null);
+    if (wasEmpty && !vaultStatus.encrypted) {
+      setPromptFirstKeyEncryption(true);
+      setVaultNotice(
+        'First API key saved. Protect it with an AES-256-GCM passphrase below, or keep it unencrypted locally.'
+      );
+    }
   };
 
   useEffect(() => {
@@ -230,7 +239,9 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({
                   ? 'Vault Locked (AES-GCM-256)'
                   : vaultStatus.encrypted
                     ? 'Vault Encrypted & Unlocked'
-                    : 'Optional Passphrase Lock'}
+                    : promptFirstKeyEncryption
+                      ? 'Protect Your First API Key (AES-GCM-256)'
+                      : 'Optional Passphrase Lock'}
               </span>
               {vaultStatus.encrypted && !vaultStatus.locked && (
                 <div className="flex items-center gap-1.5">
@@ -320,6 +331,24 @@ export const SecretsModal: React.FC<SecretsModalProps> = ({
                     </div>
                   );
                 })()}
+                {promptFirstKeyEncryption && (
+                  <div
+                    data-testid="first-key-passphrase-prompt"
+                    className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-amber-200"
+                  >
+                    <span>PBKDF2 600k iterations · keys stay isolated from chat backups.</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptFirstKeyEncryption(false);
+                        setVaultNotice('Keeping keys unencrypted in isolated local storage.');
+                      }}
+                      className="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Keep unencrypted locally
+                    </button>
+                  </div>
+                )}
               </div>
             ) : legacyWeakUnlocked ? (
               <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-2">

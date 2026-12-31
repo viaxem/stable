@@ -73,8 +73,10 @@ export function computeTurnSyncSignature(msg: ChatMessage): string {
 export function computeDigestSyncSignature(d: SceneDigest): string {
   const textHash = fnv1a32(d.text).toString(36);
   const vecHash = d.vec ? fnv1a32(d.vec).toString(36) : '0';
+  const neuralVecHash = d.neuralVec ? fnv1a32(d.neuralVec).toString(36) : '0';
+  const neuralModel = d.neuralModel ?? '';
   const kwSig = (d.keywords ?? []).join(',');
-  return `${d.rangeStart}-${d.rangeEnd}:${d.pinned ? 1 : 0}:${d.title ?? ''}:${d.text.length}:${textHash}:${vecHash}:${fnv1a32(kwSig).toString(36)}`;
+  return `${d.rangeStart}-${d.rangeEnd}:${d.pinned ? 1 : 0}:${d.title ?? ''}:${d.text.length}:${textHash}:${vecHash}:${neuralVecHash}:${neuralModel}:${fnv1a32(kwSig).toString(36)}`;
 }
 
 /**

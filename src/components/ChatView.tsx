@@ -100,6 +100,7 @@ import {
   normalizeChatLorebookMode,
 } from '../core/lorebook';
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
+import { NeuralRecallPanel } from './chat/NeuralRecallPanel';
 import {
   getActiveDiceRollConfig,
   isTackRoomModuleActive,
@@ -5256,6 +5257,26 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                             </div>
                           )}
                         </div>
+
+                        {recallMode !== 'off' && onUpdateSettings && (
+                          <NeuralRecallPanel
+                            digests={thread.sceneDigests ?? []}
+                            neuralSettings={settings.neuralEmbeddings}
+                            backendConfig={backendConfig}
+                            secrets={secrets}
+                            onUpdateNeuralSettings={(next) =>
+                              onUpdateSettings({ neuralEmbeddings: next })
+                            }
+                            onReplaceDigests={(nextDigests) =>
+                              onUpdateThread(thread.id, (t) => ({
+                                ...t,
+                                sceneDigests: nextDigests,
+                                updatedAt: Date.now(),
+                              }))
+                            }
+                            onNotify={onNotify}
+                          />
+                        )}
 
                         {/* Build digest actions */}
                         <div className="flex flex-wrap items-center gap-2">

@@ -1350,8 +1350,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
                       <div className="flex items-start justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2">
                         <span className="text-xs text-[var(--text-secondary)]">
                           Direct browser request (for local{' '}
-                          <code className="font-mono">127.0.0.1</code> servers; off proxies remote
-                          HTTPS endpoints).
+                          <code className="font-mono">127.0.0.1</code> servers with CORS; sends the
+                          selected key directly from the browser. Leave off to route remote HTTPS
+                          endpoints through the SSRF-pinned server proxy).
                         </span>
                         <SegmentedToggle
                           ariaLabel="Direct browser request"

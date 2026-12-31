@@ -240,11 +240,15 @@ export function encodeMemoryDigestChunk(
         vectors.push({ threadId: group.threadId, digestId: d.id, vector: decodedVec });
       }
       const hasInlineVec = Boolean(d.vec && !decodedVec);
+      const hasNeuralVec = typeof d.neuralVec === 'string' && d.neuralVec.length > 0;
+      const hasNeuralModel = typeof d.neuralModel === 'string' && d.neuralModel.length > 0;
       const flags =
         (d.title !== undefined ? 0x01 : 0) |
         (d.pinned === true ? 0x02 : 0) |
         (hasInlineVec ? 0x04 : 0) |
-        (d.pinned === false ? 0x08 : 0);
+        (d.pinned === false ? 0x08 : 0) |
+        (hasNeuralVec ? 0x10 : 0) |
+        (hasNeuralModel ? 0x20 : 0);
       w.writeU8(flags);
       w.writeString(d.id);
       w.writeVarUint(d.rangeStart);
@@ -259,6 +263,12 @@ export function encodeMemoryDigestChunk(
       }
       if (hasInlineVec && d.vec) {
         w.writeString(d.vec);
+      }
+      if (hasNeuralVec && d.neuralVec) {
+        w.writeString(d.neuralVec);
+      }
+      if (hasNeuralModel && d.neuralModel) {
+        w.writeString(d.neuralModel);
       }
     }
   }
@@ -301,6 +311,8 @@ export function decodeMemoryDigestChunk(payload: Uint8Array): Map<string, SceneD
         keywords.push(r.readString(1024));
       }
       const inlineVec = (flags & 0x04) !== 0 ? r.readString(1024) : undefined;
+      const neuralVec = (flags & 0x10) !== 0 ? r.readString(16384) : undefined;
+      const neuralModel = (flags & 0x20) !== 0 ? r.readString(256) : undefined;
 
       const digest: SceneDigest = {
         id,
@@ -314,6 +326,8 @@ export function decodeMemoryDigestChunk(payload: Uint8Array): Map<string, SceneD
       if ((flags & 0x02) !== 0) digest.pinned = true;
       else if ((flags & 0x08) !== 0) digest.pinned = false;
       if (inlineVec !== undefined) digest.vec = inlineVec;
+      if (neuralVec !== undefined) digest.neuralVec = neuralVec;
+      if (neuralModel !== undefined) digest.neuralModel = neuralModel;
       digests.push(digest);
     }
     out.set(threadId, digests);

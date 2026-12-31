@@ -1,0 +1,989 @@
+error[E0774]: `derive` may only be applied to `struct`s, `enum`s and `union`s
+   --> src/http.rs:332:1
+    |
+332 |   #[derive(Clone, Copy)]
+    |   ^^^^^^^^^^^^^^^^^^^^^^ not applicable here
+333 |
+334 | / pub(crate) fn build_endpoint_target<F>(base: &Url, resolve_path: F) -> String
+335 | | where
+336 | |     F: FnOnce(&str) -> String,
+...   |
+348 | |     out.to_string()
+349 | | }
+    | |_- not a `struct`, `enum` or `union`
+
+error[E0432]: unresolved imports `http::api_not_found`, `http::health`
+  --> src/main.rs:43:12
+   |
+43 | use http::{api_not_found, build_http_client, health, json_error, AppState};
+   |            ^^^^^^^^^^^^^                     ^^^^^^ no `health` in `http`
+   |            |
+   |            no `api_not_found` in `http`
+
+error: cannot find macro `json` in this scope
+   --> src/security.rs:944:26
+    |
+944 |                     Json(json!({
+    |                          ^^^^
+
+error[E0425]: cannot find type `VecDeque` in this scope
+   --> src/http.rs:517:25
+    |
+517 |     pub(crate) pending: VecDeque<Event>,
+    |                         ^^^^^^^^ not found in this scope
+    |
+help: consider importing this struct
+    |
+  1 + use std::collections::VecDeque;
+    |
+
+error[E0425]: cannot find type `Instant` in this scope
+   --> src/http.rs:521:28
+    |
+521 |     pub(crate) started_at: Instant,
+    |                            ^^^^^^^ not found in this scope
+    |
+help: consider importing this struct
+    |
+  1 + use std::time::Instant;
+    |
+
+error[E0425]: cannot find type `VecDeque` in this scope
+   --> src/http.rs:573:39
+    |
+573 |     F: FnMut(Option<&str>, bool, &mut VecDeque<Event>, &mut bool) + Send + 'static,
+    |                                       ^^^^^^^^ not found in this scope
+    |
+help: consider importing this struct
+    |
+  1 + use std::collections::VecDeque;
+    |
+
+error[E0433]: cannot find type `VecDeque` in this scope
+   --> src/http.rs:575:23
+    |
+575 |     let mut pending = VecDeque::with_capacity(initial_comments.len());
+    |                       ^^^^^^^^ use of undeclared type `VecDeque`
+    |
+help: consider importing this struct
+    |
+  1 + use std::collections::VecDeque;
+    |
+
+error[E0433]: cannot find type `Instant` in this scope
+   --> src/http.rs:587:21
+    |
+587 |         started_at: Instant::now(),
+    |                     ^^^^^^^ use of undeclared type `Instant`
+    |
+help: consider importing this struct
+    |
+  1 + use std::time::Instant;
+    |
+
+error[E0425]: cannot find value `CONTENT_TYPE` in this scope
+   --> src/security.rs:883:33
+    |
+883 |     let Some(raw) = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
+    |                                 ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `CONTENT_TYPE` in this scope
+   --> src/security.rs:896:33
+    |
+896 |     let Some(raw) = headers.get(CONTENT_TYPE).and_then(|v| v.to_str().ok()) else {
+    |                                 ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `CONTENT_TYPE` in this scope
+    --> src/security.rs:1051:14
+     |
+1051 |         .get(CONTENT_TYPE)
+     |              ^^^^^^^^^^^^ not found in this scope
+
+warning: unused import: `validate_external_openai_url_cached`
+  --> src/gemini.rs:12:48
+   |
+12 | use crate::security::{sanitize_upstream_error, validate_external_openai_url_cached};
+   |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `HeaderMap` and `Response`
+ --> src/http.rs:2:12
+  |
+2 |     http::{HeaderMap, StatusCode},
+  |            ^^^^^^^^^
+3 |     response::{sse::{Event, KeepAlive, Sse}, IntoResponse, Json, Response},
+  |                                                                  ^^^^^^^^
+
+warning: unused import: `Duration`
+  --> src/security.rs:15:12
+   |
+15 |     time::{Duration, Instant},
+   |            ^^^^^^^^
+
+error[E0531]: cannot find tuple struct or tuple variant `Json` in this scope
+   --> src/tests.rs:558:24
+    |
+558 |             post(move |Json(body): Json<Value>| {
+    |                        ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Json` in this scope
+   --> src/tests.rs:558:36
+    |
+558 |             post(move |Json(body): Json<Value>| {
+    |                                    ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:567:30
+    |
+567 |                         Ok::<Event, Infallible>(
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+548 |     async fn proxy_openai_chat_preserves_zero_temperature_and_emits_sse_comment<Event>() {
+    |                                                                                +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:567:37
+    |
+567 |                         Ok::<Event, Infallible>(
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:573:30
+    |
+573 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]"))
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+548 |     async fn proxy_openai_chat_preserves_zero_temperature_and_emits_sse_comment<Event>() {
+    |                                                                                +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:573:37
+    |
+573 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]"))
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0531]: cannot find tuple struct or tuple variant `Json` in this scope
+   --> src/tests.rs:744:28
+    |
+744 |                 post(move |Json(body): Json<Value>| {
+    |                            ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Json` in this scope
+   --> src/tests.rs:744:40
+    |
+744 |                 post(move |Json(body): Json<Value>| {
+    |                                        ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:751:34
+    |
+751 | ...                   Ok::<Event, Infallible>(
+    |                            ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+738 |     async fn proxy_openai_chat_detects_truncated_sse_and_dedups_phi<Event>() {
+    |                                                                    +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:751:41
+    |
+751 | ...                   Ok::<Event, Infallible>(
+    |                                   ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:764:30
+    |
+764 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+738 |     async fn proxy_openai_chat_detects_truncated_sse_and_dedups_phi<Event>() {
+    |                                                                    +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:764:37
+    |
+764 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0531]: cannot find tuple struct or tuple variant `Json` in this scope
+   --> src/tests.rs:899:19
+    |
+899 |             post(|Json(body): Json<Value>| async move {
+    |                   ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Json` in this scope
+   --> src/tests.rs:899:31
+    |
+899 |             post(|Json(body): Json<Value>| async move {
+    |                               ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:903:30
+    |
+903 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+896 |     async fn proxy_openai_chat_forwards_usage_streaming_and_non_streaming<Event>() {
+    |                                                                          +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:903:37
+    |
+903 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:906:30
+    |
+906 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+896 |     async fn proxy_openai_chat_forwards_usage_streaming_and_non_streaming<Event>() {
+    |                                                                          +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:906:37
+    |
+906 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+error[E0425]: cannot find type `Event` in this scope
+   --> src/tests.rs:909:30
+    |
+909 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]")),
+    |                              ^^^^^ not found in this scope
+    |
+help: you might be missing a type parameter
+    |
+896 |     async fn proxy_openai_chat_forwards_usage_streaming_and_non_streaming<Event>() {
+    |                                                                          +++++++
+
+error[E0425]: cannot find type `Infallible` in this scope
+   --> src/tests.rs:909:37
+    |
+909 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]")),
+    |                                     ^^^^^^^^^^ not found in this scope
+    |
+help: consider importing this type alias
+    |
+  1 + use std::convert::Infallible;
+    |
+
+warning: unused imports: `Method`, `body::Bytes`, and `extract::ConnectInfo`
+ --> src/tests.rs:2:5
+  |
+2 |     body::Bytes,
+  |     ^^^^^^^^^^^
+3 |     extract::ConnectInfo,
+  |     ^^^^^^^^^^^^^^^^^^^^
+4 |     http::{HeaderMap, Method, StatusCode},
+  |                       ^^^^^^
+
+warning: unused imports: `Ipv4Addr`, `Ipv6Addr`, and `path::PathBuf`
+  --> src/tests.rs:10:19
+   |
+10 |     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+   |                   ^^^^^^^^  ^^^^^^^^
+11 |     path::PathBuf,
+   |     ^^^^^^^^^^^^^
+
+warning: unused import: `crate::providers::*`
+  --> src/tests.rs:20:5
+   |
+20 | use crate::providers::*;
+   |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `crate::blueprint::*`
+  --> src/tests.rs:24:5
+   |
+24 | use crate::blueprint::*;
+   |     ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `super::*`
+  --> src/tests.rs:27:9
+   |
+27 |     use super::*;
+   |         ^^^^^^^^
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:745:39
+    |
+745 |                     pending.push_back(Event::default().data(encode_sse_kv(
+    |                                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:755:25
+    |
+755 |                         Event::default().data(json!({ "usage": usage }).to_string()),
+    |                         ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:820:51
+    |
+820 | ...                   pending.push_back(Event::default().data(encode_sse_kv("delta", &txt)));
+    |                                         ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:847:37
+    |
+847 | ...                   Event::default().data(encode_sse_kv("reasoning", &thought)),
+    |                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:863:41
+    |
+863 | ...                   Event::default().data(encode_sse_kv("reasoning", &sum_text)),
+    |                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/gemini.rs:878:35
+    |
+878 |                 pending.push_back(Event::default().data(encode_sse_kv(
+    |                                   ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/providers.rs:587:25
+    |
+587 |                         Event::default().data(json!({ "usage": Value::Object(u) }).to_string()),
+    |                         ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/providers.rs:600:39
+    |
+600 |                     pending.push_back(Event::default().data(encode_sse_kv(
+    |                                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/providers.rs:617:47
+    |
+617 | ...                   pending.push_back(Event::default().data(encode_sse_kv("reasoning", th)));
+    |                                         ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/providers.rs:622:47
+    |
+622 | ...                   pending.push_back(Event::default().data(encode_sse_kv("delta", tx)));
+    |                                         ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+    --> src/providers.rs:1098:39
+     |
+1098 |                     pending.push_back(Event::default().data(encode_sse_kv(
+     |                                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+    --> src/providers.rs:1116:35
+     |
+1116 |                 pending.push_back(Event::default().data(encode_sse_kv(
+     |                                   ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+    --> src/providers.rs:1137:39
+     |
+1137 |                     pending.push_back(Event::default().data(encode_sse_kv("reasoning", reasoning)));
+     |                                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+    --> src/providers.rs:1150:35
+     |
+1150 |                 pending.push_back(Event::default().data(encode_sse_kv("delta", delta)));
+     |                                   ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+    --> src/providers.rs:1153:35
+     |
+1153 |                 pending.push_back(Event::default().data(json!({ "usage": usage }).to_string()));
+     |                                   ^^^^^ use of undeclared type `Event`
+
+error[E0425]: cannot find function, tuple struct or tuple variant `Json` in this scope
+   --> src/security.rs:944:21
+    |
+944 |                     Json(json!({
+    |                     ^^^^ not found in this scope
+
+error[E0624]: associated function `try_reserve` is private
+    --> src/security.rs:1026:38
+     |
+1026 |             match InflightBodyGuard::try_reserve(state.inflight_body_bytes.clone(), reserve_bytes) {
+     |                                      ^^^^^^^^^^^ private associated function
+     |
+    ::: src/http.rs:201:5
+     |
+ 201 |     fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+     |     ------------------------------------------------------------------------------------------ private associated function defined here
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+  --> src/vault.rs:83:39
+   |
+83 |             "ephemeralWarning": state.vault_ephemeral_warning,
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 14 others
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+   --> src/vault.rs:105:43
+    |
+105 |                 "ephemeralWarning": state.vault_ephemeral_warning,
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 14 others
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+   --> src/vault.rs:245:35
+    |
+245 |         "ephemeralWarning": state.vault_ephemeral_warning,
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 14 others
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+  --> src/vault.rs:83:39
+   |
+83 |             "ephemeralWarning": state.vault_ephemeral_warning,
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 15 others
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+   --> src/vault.rs:105:43
+    |
+105 |                 "ephemeralWarning": state.vault_ephemeral_warning,
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 15 others
+
+error[E0609]: no field `vault_ephemeral_warning` on type `Arc<http::AppState>`
+   --> src/vault.rs:245:35
+    |
+245 |         "ephemeralWarning": state.vault_ephemeral_warning,
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 15 others
+
+error[E0624]: associated function `new` is private
+   --> src/main.rs:339:54
+    |
+339 |     let dns_cache = Arc::new(Mutex::new(DnsPinCache::new(MAX_DNS_CACHE_ENTRIES)));
+    |                                                      ^^^ private associated function
+    |
+   ::: src/security.rs:118:5
+    |
+118 |     fn new(capacity: usize) -> Self {
+    |     ------------------------------- private associated function defined here
+
+error[E0624]: associated function `new` is private
+   --> src/main.rs:359:56
+    |
+359 |         rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+    |                                                        ^^^ private associated function
+    |
+   ::: src/security.rs:28:5
+    |
+ 28 |     fn new() -> Self {
+    |     ---------------- private associated function defined here
+
+error[E0624]: associated function `new` is private
+   --> src/main.rs:360:62
+    |
+360 |         vault_rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+    |                                                              ^^^ private associated function
+    |
+   ::: src/security.rs:28:5
+    |
+ 28 |     fn new() -> Self {
+    |     ---------------- private associated function defined here
+
+error[E0560]: struct `http::AppState` has no field named `vault_ephemeral_warning`
+   --> src/main.rs:363:9
+    |
+363 |         vault_ephemeral_warning,
+    |         ^^^^^^^^^^^^^^^^^^^^^^^ `http::AppState` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:204:40
+    |
+204 |         let mut limiter = RateLimiter::new();
+    |                                        ^^^ private associated function
+    |
+   ::: src/security.rs:28:5
+    |
+ 28 |     fn new() -> Self {
+    |     ---------------- private associated function defined here
+
+error[E0624]: method `check` is private
+   --> src/tests.rs:207:25
+    |
+207 |         assert!(limiter.check(ip, start, 2));
+    |                         ^^^^^ private method
+    |
+   ::: src/security.rs:52:5
+    |
+ 52 |     fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
+    |     -------------------------------------------------------------------------- private method defined here
+
+error[E0624]: method `check` is private
+   --> src/tests.rs:208:25
+    |
+208 |         assert!(limiter.check(ip, start + Duration::from_secs(1), 2));
+    |                         ^^^^^ private method
+    |
+   ::: src/security.rs:52:5
+    |
+ 52 |     fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
+    |     -------------------------------------------------------------------------- private method defined here
+
+error[E0624]: method `check` is private
+   --> src/tests.rs:209:26
+    |
+209 |         assert!(!limiter.check(ip, start + Duration::from_secs(2), 2));
+    |                          ^^^^^ private method
+    |
+   ::: src/security.rs:52:5
+    |
+ 52 |     fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
+    |     -------------------------------------------------------------------------- private method defined here
+
+error[E0624]: method `check` is private
+   --> src/tests.rs:210:25
+    |
+210 |         assert!(limiter.check(ip, start + RATE_LIMIT_WINDOW + Duration::from_secs(1), 2));
+    |                         ^^^^^ private method
+    |
+   ::: src/security.rs:52:5
+    |
+ 52 |     fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
+    |     -------------------------------------------------------------------------- private method defined here
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:310:58
+    |
+310 |         let dns_cache = Arc::new(Mutex::new(DnsPinCache::new(MAX_DNS_CACHE_ENTRIES)));
+    |                                                          ^^^ private associated function
+    |
+   ::: src/security.rs:118:5
+    |
+118 |     fn new(capacity: usize) -> Self {
+    |     ------------------------------- private associated function defined here
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:329:60
+    |
+329 |             rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+    |                                                            ^^^ private associated function
+    |
+   ::: src/security.rs:28:5
+    |
+ 28 |     fn new() -> Self {
+    |     ---------------- private associated function defined here
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:330:66
+    |
+330 |             vault_rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+    |                                                                  ^^^ private associated function
+    |
+   ::: src/security.rs:28:5
+    |
+ 28 |     fn new() -> Self {
+    |     ---------------- private associated function defined here
+
+error[E0560]: struct `http::AppState` has no field named `vault_ephemeral_warning`
+   --> src/tests.rs:343:13
+    |
+343 |             vault_ephemeral_warning: false,
+    |             ^^^^^^^^^^^^^^^^^^^^^^^ `http::AppState` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:349:38
+    |
+349 |         let mut cache = DnsPinCache::new(2);
+    |                                      ^^^ private associated function
+    |
+   ::: src/security.rs:118:5
+    |
+118 |     fn new(capacity: usize) -> Self {
+    |     ------------------------------- private associated function defined here
+
+error[E0624]: method `insert` is private
+   --> src/tests.rs:355:15
+    |
+355 |         cache.insert("API.Example.COM", vec![ip_a], now);
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:150:5
+    |
+150 |     fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    |     ------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `len` is private
+   --> src/tests.rs:356:26
+    |
+356 |         assert_eq!(cache.len(), 1);
+    |                          ^^^ private method
+    |
+   ::: src/security.rs:167:5
+    |
+167 |     fn len(&self) -> usize {
+    |     ---------------------- private method defined here
+
+error[E0624]: method `get_valid` is private
+   --> src/tests.rs:357:26
+    |
+357 |         assert_eq!(cache.get_valid("api.example.com", now), Some(vec![ip_a]));
+    |                          ^^^^^^^^^ private method
+    |
+   ::: src/security.rs:138:5
+    |
+138 |     fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
+    |     ------------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `insert` is private
+   --> src/tests.rs:358:15
+    |
+358 |         cache.insert("one.one.one.one", vec![ip_b], now);
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:150:5
+    |
+150 |     fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    |     ------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `len` is private
+   --> src/tests.rs:359:26
+    |
+359 |         assert_eq!(cache.len(), 2);
+    |                          ^^^ private method
+    |
+   ::: src/security.rs:167:5
+    |
+167 |     fn len(&self) -> usize {
+    |     ---------------------- private method defined here
+
+error[E0624]: method `insert` is private
+   --> src/tests.rs:360:15
+    |
+360 |         cache.insert("dns.google", vec![ip_c], now);
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:150:5
+    |
+150 |     fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    |     ------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `len` is private
+   --> src/tests.rs:361:26
+    |
+361 |         assert_eq!(cache.len(), 2);
+    |                          ^^^ private method
+    |
+   ::: src/security.rs:167:5
+    |
+167 |     fn len(&self) -> usize {
+    |     ---------------------- private method defined here
+
+error[E0624]: method `get_valid` is private
+   --> src/tests.rs:362:26
+    |
+362 |         assert_eq!(cache.get_valid("api.example.com", now), None);
+    |                          ^^^^^^^^^ private method
+    |
+   ::: src/security.rs:138:5
+    |
+138 |     fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
+    |     ------------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `get_valid` is private
+   --> src/tests.rs:363:26
+    |
+363 |         assert_eq!(cache.get_valid("dns.google", now + DNS_CACHE_TTL + Duration::from_secs(1)), None);
+    |                          ^^^^^^^^^ private method
+    |
+   ::: src/security.rs:138:5
+    |
+138 |     fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
+    |     ------------------------------------------------------------------------ private method defined here
+
+error[E0433]: cannot find module or crate `stream` in this scope
+   --> src/tests.rs:566:29
+    |
+566 |                     let s = stream::once(async {
+    |                             ^^^^^^ use of unresolved module or unlinked crate `stream`
+    |
+    = help: if you wanted to use a crate named `stream`, use `cargo add stream` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:568:29
+    |
+568 | ...                   Event::default()
+    |                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find module or crate `stream` in this scope
+   --> src/tests.rs:572:28
+    |
+572 |                     .chain(stream::once(async {
+    |                            ^^^^^^ use of unresolved module or unlinked crate `stream`
+    |
+    = help: if you wanted to use a crate named `stream`, use `cargo add stream` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:573:49
+    |
+573 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]"))
+    |                                                 ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Sse` in this scope
+   --> src/tests.rs:575:21
+    |
+575 |                     Sse::new(s)
+    |                     ^^^ use of undeclared type `Sse`
+
+error[E0624]: associated function `new` is private
+   --> src/tests.rs:698:38
+    |
+698 |         let mut cache = DnsPinCache::new(2);
+    |                                      ^^^ private associated function
+    |
+   ::: src/security.rs:118:5
+    |
+118 |     fn new(capacity: usize) -> Self {
+    |     ------------------------------- private associated function defined here
+
+error[E0624]: method `insert` is private
+   --> src/tests.rs:702:15
+    |
+702 |         cache.insert("api.example.com.%eth0.", vec![ip_a], now);
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:150:5
+    |
+150 |     fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    |     ------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `get_valid` is private
+   --> src/tests.rs:703:26
+    |
+703 |         assert_eq!(cache.get_valid("API.EXAMPLE.COM", now), Some(vec![ip_a]));
+    |                          ^^^^^^^^^ private method
+    |
+   ::: src/security.rs:138:5
+    |
+138 |     fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
+    |     ------------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `remove` is private
+   --> src/tests.rs:704:15
+    |
+704 |         cache.remove("api.example.com");
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:132:5
+    |
+132 |     fn remove(&mut self, host: &str) {
+    |     -------------------------------- private method defined here
+
+error[E0624]: method `len` is private
+   --> src/tests.rs:705:26
+    |
+705 |         assert_eq!(cache.len(), 0);
+    |                          ^^^ private method
+    |
+   ::: src/security.rs:167:5
+    |
+167 |     fn len(&self) -> usize {
+    |     ---------------------- private method defined here
+
+error[E0624]: method `insert` is private
+   --> src/tests.rs:707:15
+    |
+707 |         cache.insert("one.one.one.one", vec![ip_b], now);
+    |               ^^^^^^ private method
+    |
+   ::: src/security.rs:150:5
+    |
+150 |     fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    |     ------------------------------------------------------------------ private method defined here
+
+error[E0624]: method `len` is private
+   --> src/tests.rs:708:26
+    |
+708 |         assert_eq!(cache.len(), 1);
+    |                          ^^^ private method
+    |
+   ::: src/security.rs:167:5
+    |
+167 |     fn len(&self) -> usize {
+    |     ---------------------- private method defined here
+
+error[E0433]: cannot find module or crate `stream` in this scope
+   --> src/tests.rs:750:33
+    |
+750 |                         let s = stream::once(async {
+    |                                 ^^^^^^ use of unresolved module or unlinked crate `stream`
+    |
+    = help: if you wanted to use a crate named `stream`, use `cargo add stream` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:752:33
+    |
+752 | ...                   Event::default()
+    |                       ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Sse` in this scope
+   --> src/tests.rs:756:25
+    |
+756 |                         Sse::new(s)
+    |                         ^^^ use of undeclared type `Sse`
+
+error[E0433]: cannot find module or crate `stream` in this scope
+   --> src/tests.rs:763:29
+    |
+763 |                     let s = stream::once(async {
+    |                             ^^^^^^ use of unresolved module or unlinked crate `stream`
+    |
+    = help: if you wanted to use a crate named `stream`, use `cargo add stream` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:764:49
+    |
+764 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                                 ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Sse` in this scope
+   --> src/tests.rs:768:21
+    |
+768 |                     Sse::new(s)
+    |                     ^^^ use of undeclared type `Sse`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:903:49
+    |
+903 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                                 ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:906:49
+    |
+906 |                         Ok::<Event, Infallible>(Event::default().data(
+    |                                                 ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Event` in this scope
+   --> src/tests.rs:909:49
+    |
+909 |                         Ok::<Event, Infallible>(Event::default().data("[DONE]")),
+    |                                                 ^^^^^ use of undeclared type `Event`
+
+error[E0433]: cannot find type `Sse` in this scope
+   --> src/tests.rs:911:28
+    |
+911 |                     return Sse::new(stream::iter(events)).into_response();
+    |                            ^^^ use of undeclared type `Sse`
+
+error[E0433]: cannot find module or crate `stream` in this scope
+   --> src/tests.rs:911:37
+    |
+911 |                     return Sse::new(stream::iter(events)).into_response();
+    |                                     ^^^^^^ use of unresolved module or unlinked crate `stream`
+    |
+    = help: if you wanted to use a crate named `stream`, use `cargo add stream` to add it to your `Cargo.toml`
+
+error[E0425]: cannot find function, tuple struct or tuple variant `Json` in this scope
+   --> src/tests.rs:913:17
+    |
+913 |                 Json(json!({
+    |                 ^^^^ not found in this scope
+
+error[E0624]: associated function `try_reserve` is private
+    --> src/tests.rs:1129:37
+     |
+1129 |         let g1 = InflightBodyGuard::try_reserve(counter.clone(), 40 * 1024 * 1024)
+     |                                     ^^^^^^^^^^^ private associated function
+     |
+    ::: src/http.rs:201:5
+     |
+ 201 |     fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+     |     ------------------------------------------------------------------------------------------ private associated function defined here
+
+error[E0624]: associated function `try_reserve` is private
+    --> src/tests.rs:1132:32
+     |
+1132 |             InflightBodyGuard::try_reserve(counter.clone(), 30 * 1024 * 1024).is_none(),
+     |                                ^^^^^^^^^^^ private associated function
+     |
+    ::: src/http.rs:201:5
+     |
+ 201 |     fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+     |     ------------------------------------------------------------------------------------------ private associated function defined here
+
+error[E0624]: associated function `try_reserve` is private
+    --> src/tests.rs:1137:37
+     |
+1137 |         let g2 = InflightBodyGuard::try_reserve(counter.clone(), 64 * 1024 * 1024)
+     |                                     ^^^^^^^^^^^ private associated function
+     |
+    ::: src/http.rs:201:5
+     |
+ 201 |     fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+     |     ------------------------------------------------------------------------------------------ private associated function defined here
+
+error[E0609]: no field `vault_ephemeral_warning` on type `&mut http::AppState`
+    --> src/tests.rs:1240:15
+     |
+1240 |         inner.vault_ephemeral_warning = true;
+     |               ^^^^^^^^^^^^^^^^^^^^^^^ unknown field
+     |
+     = note: available fields are: `http`, `dns_cache`, `proxy_semaphore`, `inflight_body_bytes`, `gemini_key` ... and 15 others
+
+Some errors have detailed explanations: E0425, E0432, E0433, E0560, E0609, E0624, E0774.
+For more information about an error, try `rustc --explain E0425`.
+warning: `stable-server` (bin "stable-server") generated 3 warnings
+error: could not compile `stable-server` (bin "stable-server") due to 35 previous errors; 3 warnings emitted
+warning: build failed, waiting for other jobs to finish...
+Some errors have detailed explanations: E0425, E0432, E0433, E0531, E0560, E0609, E0624, E0774.
+warning: `stable-server` (bin "stable-server" test) generated 8 warnings (3 duplicates)
+error: could not compile `stable-server` (bin "stable-server" test) due to 102 previous errors; 8 warnings emitted

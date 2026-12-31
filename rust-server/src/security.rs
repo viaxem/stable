@@ -2,17 +2,18 @@ use axum::{
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, Method, StatusCode},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Json, Response},
 };
 use reqwest::{
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{HeaderValue, HOST, ORIGIN},
+    header::{HeaderValue, CONTENT_TYPE, HOST, ORIGIN},
 };
+use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use url::Url;
 use crate::config::*;
@@ -25,7 +26,7 @@ pub(crate) struct RateLimiter {
 }
 
 impl RateLimiter {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             buckets: HashMap::new(),
             order: VecDeque::new(),
@@ -33,7 +34,7 @@ impl RateLimiter {
         }
     }
 
-    fn prune(&mut self, now: Instant) {
+    pub(crate) fn prune(&mut self, now: Instant) {
         self.buckets.retain(|_, list| {
             while let Some(&front) = list.front() {
                 if now.duration_since(front) >= RATE_LIMIT_WINDOW {
@@ -49,7 +50,7 @@ impl RateLimiter {
         self.last_prune_at = Some(now);
     }
 
-    fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
+    pub(crate) fn check(&mut self, ip: IpAddr, now: Instant, max_requests: usize) -> bool {
         let should_prune = self.buckets.len() > 500
             && self
                 .last_prune_at
@@ -115,7 +116,7 @@ pub(crate) struct DnsPinCache {
 }
 
 impl DnsPinCache {
-    fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             entries: HashMap::new(),
             order: VecDeque::new(),
@@ -123,19 +124,19 @@ impl DnsPinCache {
         }
     }
 
-    fn prune_expired(&mut self, now: Instant) {
+    pub(crate) fn prune_expired(&mut self, now: Instant) {
         self.entries.retain(|_, (_, expires_at)| now < *expires_at);
         let entries = &self.entries;
         self.order.retain(|k| entries.contains_key(k));
     }
 
-    fn remove(&mut self, host: &str) {
+    pub(crate) fn remove(&mut self, host: &str) {
         let key = canonical_dns_host(host);
         self.entries.remove(&key);
         self.order.retain(|k| k != &key);
     }
 
-    fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
+    pub(crate) fn get_valid(&mut self, host: &str, now: Instant) -> Option<Vec<IpAddr>> {
         let key = canonical_dns_host(host);
         if let Some((addrs, expires_at)) = self.entries.get(&key) {
             if now < *expires_at {
@@ -147,7 +148,7 @@ impl DnsPinCache {
         None
     }
 
-    fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
+    pub(crate) fn insert(&mut self, host: &str, addrs: Vec<IpAddr>, now: Instant) {
         self.prune_expired(now);
         let key = canonical_dns_host(host);
         if !self.entries.contains_key(&key) {
@@ -164,7 +165,7 @@ impl DnsPinCache {
     }
 
     #[cfg(test)]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
 }

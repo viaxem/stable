@@ -1,16 +1,17 @@
 use axum::{
-    http::{HeaderMap, StatusCode},
-    response::{sse::{Event, KeepAlive, Sse}, IntoResponse, Json, Response},
+    http::StatusCode,
+    response::{sse::{Event, KeepAlive, Sse}, IntoResponse, Json},
 };
 use futures_util::stream::{self, BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     convert::Infallible,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use url::Url;
 use crate::config::*;
@@ -198,7 +199,10 @@ pub(crate) struct InflightBodyGuard {
 }
 
 impl InflightBodyGuard {
-    fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+    pub(crate) fn try_reserve(
+        counter: Arc<std::sync::atomic::AtomicUsize>,
+        bytes: usize,
+    ) -> Option<Self> {
         let mut current = counter.load(std::sync::atomic::Ordering::Acquire);
         loop {
             let next = current.checked_add(bytes)?;
@@ -258,6 +262,7 @@ pub(crate) struct AppState {
     pub(crate) vault_rate_limiter: Arc<Mutex<RateLimiter>>,
     pub(crate) vault_dir: PathBuf,
     pub(crate) vault_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) vault_ephemeral_warning: bool,
 }
 
 #[cfg(test)]
@@ -328,8 +333,6 @@ pub(crate) fn parse_required_header_value(raw_key: &str) -> Result<HeaderValue, 
     HeaderValue::from_str(raw_key)
         .map_err(|_| "API key contains invalid HTTP header characters.".to_string())
 }
-
-#[derive(Clone, Copy)]
 
 pub(crate) fn build_endpoint_target<F>(base: &Url, resolve_path: F) -> String
 where
@@ -707,6 +710,24 @@ where
     Sse::new(event_stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
 }
 
+
+pub(crate) async fn health() -> impl IntoResponse {
+    let mut resp = (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
+    )
+        .into_response();
+    resp.headers_mut()
+        .insert("cache-control", HeaderValue::from_static("no-store"));
+    resp
+}
+
+pub(crate) async fn api_not_found() -> impl IntoResponse {
+    json_error(StatusCode::NOT_FOUND, "API route not found.")
+}
 
 pub(crate) fn build_http_client(dns_cache: Arc<Mutex<DnsPinCache>>) -> reqwest::Client {
     reqwest::Client::builder()

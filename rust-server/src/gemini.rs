@@ -1,7 +1,7 @@
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
+    response::{sse::Event, IntoResponse, Json},
 };
 use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
 use serde_json::{json, Value};
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use url::Url;
 use crate::config::*;
 use crate::http::*;
-use crate::security::{sanitize_upstream_error, validate_external_openai_url_cached};
+use crate::security::sanitize_upstream_error;
 
 pub(crate) fn normalize_gemini_model(raw: Option<&str>) -> Result<String, &'static str> {
     let candidate = raw.unwrap_or("gemini-3.5-flash-lite").trim();

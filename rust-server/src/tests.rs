@@ -1,14 +1,16 @@
 use axum::{
-    body::Bytes,
-    extract::ConnectInfo,
-    http::{HeaderMap, Method, StatusCode},
-    response::IntoResponse,
+    http::{HeaderMap, StatusCode},
+    response::{
+        sse::{Event, Sse},
+        IntoResponse, Json,
+    },
 };
+use futures_util::stream::{self, StreamExt};
 use reqwest::header::{HeaderValue, CONTENT_TYPE, HOST, ORIGIN};
 use serde_json::{json, Value};
 use std::{
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    path::PathBuf,
+    convert::Infallible,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -17,14 +19,10 @@ use crate::config::*;
 use crate::http::*;
 use crate::security::*;
 use crate::gemini::*;
-use crate::providers::*;
 use crate::audio::*;
 use crate::embeddings::*;
 use crate::vault::*;
-use crate::blueprint::*;
 use crate::*;
-
-    use super::*;
 
     fn to_hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()

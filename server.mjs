@@ -743,9 +743,15 @@ var MAX_DNS_CACHE_ENTRIES = 256;
 var MAX_PINNED_AGENTS = 32;
 var PINNED_AGENT_TTL_MS = 5 * 6e4;
 var rateBuckets = /* @__PURE__ */ new Map();
+var vaultRateBuckets = /* @__PURE__ */ new Map();
 var RATE_LIMIT_WINDOW_MS = 6e4;
 var RATE_LIMIT_MAX_REQUESTS = Math.max(1, Number(process.env.RATE_LIMIT_PER_MIN || 90) || 90);
+var VAULT_RATE_LIMIT_MAX_REQUESTS = Math.max(
+  1,
+  Number(process.env.VAULT_RATE_LIMIT_PER_MIN || 30) || 30
+);
 var MAX_RATE_BUCKETS = 4096;
+var MAX_INFLIGHT_BODY_BYTES = 64 * 1024 * 1024;
 var ALLOW_INSECURE_HTTP_UPSTREAM = (process.env.ALLOW_INSECURE_HTTP_UPSTREAM || "").trim().toLowerCase() === "true";
 var UPSTREAM_GET_TIMEOUT_MS = 15e3;
 var UPSTREAM_CHAT_HEADER_TIMEOUT_MS = 12e4;
@@ -756,6 +762,7 @@ var MAX_MESSAGE_CONTENT_CHARS = 256e3;
 var MAX_API_KEY_CHARS = 512;
 var MAX_MODEL_NAME_CHARS = 160;
 var activeProxyRequests = 0;
+var activeInflightBodyBytes = 0;
 var lastRatePruneAt = 0;
 function acquireProxySlot() {
   if (activeProxyRequests >= MAX_CONCURRENT_PROXY_REQUESTS) return false;
@@ -764,6 +771,16 @@ function acquireProxySlot() {
 }
 function releaseProxySlot() {
   activeProxyRequests = Math.max(0, activeProxyRequests - 1);
+}
+function tryReserveInflightBodyBytes(bytes) {
+  const safeBytes = Math.max(0, Math.floor(bytes));
+  if (activeInflightBodyBytes + safeBytes > MAX_INFLIGHT_BODY_BYTES) return false;
+  activeInflightBodyBytes += safeBytes;
+  return true;
+}
+function releaseInflightBodyBytes(bytes) {
+  const safeBytes = Math.max(0, Math.floor(bytes));
+  activeInflightBodyBytes = Math.max(0, activeInflightBodyBytes - safeBytes);
 }
 function validateApiKeyString(raw) {
   if (raw === void 0) return void 0;
@@ -777,32 +794,33 @@ function validateApiKeyString(raw) {
   }
   return trimmed;
 }
-function pruneRateBuckets(now) {
+function pruneRateBucketsInMap(map, now) {
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  for (const [k, bucket] of rateBuckets) {
+  for (const [k, bucket] of map) {
     if (bucket.head >= bucket.timestamps.length || bucket.timestamps[bucket.timestamps.length - 1] <= cutoff) {
-      rateBuckets.delete(k);
+      map.delete(k);
     }
   }
-  lastRatePruneAt = now;
 }
-function checkRateLimit(ip) {
+function checkRateLimitInMap(map, ip, maxRequests) {
   const now = Date.now();
-  if (rateBuckets.size > 500 && now - lastRatePruneAt >= 3e4) {
-    pruneRateBuckets(now);
+  if (map.size > 500 && now - lastRatePruneAt >= 3e4) {
+    pruneRateBucketsInMap(rateBuckets, now);
+    pruneRateBucketsInMap(vaultRateBuckets, now);
+    lastRatePruneAt = now;
   }
-  let bucket = rateBuckets.get(ip);
+  let bucket = map.get(ip);
   if (!bucket) {
-    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
-      pruneRateBuckets(now);
-      while (rateBuckets.size >= MAX_RATE_BUCKETS) {
-        const oldestKey = rateBuckets.keys().next().value;
+    if (map.size >= MAX_RATE_BUCKETS) {
+      pruneRateBucketsInMap(map, now);
+      while (map.size >= MAX_RATE_BUCKETS) {
+        const oldestKey = map.keys().next().value;
         if (oldestKey === void 0) break;
-        rateBuckets.delete(oldestKey);
+        map.delete(oldestKey);
       }
     }
     bucket = { timestamps: [now], head: 0 };
-    rateBuckets.set(ip, bucket);
+    map.set(ip, bucket);
     return true;
   }
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
@@ -818,11 +836,17 @@ function checkRateLimit(ip) {
     ts.length = remaining;
     bucket.head = 0;
   }
-  if (ts.length - bucket.head >= RATE_LIMIT_MAX_REQUESTS) {
+  if (ts.length - bucket.head >= maxRequests) {
     return false;
   }
   ts.push(now);
   return true;
+}
+function checkRateLimit(ip) {
+  return checkRateLimitInMap(rateBuckets, ip, RATE_LIMIT_MAX_REQUESTS);
+}
+function checkVaultRateLimit(ip) {
+  return checkRateLimitInMap(vaultRateBuckets, ip, VAULT_RATE_LIMIT_MAX_REQUESTS);
 }
 function isBlockedIpv4(ip) {
   const parts = ip.split(".").map((p) => Number(p));
@@ -1531,6 +1555,12 @@ async function createStableApp(options) {
       res.status(429).json({ error: "Too many requests. Please wait a moment and try again." });
       return;
     }
+    if (req.path === "/vault" || req.path.startsWith("/vault/")) {
+      if (!checkVaultRateLimit(ip)) {
+        res.status(429).json({ error: "Too many vault sync requests. Please wait a moment and try again." });
+        return;
+      }
+    }
     const isVaultPush = req.method === "POST" && req.path === "/vault/push";
     if (isMutating) {
       if (isVaultPush) {
@@ -1545,23 +1575,55 @@ async function createStableApp(options) {
     }
     next();
   }, (req, res, next) => {
-    if (req.method === "POST" && req.path === "/vault/push") {
-      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
-      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
-      express.raw({ type: "application/octet-stream", limit: "32mb" })(req, res, next);
+    const isMutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
+    const isVaultPush = req.method === "POST" && req.path === "/vault/push";
+    const isAudioTranscribe = req.method === "POST" && req.path === "/audio/transcriptions";
+    const isChatRoute = req.method === "POST" && (req.path === "/chat/gemini" || req.path === "/chat/anthropic" || req.path === "/chat/openai");
+    const routeLimitBytes = isVaultPush ? 32 * 1024 * 1024 : isChatRoute ? 24 * 1024 * 1024 : isAudioTranscribe ? 16 * 1024 * 1024 : 4 * 1024 * 1024;
+    if (isMutating) {
+      const rawContentLenHeader = req.headers["content-length"];
+      const rawContentLen = typeof rawContentLenHeader === "string" && rawContentLenHeader.trim() !== "" ? Number(rawContentLenHeader.trim()) : NaN;
+      const reserveBytes = Number.isFinite(rawContentLen) && rawContentLen >= 0 ? Math.min(Math.ceil(rawContentLen), routeLimitBytes) : routeLimitBytes;
+      if (Number.isFinite(rawContentLen) && rawContentLen > routeLimitBytes) {
+        res.status(413).json({ error: "Request payload exceeds route size limit." });
+        return;
+      }
+      if (!tryReserveInflightBodyBytes(reserveBytes)) {
+        res.status(503).json({ error: "Server memory budget busy. Please retry shortly." });
+        return;
+      }
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        releaseInflightBodyBytes(reserveBytes);
+      };
+      res.once("finish", release);
+      res.once("close", release);
+      const wrapNext = (err) => {
+        if (err) release();
+        next(err);
+      };
+      if (isVaultPush) {
+        req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
+        res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
+        express.raw({ type: "application/octet-stream", limit: "32mb" })(req, res, wrapNext);
+        return;
+      }
+      if (isAudioTranscribe) {
+        req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
+        res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
+        express.json({ limit: "16mb" })(req, res, wrapNext);
+        return;
+      }
+      if (isChatRoute) {
+        express.json({ limit: "24mb" })(req, res, wrapNext);
+        return;
+      }
+      express.json({ limit: "4mb" })(req, res, wrapNext);
       return;
     }
-    if (req.method === "POST" && req.path === "/audio/transcriptions") {
-      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
-      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15e3);
-      express.json({ limit: "16mb" })(req, res, next);
-      return;
-    }
-    if (req.method === "POST" && (req.path === "/chat/gemini" || req.path === "/chat/anthropic" || req.path === "/chat/openai")) {
-      express.json({ limit: "24mb" })(req, res, next);
-      return;
-    }
-    express.json({ limit: "4mb" })(req, res, next);
+    next();
   });
   app.get("/api/rust-blueprint", (_req, res) => {
     try {

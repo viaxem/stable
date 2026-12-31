@@ -35,14 +35,7 @@ import {
   assemblePrompt,
   estimateMessageTokensCached,
 } from './core/promptBuilder';
-import {
-  buildLocalSceneDigest,
-  computeInt8Embedding,
-  encodeDigestVector,
-  extractSalientKeywords,
-  getNextDigestRange,
-  type MemoryRecallResult,
-} from './core/memoryRecall';
+import type { MemoryRecallResult } from './core/memoryRecall';
 import { resolveThreadLorebooks } from './core/lorebook';
 import {
   estimateTokensCalibrated as estimateTokens,
@@ -857,46 +850,41 @@ export default function App() {
 
   const activeCharacter = useMemo(
     () =>
-      workspaceStore.getCharacterById(store.activeCharacterId) ?? store.characters[0],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [workspaceStore, charactersSliceVersion, navSliceVersion, store.activeCharacterId]
+      store.characters.find((c) => c.id === store.activeCharacterId) ?? store.characters[0],
+    [store.characters, store.activeCharacterId]
   );
 
   const defaultPersonaId = store.defaultPersonaId || store.personas[0]?.id || '';
 
   const activePersona = useMemo(
     () =>
-      workspaceStore.getPersonaById(store.activePersonaId) ??
-      workspaceStore.getPersonaById(defaultPersonaId) ??
+      store.personas.find((p) => p.id === store.activePersonaId) ??
+      store.personas.find((p) => p.id === defaultPersonaId) ??
       store.personas[0] ??
       FALLBACK_PERSONA,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [workspaceStore, personasSliceVersion, navSliceVersion, store.activePersonaId, defaultPersonaId]
+    [store.personas, store.activePersonaId, defaultPersonaId]
   );
 
   const activePreset = useMemo(
     () => store.presets.find((p) => p.id === store.activePresetId) ?? store.presets[0],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [metaSliceVersion, navSliceVersion, store.presets, store.activePresetId]
+    [store.presets, store.activePresetId]
   );
 
   const activeThread = useMemo(() => {
     if (!activeCharacter) return undefined;
     return (
-      workspaceStore.getThreadById(store.activeThreadId) ??
+      store.threads.find((t) => t.id === store.activeThreadId) ??
       store.threads.find((t) => t.characterId === activeCharacter.id) ??
       store.threads[0]
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceStore, threadsSliceVersion, navSliceVersion, store.activeThreadId, activeCharacter]);
+  }, [store.threads, store.activeThreadId, activeCharacter]);
 
   const activeChatPersona = useMemo(
     () =>
-      (activeThread?.personaId ? workspaceStore.getPersonaById(activeThread.personaId) : undefined) ??
-      workspaceStore.getPersonaById(defaultPersonaId) ??
+      (activeThread?.personaId ? store.personas.find((p) => p.id === activeThread.personaId) : undefined) ??
+      store.personas.find((p) => p.id === defaultPersonaId) ??
       activePersona,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [workspaceStore, personasSliceVersion, activeThread?.personaId, defaultPersonaId, activePersona]
+    [store.personas, activeThread?.personaId, defaultPersonaId, activePersona]
   );
 
   const characterThreads = useMemo(
@@ -908,8 +896,7 @@ export default function App() {
               (t.isGroup && t.groupMemberIds?.includes(activeCharacter.id))
           )
         : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [threadsSliceVersion, store.threads, activeCharacter]
+    [store.threads, activeCharacter]
   );
 
   const resolveLorebooksForThread = useCallback(
@@ -941,22 +928,25 @@ export default function App() {
 
   const activeResolvedLore = useMemo(
     () =>
-      resolveLorebooksForThread(
-        workspaceStore.getState(),
-        threadForInspector,
-        activeChatPersona,
-        activeCharacter
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      resolveThreadLorebooks({
+        mode: threadForInspector?.lorebookMode,
+        character: activeCharacter,
+        persona: activeChatPersona,
+        characters: store.characters,
+        standaloneBooks: store.standaloneBooks,
+        activeGlobalBookIds: store.activeGlobalBookIds,
+        globalBook: store.globalBook,
+        chatLorebookIds: threadForInspector?.chatLorebookIds,
+      }),
     [
-      resolveLorebooksForThread,
-      workspaceStore,
-      charactersSliceVersion,
-      metaSliceVersion,
       threadForInspector?.lorebookMode,
       threadForInspector?.chatLorebookIds,
-      activeChatPersona,
       activeCharacter,
+      activeChatPersona,
+      store.characters,
+      store.standaloneBooks,
+      store.activeGlobalBookIds,
+      store.globalBook,
     ]
   );
   const activeStandaloneBooks = activeResolvedLore.extraBooks;
@@ -2463,6 +2453,13 @@ export default function App() {
       current.personas.find((p) => p.id === target.personaId) ?? activeChatPersona;
     const targetPreset =
       current.presets.find((p) => p.id === current.activePresetId) ?? activePreset;
+    const {
+      buildLocalSceneDigest,
+      computeInt8Embedding,
+      encodeDigestVector,
+      extractSalientKeywords,
+      getNextDigestRange,
+    } = await import('./core/memoryRecall');
     const range =
       getNextDigestRange(target.messages.length, target.sceneDigests ?? [], 8, 10) ??
       (target.messages.length >= 2

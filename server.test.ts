@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -424,5 +425,58 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.equal(res.status, 404);
     const body = (await res.json()) as { error?: string };
     assert.ok(body.error);
+  });
+
+  it('keeps /api responses uncompressed, rejects oversized Content-Length with 413, and enforces vault rate limit', async () => {
+    const bpStatus = await new Promise<{ status: number; contentEncoding: string | undefined }>((resolve, reject) => {
+      const req = http.request(
+        `${baseUrl}/api/rust-blueprint`,
+        { headers: { 'Accept-Encoding': 'br, gzip' } },
+        (res) => {
+          res.resume();
+          resolve({
+            status: res.statusCode ?? 0,
+            contentEncoding: typeof res.headers['content-encoding'] === 'string' ? res.headers['content-encoding'] : undefined,
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(bpStatus.status, 200);
+    assert.equal(bpStatus.contentEncoding, undefined, '/api JSON must not be dynamically compressed');
+
+    const oversizedStatus = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        `${baseUrl}/api/test/gemini`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': String(5 * 1024 * 1024),
+          },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        }
+      );
+      req.on('error', reject);
+      req.end('{}');
+    });
+    assert.equal(oversizedStatus, 413, 'Declared Content-Length above 4 MiB route cap must return 413');
+
+    let saw429 = false;
+    for (let i = 0; i < 35; i++) {
+      const res = await fetch(`${baseUrl}/api/vault/status`);
+      if (res.status === 429) {
+        saw429 = true;
+        break;
+      }
+    }
+    assert.equal(saw429, true, 'Dedicated vault rate limit must return 429');
+
+    const healthAfter = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthAfter.status, 200);
   });
 });

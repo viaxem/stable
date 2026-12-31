@@ -36,7 +36,7 @@ import {
 } from '../core/seedData';
 import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { cloneSafeStringRecord, stripPrototypeKeys } from '../core/coreUtils';
-import { stripSecretsFromPayload } from '../core/stbl';
+import { stripSecretsFromPayload } from '../core/stblLite';
 import { isValidFontRef, sanitizeFontFamilyName } from '../core/fonts';
 import { isSafeRegexPattern } from '../core/prose';
 import {
@@ -44,7 +44,7 @@ import {
   DEFAULT_RECALL_TOP_K,
   normalizeMemoryRecallMode,
   sanitizeSceneDigests,
-} from '../core/memoryRecall';
+} from '../core/recallLite';
 import { DEFAULT_CHAT_WINDOW_SIZE, normalizeChatWindowSize } from '../core/chatWindow';
 import {
   isGeminiNoSamplingOverride,
@@ -1870,15 +1870,22 @@ async function readSseStream(
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      if (buffer.length > 512_000) {
-        throw new Error('Streaming response line exceeded safety limit.');
-      }
 
-      for (const rawLine of lines) {
+      let lineStart = 0;
+      let nlIdx = buffer.indexOf('\n', lineStart);
+      while (nlIdx !== -1) {
+        const rawLine = buffer.slice(lineStart, nlIdx);
+        lineStart = nlIdx + 1;
         processLine(rawLine);
         if (sawDone) break;
+        nlIdx = buffer.indexOf('\n', lineStart);
+      }
+
+      if (lineStart > 0) {
+        buffer = buffer.slice(lineStart);
+      }
+      if (buffer.length > 512_000) {
+        throw new Error('Streaming response line exceeded safety limit.');
       }
     }
 

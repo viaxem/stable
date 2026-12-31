@@ -329,9 +329,15 @@ interface RateBucket {
   head: number;
 }
 const rateBuckets = new Map<string, RateBucket>();
+const vaultRateBuckets = new Map<string, RateBucket>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = Math.max(1, Number(process.env.RATE_LIMIT_PER_MIN || 90) || 90);
+const VAULT_RATE_LIMIT_MAX_REQUESTS = Math.max(
+  1,
+  Number(process.env.VAULT_RATE_LIMIT_PER_MIN || 30) || 30
+);
 const MAX_RATE_BUCKETS = 4096;
+const MAX_INFLIGHT_BODY_BYTES = 64 * 1024 * 1024;
 const ALLOW_INSECURE_HTTP_UPSTREAM =
   (process.env.ALLOW_INSECURE_HTTP_UPSTREAM || '').trim().toLowerCase() === 'true';
 const UPSTREAM_GET_TIMEOUT_MS = 15_000;
@@ -343,6 +349,7 @@ const MAX_MESSAGE_CONTENT_CHARS = 256_000;
 const MAX_API_KEY_CHARS = 512;
 const MAX_MODEL_NAME_CHARS = 160;
 let activeProxyRequests = 0;
+let activeInflightBodyBytes = 0;
 let lastRatePruneAt = 0;
 
 function acquireProxySlot(): boolean {
@@ -353,6 +360,18 @@ function acquireProxySlot(): boolean {
 
 function releaseProxySlot(): void {
   activeProxyRequests = Math.max(0, activeProxyRequests - 1);
+}
+
+function tryReserveInflightBodyBytes(bytes: number): boolean {
+  const safeBytes = Math.max(0, Math.floor(bytes));
+  if (activeInflightBodyBytes + safeBytes > MAX_INFLIGHT_BODY_BYTES) return false;
+  activeInflightBodyBytes += safeBytes;
+  return true;
+}
+
+function releaseInflightBodyBytes(bytes: number): void {
+  const safeBytes = Math.max(0, Math.floor(bytes));
+  activeInflightBodyBytes = Math.max(0, activeInflightBodyBytes - safeBytes);
 }
 
 function validateApiKeyString(raw: string | undefined): string | undefined {
@@ -368,33 +387,34 @@ function validateApiKeyString(raw: string | undefined): string | undefined {
   return trimmed;
 }
 
-function pruneRateBuckets(now: number): void {
+function pruneRateBucketsInMap(map: Map<string, RateBucket>, now: number): void {
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
-  for (const [k, bucket] of rateBuckets) {
+  for (const [k, bucket] of map) {
     if (bucket.head >= bucket.timestamps.length || bucket.timestamps[bucket.timestamps.length - 1] <= cutoff) {
-      rateBuckets.delete(k);
+      map.delete(k);
     }
   }
-  lastRatePruneAt = now;
 }
 
-function checkRateLimit(ip: string): boolean {
+function checkRateLimitInMap(map: Map<string, RateBucket>, ip: string, maxRequests: number): boolean {
   const now = Date.now();
-  if (rateBuckets.size > 500 && now - lastRatePruneAt >= 30_000) {
-    pruneRateBuckets(now);
+  if (map.size > 500 && now - lastRatePruneAt >= 30_000) {
+    pruneRateBucketsInMap(rateBuckets, now);
+    pruneRateBucketsInMap(vaultRateBuckets, now);
+    lastRatePruneAt = now;
   }
-  let bucket = rateBuckets.get(ip);
+  let bucket = map.get(ip);
   if (!bucket) {
-    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
-      pruneRateBuckets(now);
-      while (rateBuckets.size >= MAX_RATE_BUCKETS) {
-        const oldestKey = rateBuckets.keys().next().value;
+    if (map.size >= MAX_RATE_BUCKETS) {
+      pruneRateBucketsInMap(map, now);
+      while (map.size >= MAX_RATE_BUCKETS) {
+        const oldestKey = map.keys().next().value;
         if (oldestKey === undefined) break;
-        rateBuckets.delete(oldestKey);
+        map.delete(oldestKey);
       }
     }
     bucket = { timestamps: [now], head: 0 };
-    rateBuckets.set(ip, bucket);
+    map.set(ip, bucket);
     return true;
   }
   const cutoff = now - RATE_LIMIT_WINDOW_MS;
@@ -410,11 +430,19 @@ function checkRateLimit(ip: string): boolean {
     ts.length = remaining;
     bucket.head = 0;
   }
-  if (ts.length - bucket.head >= RATE_LIMIT_MAX_REQUESTS) {
+  if (ts.length - bucket.head >= maxRequests) {
     return false;
   }
   ts.push(now);
   return true;
+}
+
+function checkRateLimit(ip: string): boolean {
+  return checkRateLimitInMap(rateBuckets, ip, RATE_LIMIT_MAX_REQUESTS);
+}
+
+function checkVaultRateLimit(ip: string): boolean {
+  return checkRateLimitInMap(vaultRateBuckets, ip, VAULT_RATE_LIMIT_MAX_REQUESTS);
 }
 
 function isBlockedIpv4(ip: string): boolean {
@@ -1283,6 +1311,12 @@ export async function createStableApp(options?: { prod?: boolean }) {
       res.status(429).json({ error: 'Too many requests. Please wait a moment and try again.' });
       return;
     }
+    if (req.path === '/vault' || req.path.startsWith('/vault/')) {
+      if (!checkVaultRateLimit(ip)) {
+        res.status(429).json({ error: 'Too many vault sync requests. Please wait a moment and try again.' });
+        return;
+      }
+    }
     const isVaultPush = req.method === 'POST' && req.path === '/vault/push';
     if (isMutating) {
       if (isVaultPush) {
@@ -1297,26 +1331,69 @@ export async function createStableApp(options?: { prod?: boolean }) {
     }
     next();
   }, (req, res, next) => {
-    if (req.method === 'POST' && req.path === '/vault/push') {
-      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
-      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
-      express.raw({ type: 'application/octet-stream', limit: '32mb' })(req, res, next);
-      return;
-    }
-    if (req.method === 'POST' && req.path === '/audio/transcriptions') {
-      req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
-      res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
-      express.json({ limit: '16mb' })(req, res, next);
-      return;
-    }
-    if (
+    const isMutating = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
+    const isVaultPush = req.method === 'POST' && req.path === '/vault/push';
+    const isAudioTranscribe = req.method === 'POST' && req.path === '/audio/transcriptions';
+    const isChatRoute =
       req.method === 'POST' &&
-      (req.path === '/chat/gemini' || req.path === '/chat/anthropic' || req.path === '/chat/openai')
-    ) {
-      express.json({ limit: '24mb' })(req, res, next);
+      (req.path === '/chat/gemini' || req.path === '/chat/anthropic' || req.path === '/chat/openai');
+    const routeLimitBytes = isVaultPush
+      ? 32 * 1024 * 1024
+      : isChatRoute
+        ? 24 * 1024 * 1024
+        : isAudioTranscribe
+          ? 16 * 1024 * 1024
+          : 4 * 1024 * 1024;
+    if (isMutating) {
+      const rawContentLenHeader = req.headers['content-length'];
+      const rawContentLen =
+        typeof rawContentLenHeader === 'string' && rawContentLenHeader.trim() !== ''
+          ? Number(rawContentLenHeader.trim())
+          : NaN;
+      const reserveBytes =
+        Number.isFinite(rawContentLen) && rawContentLen >= 0
+          ? Math.min(Math.ceil(rawContentLen), routeLimitBytes)
+          : routeLimitBytes;
+      if (Number.isFinite(rawContentLen) && rawContentLen > routeLimitBytes) {
+        res.status(413).json({ error: 'Request payload exceeds route size limit.' });
+        return;
+      }
+      if (!tryReserveInflightBodyBytes(reserveBytes)) {
+        res.status(503).json({ error: 'Server memory budget busy. Please retry shortly.' });
+        return;
+      }
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        releaseInflightBodyBytes(reserveBytes);
+      };
+      res.once('finish', release);
+      res.once('close', release);
+      const wrapNext = (err?: unknown) => {
+        if (err) release();
+        next(err);
+      };
+      if (isVaultPush) {
+        req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+        res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+        express.raw({ type: 'application/octet-stream', limit: '32mb' })(req, res, wrapNext);
+        return;
+      }
+      if (isAudioTranscribe) {
+        req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+        res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
+        express.json({ limit: '16mb' })(req, res, wrapNext);
+        return;
+      }
+      if (isChatRoute) {
+        express.json({ limit: '24mb' })(req, res, wrapNext);
+        return;
+      }
+      express.json({ limit: '4mb' })(req, res, wrapNext);
       return;
     }
-    express.json({ limit: '4mb' })(req, res, next);
+    next();
   });
 
   app.get('/api/rust-blueprint', (_req, res) => {

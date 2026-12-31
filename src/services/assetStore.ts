@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { ASSET_REF_PREFIX } from '../core/fonts';
 import { compressImageBlob, compressImageBlobWithPreset } from '../core/media';
-import { sha256Bytes, type StblBinaryAsset } from '../core/stbl';
+import { sha256Bytes, type StblBinaryAsset } from '../core/stblLite';
 import {
   isValidAssetId,
   validateSafeAssetMimeAndBytes,

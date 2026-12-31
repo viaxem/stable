@@ -312,8 +312,27 @@ async function main() {
     })
   );
 
-  const sliceStore = createWorkspaceStore(createInitialState());
-  const benchThreadId = sliceStore.getState().threads[0].id;
+  const initialState = createInitialState();
+  const benchThreadId = initialState.threads[0]?.id ?? 'bench-thread-1';
+  if (initialState.threads.length === 0) {
+    initialState.characters = [character];
+    initialState.personas = [persona];
+    initialState.defaultPersonaId = persona.id;
+    initialState.activeCharacterId = character.id;
+    initialState.activePersonaId = persona.id;
+    initialState.activeThreadId = benchThreadId;
+    initialState.threads = [
+      {
+        id: benchThreadId,
+        characterId: character.id,
+        personaId: persona.id,
+        branchName: 'Main Story',
+        messages: messages500.slice(0, 40),
+        updatedAt: 1000,
+      },
+    ];
+  }
+  const sliceStore = createWorkspaceStore(initialState);
   let unrelatedCalls = 0;
   let threadCalls = 0;
   const unsubSlice = [
@@ -336,6 +355,92 @@ async function main() {
     })
   );
   for (const u of unsubSlice) u();
+
+  // Synthetic SSE stream burst benchmark (2000 delta events split across random 64-byte chunks)
+  const ssePayload = Array.from(
+    { length: 2000 },
+    (_, i) => `data: {"delta":"token_${i} ","reasoning":""}\n\n`
+  ).join('');
+  const sseBytes = new TextEncoder().encode(ssePayload);
+  results.push(
+    await bench('SSE line framing (2000 events, 64B chunks, split)', 2, 15, () => {
+      const dec = new TextDecoder();
+      let buf = '';
+      let count = 0;
+      for (let off = 0; off < sseBytes.byteLength; off += 64) {
+        buf += dec.decode(sseBytes.subarray(off, Math.min(off + 64, sseBytes.byteLength)), {
+          stream: true,
+        });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (line.startsWith('data:')) count++;
+        }
+      }
+      buf += dec.decode();
+      if (buf.trim().startsWith('data:')) count++;
+      if (count !== 2000) throw new Error(`Expected 2000 SSE events, got ${count}`);
+    })
+  );
+  results.push(
+    await bench('SSE line framing (2000 events, 64B chunks, byte-scan)', 2, 15, () => {
+      const dec = new TextDecoder();
+      let pending = new Uint8Array(0);
+      let count = 0;
+      for (let off = 0; off < sseBytes.byteLength; off += 64) {
+        const chunk = sseBytes.subarray(off, Math.min(off + 64, sseBytes.byteLength));
+        let work: Uint8Array;
+        if (pending.byteLength === 0) {
+          work = chunk;
+        } else {
+          work = new Uint8Array(pending.byteLength + chunk.byteLength);
+          work.set(pending, 0);
+          work.set(chunk, pending.byteLength);
+        }
+        let start = 0;
+        let nl = work.indexOf(10, start);
+        while (nl !== -1) {
+          if (nl > start) {
+            const line = dec.decode(work.subarray(start, nl)).trim();
+            if (line.startsWith('data:')) count++;
+          }
+          start = nl + 1;
+          nl = work.indexOf(10, start);
+        }
+        pending = start < work.byteLength ? work.slice(start) : new Uint8Array(0);
+      }
+      if (pending.byteLength > 0) {
+        const line = dec.decode(pending).trim();
+        if (line.startsWith('data:')) count++;
+      }
+      if (count !== 2000) throw new Error(`Expected 2000 SSE events, got ${count}`);
+    })
+  );
+  results.push(
+    await bench('SSE line framing (2000 events, 64B chunks, cursor-indexOf)', 2, 15, () => {
+      const dec = new TextDecoder();
+      let buf = '';
+      let count = 0;
+      for (let off = 0; off < sseBytes.byteLength; off += 64) {
+        buf += dec.decode(sseBytes.subarray(off, Math.min(off + 64, sseBytes.byteLength)), {
+          stream: true,
+        });
+        let lineStart = 0;
+        let nlIdx = buf.indexOf('\n', lineStart);
+        while (nlIdx !== -1) {
+          const line = buf.slice(lineStart, nlIdx).trim();
+          lineStart = nlIdx + 1;
+          if (line.startsWith('data:')) count++;
+          nlIdx = buf.indexOf('\n', lineStart);
+        }
+        if (lineStart > 0) buf = buf.slice(lineStart);
+      }
+      buf += dec.decode();
+      if (buf.trim().startsWith('data:')) count++;
+      if (count !== 2000) throw new Error(`Expected 2000 SSE events, got ${count}`);
+    })
+  );
 
   console.log(
     JSON.stringify(

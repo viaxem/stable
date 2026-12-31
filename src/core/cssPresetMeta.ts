@@ -1014,18 +1014,62 @@ export function findMatchingCssPresetMeta(css: string): CustomCssPresetMeta | un
   return result;
 }
 
-let presetCssCache: Map<CustomCssPresetId, string> | null = null;
+const presetCssCache = new Map<CustomCssPresetId, string>();
+
+async function importCssPresetModule(id: CustomCssPresetId): Promise<string> {
+  switch (id) {
+    case 'bubbles':
+      return (await import('./cssPresets/bubbles')).css;
+    case 'relay':
+      return (await import('./cssPresets/relay')).css;
+    case 'strife':
+      return (await import('./cssPresets/strife')).css;
+    case 'telegraph':
+      return (await import('./cssPresets/telegraph')).css;
+    case 'manuscript':
+      return (await import('./cssPresets/manuscript')).css;
+    case 'wireframe':
+      return (await import('./cssPresets/wireframe')).css;
+    case 'liquid-glass':
+      return (await import('./cssPresets/liquid-glass')).css;
+    case 'atelier-rail':
+      return (await import('./cssPresets/atelier-rail')).css;
+    case 'floating-dock':
+      return (await import('./cssPresets/floating-dock')).css;
+    case 'vellum':
+      return (await import('./cssPresets/vellum')).css;
+    case 'phosphor':
+      return (await import('./cssPresets/phosphor')).css;
+    case 'prism-grid':
+      return (await import('./cssPresets/prism-grid')).css;
+    case 'soft-tactile':
+      return (await import('./cssPresets/soft-tactile')).css;
+    case 'velvet-stage':
+      return (await import('./cssPresets/velvet-stage')).css;
+    case 'obsidian-ink':
+      return (await import('./cssPresets/obsidian-ink')).css;
+    case 'ribbon-ledger':
+      return (await import('./cssPresets/ribbon-ledger')).css;
+    case 'broadsheet':
+      return (await import('./cssPresets/broadsheet')).css;
+    case 'cyberdeck':
+      return (await import('./cssPresets/cyberdeck')).css;
+    case 'split-deck':
+      return (await import('./cssPresets/split-deck')).css;
+    case 'gallery-zine':
+      return (await import('./cssPresets/gallery-zine')).css;
+    default:
+      return '';
+  }
+}
 
 export async function loadCssPresetBody(id: CustomCssPresetId): Promise<string> {
   if (id === 'studio-classic') return '';
-  if (presetCssCache) {
-    return presetCssCache.get(id) ?? '';
+  const cached = presetCssCache.get(id);
+  if (cached !== undefined) {
+    return cached;
   }
-  const mod = await import('./cssPresets');
-  const nextCache = new Map<CustomCssPresetId, string>();
-  for (const preset of mod.CUSTOM_CSS_PRESETS) {
-    nextCache.set(preset.id, preset.css);
-  }
-  presetCssCache = nextCache;
-  return nextCache.get(id) ?? '';
+  const css = await importCssPresetModule(id);
+  presetCssCache.set(id, css);
+  return css;
 }

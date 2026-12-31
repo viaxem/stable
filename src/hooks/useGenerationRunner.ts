@@ -32,8 +32,27 @@ export function useGenerationRunner() {
   }, [isStreaming]);
 
   const partialFlushRef = useRef<{ runId: number; flush: () => void } | null>(null);
+  const teardownRef = useRef<Map<number, Promise<void>>>(new Map());
+
+  const registerTeardown = useCallback((runId: number, teardown: Promise<void>) => {
+    const tracked = teardown.catch(() => {}).finally(() => {
+      if (teardownRef.current.get(runId) === tracked) {
+        teardownRef.current.delete(runId);
+      }
+    });
+    teardownRef.current.set(runId, tracked);
+  }, []);
+
+  const awaitPendingTeardowns = useCallback(async () => {
+    if (teardownRef.current.size === 0) return;
+    await Promise.allSettled(Array.from(teardownRef.current.values()));
+  }, []);
 
   const beginRun = useCallback(() => {
+    const prevController = abortRef.current;
+    if (prevController && !prevController.signal.aborted) {
+      prevController.abort();
+    }
     const runId = ++activeRunIdRef.current;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -49,6 +68,15 @@ export function useGenerationRunner() {
       runId: number,
       onPartialFlush: () => void
     ): ActiveStreamSession => {
+      if (activeRunIdRef.current !== runId) {
+        return {
+          runId,
+          threadId,
+          messageId,
+          update: () => {},
+          finish: () => {},
+        };
+      }
       setActiveStreamingThreadId(threadId);
       setActiveStreamingMessageId(messageId);
       streamBufferStore.begin(threadId, messageId, runId);
@@ -59,6 +87,7 @@ export function useGenerationRunner() {
         threadId,
         messageId,
         update: (patch) => {
+          if (activeRunIdRef.current !== runId) return;
           streamBufferStore.update(messageId, runId, patch);
         },
         finish: () => {
@@ -125,5 +154,7 @@ export function useGenerationRunner() {
     endRun,
     flushActivePartial,
     stopGeneration,
+    registerTeardown,
+    awaitPendingTeardowns,
   };
 }

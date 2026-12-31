@@ -184,6 +184,8 @@ const MAX_RATE_BUCKETS: usize = 4096;
 const MAX_DNS_CACHE_ENTRIES: usize = 256;
 const DNS_CACHE_TTL: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_PROXY_REQUESTS: usize = 64;
+const MAX_INFLIGHT_BODY_BYTES: usize = 64 * 1024 * 1024;
+const DEFAULT_VAULT_RATE_LIMIT_MAX: usize = 30;
 const MAX_MESSAGES_COUNT: usize = 2048;
 const MAX_MESSAGE_CONTENT_BYTES: usize = 256 * 1024;
 const MAX_API_KEY_BYTES: usize = 512;
@@ -599,14 +601,58 @@ fn extract_openai_usage(usage_node: Option<&Value>) -> Option<UsagePayload> {
     }
 }
 
+struct InflightBodyGuard {
+    counter: Arc<std::sync::atomic::AtomicUsize>,
+    bytes: usize,
+}
+
+impl InflightBodyGuard {
+    fn try_reserve(counter: Arc<std::sync::atomic::AtomicUsize>, bytes: usize) -> Option<Self> {
+        let mut current = counter.load(std::sync::atomic::Ordering::Acquire);
+        loop {
+            let next = current.checked_add(bytes)?;
+            if next > MAX_INFLIGHT_BODY_BYTES {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                next,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self { counter, bytes }),
+                Err(observed) => current = observed,
+            }
+        }
+    }
+}
+
+impl Drop for InflightBodyGuard {
+    fn drop(&mut self) {
+        self.counter
+            .fetch_sub(self.bytes, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+fn route_body_limit_bytes(path: &str) -> usize {
+    match path {
+        "/api/vault/push" => MAX_VAULT_BYTES,
+        "/api/chat/gemini" | "/api/chat/anthropic" | "/api/chat/openai" => MAX_CHAT_BODY_BYTES,
+        "/api/audio/transcriptions" => 16 * 1024 * 1024,
+        _ => 4 * 1024 * 1024,
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     http: reqwest::Client,
     dns_cache: Arc<Mutex<DnsPinCache>>,
     proxy_semaphore: Arc<tokio::sync::Semaphore>,
+    inflight_body_bytes: Arc<std::sync::atomic::AtomicUsize>,
     gemini_key: String,
     access_token: String,
     rate_limit_max: usize,
+    vault_rate_limit_max: usize,
     allow_insecure_http_upstream: bool,
     #[cfg(test)]
     allow_test_loopback: bool,
@@ -617,6 +663,7 @@ struct AppState {
     allowed_hosts: Vec<String>,
     trust_proxy_hops: usize,
     rate_limiter: Arc<Mutex<RateLimiter>>,
+    vault_rate_limiter: Arc<Mutex<RateLimiter>>,
     vault_dir: PathBuf,
     vault_lock: Arc<tokio::sync::Mutex<()>>,
 }
@@ -1710,6 +1757,20 @@ async fn api_guard(
                 "Too many requests. Please wait a moment and try again.",
             );
         }
+        if path == "/api/vault" || path.starts_with("/api/vault/") {
+            let vault_allowed = state
+                .vault_rate_limiter
+                .lock()
+                .map(|mut limiter| limiter.check(ip, now, state.vault_rate_limit_max))
+                .unwrap_or(false);
+            if !vault_allowed {
+                return json_error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Too many vault sync requests. Please wait a moment and try again.",
+                );
+            }
+        }
+        let mut _body_guard: Option<InflightBodyGuard> = None;
         if is_mutating {
             if path == "/api/vault/push" {
                 if !is_octet_stream_content_type(req.headers()) {
@@ -1724,7 +1785,32 @@ async fn api_guard(
                     "Content-Type must be application/json.",
                 );
             }
+            let route_limit = route_body_limit_bytes(path);
+            let declared_len = req
+                .headers()
+                .get(axum::http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<usize>().ok());
+            if let Some(len) = declared_len {
+                if len > route_limit {
+                    return json_error(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "Request payload exceeds route size limit.",
+                    );
+                }
+            }
+            let reserve_bytes = declared_len.unwrap_or(route_limit);
+            match InflightBodyGuard::try_reserve(state.inflight_body_bytes.clone(), reserve_bytes) {
+                Some(guard) => _body_guard = Some(guard),
+                None => {
+                    return json_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "Server memory budget busy. Please retry shortly.",
+                    );
+                }
+            }
         }
+        return next.run(req).await;
     }
     next.run(req).await
 }
@@ -5276,13 +5362,17 @@ fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
     let spa_index = ServeFile::new(format!("{dist_dir}/index.html"))
         .precompressed_br()
         .precompressed_gzip();
-    let static_service = ServeDir::new(dist_dir)
-        .precompressed_br()
-        .precompressed_gzip()
-        .fallback(spa_index);
     let compression_layer = CompressionLayer::new().compress_when(
         DefaultPredicate::new().and(NotForContentType::const_new("text/event-stream")),
     );
+    let static_service = tower_http::services::ServeDir::new(dist_dir)
+        .precompressed_br()
+        .precompressed_gzip()
+        .fallback(spa_index);
+    let static_router = Router::new()
+        .nest_service("/assets", assets_service)
+        .fallback_service(static_service)
+        .layer(compression_layer);
 
     let standard_api_routes = Router::new()
         .route("/api/health", get(health))
@@ -5321,11 +5411,9 @@ fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
         )
         .route("/api", any(api_not_found))
         .route("/api/*path", any(api_not_found))
-        .nest_service("/assets", assets_service)
-        .fallback_service(static_service)
+        .fallback_service(static_router)
         .layer(middleware::from_fn(missing_static_asset_404))
         .layer(middleware::from_fn(request_timeout_guard))
-        .layer(compression_layer)
         .layer(middleware::from_fn_with_state(state.clone(), api_guard))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -5382,6 +5470,12 @@ async fn main() {
         .and_then(|s| s.parse().ok())
         .filter(|n| *n > 0)
         .unwrap_or(90);
+
+    let vault_rate_limit_max: usize = env::var("VAULT_RATE_LIMIT_PER_MIN")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_VAULT_RATE_LIMIT_MAX);
 
     let allow_insecure_http_upstream = env::var("ALLOW_INSECURE_HTTP_UPSTREAM")
         .ok()
@@ -5458,9 +5552,11 @@ async fn main() {
         http,
         dns_cache,
         proxy_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PROXY_REQUESTS)),
+        inflight_body_bytes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         gemini_key: env::var("GEMINI_API_KEY").unwrap_or_default(),
         access_token,
         rate_limit_max,
+        vault_rate_limit_max,
         allow_insecure_http_upstream,
         #[cfg(test)]
         allow_test_loopback: false,
@@ -5471,6 +5567,7 @@ async fn main() {
         allowed_hosts,
         trust_proxy_hops,
         rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+        vault_rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
         vault_dir,
         vault_lock: Arc::new(tokio::sync::Mutex::new(())),
     });
@@ -5787,9 +5884,11 @@ mod tests {
             http,
             dns_cache,
             proxy_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PROXY_REQUESTS)),
+            inflight_body_bytes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             gemini_key: String::new(),
             access_token: String::new(),
             rate_limit_max: 200,
+            vault_rate_limit_max: 30,
             allow_insecure_http_upstream,
             allow_test_loopback,
             is_prod: false,
@@ -5799,6 +5898,7 @@ mod tests {
             allowed_hosts: Vec::new(),
             trust_proxy_hops: 0,
             rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
+            vault_rate_limiter: Arc::new(Mutex::new(RateLimiter::new())),
             vault_dir: {
                 static TEST_VAULT_SEQ: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(0);
@@ -6591,5 +6691,96 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(vault_dir);
+    }
+
+    #[test]
+    fn inflight_body_guard_enforces_cap_and_releases_on_drop() {
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let g1 = InflightBodyGuard::try_reserve(counter.clone(), 40 * 1024 * 1024)
+            .expect("first 40 MiB reservation should succeed");
+        assert!(
+            InflightBodyGuard::try_reserve(counter.clone(), 30 * 1024 * 1024).is_none(),
+            "exceeding 64 MiB cap must be rejected"
+        );
+        drop(g1);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::Acquire), 0);
+        let g2 = InflightBodyGuard::try_reserve(counter.clone(), 64 * 1024 * 1024)
+            .expect("full cap should be available after drop");
+        drop(g2);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn api_json_and_vault_routes_are_not_dynamically_compressed_and_vault_limit_enforces() {
+        let mut inner = (*make_test_state(true, true)).clone();
+        inner.vault_rate_limit_max = 2;
+        let state = Arc::new(inner);
+        let app = build_app_router(state, ".");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let client = reqwest::Client::new();
+        let bp = client
+            .get(format!("http://{addr}/api/rust-blueprint"))
+            .header("accept-encoding", "br, gzip")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bp.status(), reqwest::StatusCode::OK);
+        assert!(
+            bp.headers().get(reqwest::header::CONTENT_ENCODING).is_none(),
+            "/api/* JSON responses must never be dynamically compressed"
+        );
+
+        let v1 = client
+            .get(format!("http://{addr}/api/vault/status"))
+            .send()
+            .await
+            .unwrap();
+        let v2 = client
+            .get(format!("http://{addr}/api/vault/status"))
+            .send()
+            .await
+            .unwrap();
+        let v3 = client
+            .get(format!("http://{addr}/api/vault/status"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(v1.status(), reqwest::StatusCode::OK);
+        assert_eq!(v2.status(), reqwest::StatusCode::OK);
+        assert_eq!(v3.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+
+        // General /api/health route remains unaffected
+        let h = client
+            .get(format!("http://{addr}/api/health"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(h.status(), reqwest::StatusCode::OK);
+
+        server.abort();
+    }
+
+    #[test]
+    fn resolve_client_ip_ignores_spoofed_left_xff_entries() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.2.3.4, 198.51.100.42"),
+        );
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        assert_eq!(resolve_client_ip(&headers, peer, 0), peer);
+        assert_eq!(
+            resolve_client_ip(&headers, peer, 1),
+            "198.51.100.42".parse::<IpAddr>().unwrap()
+        );
     }
 }

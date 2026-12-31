@@ -2,7 +2,7 @@ import type { CharacterCard, ChatThread, SecretEntry, ThreadSummary } from '../t
 import {
   isIdbCompressedEnvelope,
   type IdbCompressedEnvelope,
-} from '../core/stbl';
+} from '../core/stblLite';
 import {
   createPlainVaultRecord,
   isEncryptedVaultRecord,

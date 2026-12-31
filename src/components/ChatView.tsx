@@ -70,22 +70,9 @@ import type {
   UserPersona,
   UserSettings,
 } from '../types/sable';
-import {
-  speakWithBrowserTts,
-  speakWithOpenAiTts,
-  stopAllSpeech,
-  transcribeAudioBlob,
-} from '../services/audioService';
 import { getAccessToken, resolveSecretKey } from '../services/storage';
 import { resolveMacros } from '../core/macros';
 import { applyRegexRules, splitReasoning, stripHiddenTags } from '../core/prose';
-import {
-  embedCardInPng,
-  encodeCharacterStbl,
-  mergeBooksForExport,
-  toCharaCardV2Object,
-  toCharaCardV3Object,
-} from '../core/cardV2';
 import { ANTHROPIC_QUICK_MODELS, GEMINI_QUICK_MODELS } from '../core/providerUtils';
 import {
   exportThreadAsHtml,
@@ -125,12 +112,9 @@ import {
   DEFAULT_RECALL_BUDGET,
   DEFAULT_RECALL_TOP_K,
   computeDigestStorageBytes,
-  computeInt8Embedding,
-  encodeDigestVector,
-  extractSalientKeywords,
   getNextDigestRange,
-  type MemoryRecallResult,
-} from '../core/memoryRecall';
+} from '../core/recallLite';
+import type { MemoryRecallResult } from '../core/memoryRecall';
 import { workerRecallThreadMemory } from '../services/workerClient';
 import { streamBufferStore } from '../core/streamBuffer';
 import { AvatarPortrait, StackedRoomAvatars } from './AvatarPortrait';
@@ -559,6 +543,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const prevWasStreamingRef = useRef<boolean>(false);
   const lastAutoSpokenMsgIdRef = useRef<string | null>(null);
+  const stopAllSpeechRef = useRef<(() => void) | null>(null);
 
   const recallMode: MemoryRecallMode = settings.memoryRecallMode ?? 'hybrid';
   const recallTopK = settings.memoryRecallTopK ?? DEFAULT_RECALL_TOP_K;
@@ -577,16 +562,21 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   );
 
   useEffect(() => {
-    if (sidebarTab !== 'memory' || recallMode === 'off') {
+    if (recallMode === 'off') {
+      if (sidebarTab !== 'memory') return;
       setRecallPreview(null);
       return;
     }
-    const q = recallQueryDraft.trim();
-    if (!q && (thread.sceneDigests?.length ?? 0) === 0 && thread.messages.length <= 8) {
-      setRecallPreview(null);
+    const isMemoryOpen = sidebarTab === 'memory';
+    const q = isMemoryOpen ? recallQueryDraft.trim() : '';
+    const hasLongHistory = (thread.sceneDigests?.length ?? 0) > 0 || thread.messages.length > 8;
+    if (!q && !hasLongHistory) {
+      if (isMemoryOpen) setRecallPreview(null);
       return;
     }
+    if (!isMemoryOpen && isStreaming) return;
     let cancelled = false;
+    const delayMs = isMemoryOpen ? 120 : 320;
     const timer = window.setTimeout(() => {
       void workerRecallThreadMemory(thread.id, {
         mode: recallMode,
@@ -599,9 +589,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         userName: persona.name,
         charName: character.name,
       }).then((res) => {
-        if (!cancelled) setRecallPreview(res);
+        if (!cancelled && isMemoryOpen) setRecallPreview(res);
       });
-    }, 120);
+    }, delayMs);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
@@ -609,6 +599,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   }, [
     thread.id,
     sidebarTab,
+    isStreaming,
     recallMode,
     recallQueryDraft,
     recallTopK,
@@ -753,7 +744,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   // Cancel TTS and active mic recording on unmount
   useEffect(() => {
     return () => {
-      stopAllSpeech();
+      stopAllSpeechRef.current?.();
       try {
         mediaRecorderRef.current?.stop();
       } catch {
@@ -903,12 +894,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const handleToggleSpeak = useCallback(
     (msgId: string, text: string) => {
       if (speakingMsgIdRef.current === msgId) {
-        stopAllSpeech();
+        stopAllSpeechRef.current?.();
         speakingMsgIdRef.current = null;
         setSpeakingMsgId(null);
         return;
       }
-      stopAllSpeech();
+      stopAllSpeechRef.current?.();
       const cleaned = (settings.stripOocTags ? stripHiddenTags(text) : text)
         .replace(/[*_`#>]/g, ' ')
         .replace(/\s+/g, ' ')
@@ -927,38 +918,51 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           backendConfig.openaiCompat.apiKey
         );
         setSpeakingMsgId(msgId);
-        void speakWithOpenAiTts({
-          baseUrl,
-          apiKey,
-          model: settings.ttsModel || 'tts-1',
-          voice: character.ttsVoice || settings.ttsVoice || 'alloy',
-          speed: character.ttsRate ?? 1.0,
-          text: cleaned,
-          accessToken: getAccessToken(),
-          onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
-          onError: (msg) => {
+        void import('../services/audioService')
+          .then(({ speakWithOpenAiTts, stopAllSpeech }) => {
+            stopAllSpeechRef.current = stopAllSpeech;
+            return speakWithOpenAiTts({
+              baseUrl,
+              apiKey,
+              model: settings.ttsModel || 'tts-1',
+              voice: character.ttsVoice || settings.ttsVoice || 'alloy',
+              speed: character.ttsRate ?? 1.0,
+              text: cleaned,
+              accessToken: getAccessToken(),
+              onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+              onError: (msg) => {
+                setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+                onNotify(msg);
+              },
+            });
+          })
+          .catch((err) => {
             setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-            onNotify(msg);
-          },
-        }).catch((err) => {
-          setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-          onNotify(err instanceof Error ? err.message : 'OpenAI speech playback failed.');
-        });
+            onNotify(err instanceof Error ? err.message : 'OpenAI speech playback failed.');
+          });
         return;
       }
 
-      const started = speakWithBrowserTts(cleaned, {
-        voiceUri: character.voiceUri,
-        pitch: character.ttsPitch,
-        rate: character.ttsRate,
-        onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
-        onError: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
-      });
-      if (!started) {
-        onNotify('Speech synthesis is unavailable in this browser.');
-        return;
-      }
       setSpeakingMsgId(msgId);
+      void import('../services/audioService')
+        .then(({ speakWithBrowserTts, stopAllSpeech }) => {
+          stopAllSpeechRef.current = stopAllSpeech;
+          const started = speakWithBrowserTts(cleaned, {
+            voiceUri: character.voiceUri,
+            pitch: character.ttsPitch,
+            rate: character.ttsRate,
+            onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+            onError: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+          });
+          if (!started) {
+            setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+            onNotify('Speech synthesis is unavailable in this browser.');
+          }
+        })
+        .catch(() => {
+          setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+          onNotify('Speech synthesis is unavailable in this browser.');
+        });
     },
     [
       backendConfig.openaiCompat.apiKey,
@@ -1051,13 +1055,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             type: recorder.mimeType || mimeType || 'audio/webm',
           });
           setIsTranscribingMic(true);
-          void transcribeAudioBlob({
-            blob: audioBlob,
-            baseUrl,
-            apiKey,
-            model: settings.sttModel || 'whisper-1',
-            accessToken: getAccessToken(),
-          })
+          void import('../services/audioService')
+            .then(({ transcribeAudioBlob }) =>
+              transcribeAudioBlob({
+                blob: audioBlob,
+                baseUrl,
+                apiKey,
+                model: settings.sttModel || 'whisper-1',
+                accessToken: getAccessToken(),
+              })
+            )
             .then((transcript) => {
               if (!transcript) {
                 onNotify('No speech detected in recording.');
@@ -1338,40 +1345,48 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     );
   }, [character.linkedLorebookId, thread.chatLorebookIds, standaloneBooks]);
 
-  const executeExportJson = (
+  const executeExportJson = async (
     includeLinkedBooks: boolean,
     includeOverrides = true,
     version: 'v3' | 'v2' = 'v3'
   ) => {
-    const srcCard = includeOverrides ? character : baseCard;
-    const cardToExport =
-      includeLinkedBooks && linkedAndChatBooksForExport.length > 0
-        ? {
-            ...srcCard,
-            character_book: mergeBooksForExport(
-              srcCard.character_book,
-              linkedAndChatBooksForExport
-            ),
-          }
-        : srcCard;
-    const payloadObj =
-      version === 'v3' ? toCharaCardV3Object(cardToExport) : toCharaCardV2Object(cardToExport);
-    const payload = JSON.stringify(payloadObj, null, 2);
-    deferredDownload(
-      `${srcCard.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}.${version}.json`,
-      payload,
-      'application/json'
-    );
-    const verLabel = version.toUpperCase();
-    onNotify(
-      includeLinkedBooks && linkedAndChatBooksForExport.length > 0
-        ? `Exported ${srcCard.name} with linked lorebooks (${verLabel} JSON)`
-        : `Exported ${srcCard.name} as ${verLabel} JSON`
-    );
+    try {
+      const { mergeBooksForExport, toCharaCardV2Object, toCharaCardV3Object } = await import(
+        '../core/cardV2'
+      );
+      const srcCard = includeOverrides ? character : baseCard;
+      const cardToExport =
+        includeLinkedBooks && linkedAndChatBooksForExport.length > 0
+          ? {
+              ...srcCard,
+              character_book: mergeBooksForExport(
+                srcCard.character_book,
+                linkedAndChatBooksForExport
+              ),
+            }
+          : srcCard;
+      const payloadObj =
+        version === 'v3' ? toCharaCardV3Object(cardToExport) : toCharaCardV2Object(cardToExport);
+      const payload = JSON.stringify(payloadObj, null, 2);
+      deferredDownload(
+        `${srcCard.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'character'}.${version}.json`,
+        payload,
+        'application/json'
+      );
+      const verLabel = version.toUpperCase();
+      onNotify(
+        includeLinkedBooks && linkedAndChatBooksForExport.length > 0
+          ? `Exported ${srcCard.name} with linked lorebooks (${verLabel} JSON)`
+          : `Exported ${srcCard.name} as ${verLabel} JSON`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'JSON export failed');
+    }
   };
 
   const executeExportPng = async (includeLinkedBooks: boolean, includeOverrides = true) => {
     try {
+      const { embedCardInPng, mergeBooksForExport } = await import('../core/cardV2');
       const srcCard = includeOverrides ? character : baseCard;
       const cardToExport =
         includeLinkedBooks && linkedAndChatBooksForExport.length > 0
@@ -1407,6 +1422,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
   const executeExportStbl = async (includeLinkedBooks: boolean, includeOverrides = true) => {
     try {
+      const { encodeCharacterStbl, mergeBooksForExport } = await import('../core/cardV2');
       const srcCard = includeOverrides ? character : baseCard;
       const cardToExport =
         includeLinkedBooks && linkedAndChatBooksForExport.length > 0
@@ -5050,19 +5066,34 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                                   value={digest.text}
                                   onChange={(e) => {
                                     const nextText = e.target.value;
-                                    const nextKeywords = extractSalientKeywords(nextText, 6);
-                                    const nextVec = encodeDigestVector(
-                                      computeInt8Embedding(`${nextKeywords.join(' ')} ${nextText}`)
-                                    );
                                     onUpdateThread(thread.id, (t) => ({
                                       ...t,
                                       sceneDigests: (t.sceneDigests ?? []).map((d) =>
-                                        d.id === digest.id
-                                          ? { ...d, text: nextText, keywords: nextKeywords, vec: nextVec }
-                                          : d
+                                        d.id === digest.id ? { ...d, text: nextText } : d
                                       ),
                                       updatedAt: Date.now(),
                                     }));
+                                    void import('../core/memoryRecall').then(
+                                      ({
+                                        computeInt8Embedding,
+                                        encodeDigestVector,
+                                        extractSalientKeywords,
+                                      }) => {
+                                        const nextKeywords = extractSalientKeywords(nextText, 6);
+                                        const nextVec = encodeDigestVector(
+                                          computeInt8Embedding(`${nextKeywords.join(' ')} ${nextText}`)
+                                        );
+                                        onUpdateThread(thread.id, (t) => ({
+                                          ...t,
+                                          sceneDigests: (t.sceneDigests ?? []).map((d) =>
+                                            d.id === digest.id && d.text === nextText
+                                              ? { ...d, keywords: nextKeywords, vec: nextVec }
+                                              : d
+                                          ),
+                                          updatedAt: Date.now(),
+                                        }));
+                                      }
+                                    );
                                   }}
                                   className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] leading-relaxed text-[var(--text-secondary)] focus:border-[var(--accent)] focus:outline-none"
                                 />

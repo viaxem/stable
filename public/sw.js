@@ -254,7 +254,19 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(FONT_CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);
-        if (cached) return cached;
+        if (cached) {
+          const cloneForRefresh = cached.clone();
+          event.waitUntil(
+            (async () => {
+              if (putFontEpoch !== fontCacheEpoch) return;
+              await cache.delete(request);
+              if (putFontEpoch === fontCacheEpoch) {
+                await cache.put(request, cloneForRefresh);
+              }
+            })().catch(() => {})
+          );
+          return cached;
+        }
         try {
           const resp = await fetch(request);
           if (putFontEpoch === fontCacheEpoch && ((resp.ok && !isHtmlResponse(resp)) || resp.type === 'opaque')) {
@@ -412,7 +424,21 @@ self.addEventListener('fetch', (event) => {
   if (isStaticAsset) {
     event.respondWith(
       caches.match(request).then(async (cached) => {
-        if (cached) return cached;
+        if (cached) {
+          if (!PRECACHE_URL_SET.has(url.pathname)) {
+            const cloneForRefresh = cached.clone();
+            event.waitUntil(
+              caches
+                .open(CACHE_NAME)
+                .then(async (cache) => {
+                  await cache.delete(request);
+                  await cache.put(request, cloneForRefresh);
+                })
+                .catch(() => {})
+            );
+          }
+          return cached;
+        }
         try {
           const resp = await fetch(request);
           if (resp.ok && !isHtmlResponse(resp)) {

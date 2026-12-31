@@ -312,7 +312,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
           isSearchMatch ? 'ring-1 ring-[var(--accent)] bg-[var(--bg-active)]/40 px-2.5' : ''
         } ${
           !isEditing && !isLastAssistant && !isSearchMatch && !isStreamingRow
-            ? '[content-visibility:auto] [contain-intrinsic-size:auto_180px]'
+            ? '[content-visibility:auto] [contain-intrinsic-size:auto_180px] [contain:layout_style]'
             : ''
         }`}
       >

@@ -116,6 +116,7 @@ type FeatureToggleKey =
   | 'forbidExternalMedia'
   | 'cacheExternalImagesOffline'
   | 'showBrandLogo'
+  | 'hideNavLabels'
   | 'enableSwipeTabSwitch'
   | 'showExtrasScratchpad';
 
@@ -371,6 +372,12 @@ const FEATURE_GROUPS: FeatureGroupSpec[] = [
         label: 'Stable emblem in header',
         description: 'Display the minimalist horse-head logo beside the app title.',
         defaultOn: true,
+      },
+      {
+        key: 'hideNavLabels',
+        label: 'Icon-only navigation bar',
+        description: 'Hide text labels on top bar tabs while keeping tooltips and accessible labels.',
+        defaultOn: false,
       },
       {
         key: 'enableSwipeTabSwitch',

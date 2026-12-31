@@ -1,0 +1,25 @@
+{
+  "schema": "stable-module-v1",
+  "id": "affinity-tracker",
+  "name": "Affinity & Bond Tracker",
+  "version": "1.0.0",
+  "author": "Stable",
+  "category": "tracker",
+  "description": "Tracks evolving trust, tension, and rapport between {{char}} and {{user}} with subtle behavioral cues and a quick check command.",
+  "prompts": [
+    {
+      "id": "affinity-note",
+      "slot": "authorNote",
+      "content": "Reflect the evolving bond and trust between {{char}} and {{user}} naturally through body language, eye contact, hesitation, and word choice. Do not jump straight to extreme devotion or hostility without earned moments."
+    }
+  ],
+  "commands": [
+    {
+      "id": "affinity-cmd",
+      "label": "Check Bond",
+      "command": "*\\side Summarize the current trust, tension, and unspoken feeling between {{char}} and {{user}} in 3 short bullets.",
+      "autoSend": true
+    }
+  ],
+  "regexRules": []
+}

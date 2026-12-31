@@ -313,7 +313,10 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
       aria-label="Cross-device sync"
       className="border-t border-[var(--border-subtle)] pt-5"
     >
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4">
+      <div
+        data-tour-target="cross-device-sync"
+        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4"
+      >
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-3">
             <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">

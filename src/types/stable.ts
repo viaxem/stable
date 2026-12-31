@@ -696,6 +696,14 @@ export interface UserSettings {
   showSidebarButton?: boolean;
   /** Show the adaptive minimalist Stable horse logo in the main navigation chrome */
   showBrandLogo?: boolean;
+  /** Hide text labels on top navigation bar tabs (icon-only mode) */
+  hideNavLabels?: boolean;
+  /** Marks that the first-launch Horse Quickstart has been completed or skipped */
+  onboardingSeen?: boolean;
+  /** Master power toggle for Tack Room sandboxed modules (default false = 0ms bypass) */
+  tackRoomEnabled?: boolean;
+  /** Installed module IDs activated from the Tack Locker when tackRoomEnabled is true */
+  installedModuleIds?: string[];
   /** Show compact Guided Beat Bar above the chat composer */
   showGuidedBeatBar?: boolean;
   /** Show in-chat Find search button & bar */

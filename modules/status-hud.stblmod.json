@@ -1,0 +1,35 @@
+{
+  "schema": "stable-module-v1",
+  "id": "status-hud",
+  "name": "Status HUD",
+  "version": "1.0.0",
+  "author": "Stable",
+  "category": "hud",
+  "description": "Appends a compact inline status card (location, mood, condition, inventory) at the end of replies using Stable's built-in HUD renderer.",
+  "prompts": [
+    {
+      "id": "status-hud-note",
+      "slot": "authorNote",
+      "content": "At the very end of each reply, include a concise ```hud block with these 4 lines only:\nLocation: <current place>\nMood: <character emotional state>\nCondition: <physical state>\nHolding: <notable items or none>"
+    }
+  ],
+  "commands": [
+    {
+      "id": "status-hud-cmd",
+      "label": "Refresh HUD",
+      "command": "*\\guide Include an updated ```hud status card reflecting the latest turn.",
+      "autoSend": true
+    }
+  ],
+  "regexRules": [
+    {
+      "id": "status-hud-trim",
+      "name": "Clean trailing spaces before HUD",
+      "pattern": "\\n{3,}```hud",
+      "flags": "g",
+      "replacement": "\n\n```hud",
+      "placements": ["display"],
+      "enabled": true
+    }
+  ]
+}

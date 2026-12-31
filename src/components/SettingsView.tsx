@@ -11,6 +11,7 @@ import {
   EyeOff,
   HardDrive,
   Maximize2,
+  Package,
   Palette,
   RotateCcw,
   Server,
@@ -48,6 +49,7 @@ import { AvatarPortrait } from './AvatarPortrait';
 import { BetaLabel } from './BetaLabel';
 import { ProseText } from './ProseText';
 import { PWAInstallButton } from './PWAControls';
+import { StableHorseLogo } from './StableHorseLogo';
 import { SyncVaultPanel } from './SyncVaultPanel';
 import { SegmentedToggle } from './SegmentedToggle';
 import {
@@ -76,6 +78,10 @@ interface SettingsViewProps {
   onResetSettingsOnly: () => void;
   onResetWorkspace: () => void;
   onNotify: (msg: string) => void;
+  onHorseTap?: () => void;
+  onOpenTackRoom?: () => void;
+  activeModuleCount?: number;
+  cachedModuleCount?: number;
 }
 
 const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string; hint: string }> = [
@@ -120,6 +126,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetSettingsOnly,
   onResetWorkspace,
   onNotify,
+  onHorseTap,
+  onOpenTackRoom,
+  activeModuleCount = 0,
+  cachedModuleCount = 0,
 }) => {
   const [draft, setDraft] = useState<UserSettings>(() => ({
     ...settings,
@@ -468,10 +478,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] pb-3">
           <div>
-            <div className="flex items-baseline gap-2">
+            <div className="flex items-center gap-2">
               <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
                 Settings
               </h1>
+              {onHorseTap && (
+                <button
+                  type="button"
+                  data-testid="settings-horse-logo"
+                  onClick={onHorseTap}
+                  aria-label="Stable emblem"
+                  title="Stable"
+                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+                >
+                  <StableHorseLogo
+                    layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+                    className="w-5 h-5"
+                  />
+                </button>
+              )}
               <span className="font-mono text-[11px] text-[var(--text-muted)]">{APP_VERSION}</span>
             </div>
             <p className="text-[11px] text-[var(--text-muted)]">
@@ -529,29 +554,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* # Ultra Zen Mode & Extras Tab */}
-        <section aria-label="Ultra Zen and Extras toggles" className="border-t border-[var(--border-subtle)] pt-5 space-y-2.5">
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                <span>Ultra Zen Mode</span>
-                <BetaLabel title="Replaces the top bar outside chats with a draggable right-edge droplet navigator and condenses chat header actions into a skewer menu." />
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                Replaces the top bar with a draggable right-edge droplet navigator outside chats; inside chats, keeps Back, Title, and a skewer menu.
+        {/* # Tack Room & Extras Tab */}
+        <section aria-label="Tack Room and Extras" className="border-t border-[var(--border-subtle)] pt-5 space-y-2.5">
+          <div
+            data-tour-target="tack-room"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <Package className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <span>Tack Room</span>
+                  <BetaLabel title="Focused window manager for sandboxed /modules packs (Status HUD, Affinity Tracker, Slow-Burn Pacer, Scene Stamp)." />
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                  {settings.tackRoomEnabled
+                    ? `On · ${activeModuleCount} active · ${cachedModuleCount} cached in locker`
+                    : `Off · ${cachedModuleCount} cached in locker · opens module window manager`}
+                </div>
               </div>
             </div>
-            <SegmentedToggle
-              checked={Boolean(draft.ultraZenMode)}
-              onChange={(checked) => {
-                setSavePromptMsg(null);
-                setDraft((prev) => ({ ...prev, ultraZenMode: checked }));
-              }}
-              ariaLabel="Ultra Zen Mode"
-            />
+            {onOpenTackRoom && (
+              <button
+                type="button"
+                data-testid="open-tack-room-btn"
+                onClick={onOpenTackRoom}
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium transition-colors shrink-0 ${
+                  settings.tackRoomEnabled
+                    ? 'border-[var(--accent)]/60 bg-[var(--bg-active)]/60 text-[var(--accent)] hover:border-[var(--accent)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)]'
+                }`}
+              >
+                <Package className="w-3.5 h-3.5" />
+                <span>Open Window</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+          <div
+            data-tour-target="extras-tab"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+          >
             <div className="flex items-start gap-2.5 min-w-0">
               <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
               <div className="min-w-0">
@@ -560,7 +603,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <BetaLabel title="Experimental optional chatbox, sidebar, reading, formatting, regex, and Scratchpad features." />
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                  Reveals the Extras tab for optional chatbox, sidebar, reading, formatting, media, gesture, and workspace toggles, plus custom *\ commands, Regex Rules, and Scratchpad.
+                  Reveals the Extras tab for optional chatbox, sidebar, icon-only top bar, formatting, media, gesture, and workspace toggles, plus custom *\ commands, Regex Rules, and Scratchpad.
                 </div>
               </div>
             </div>
@@ -582,7 +625,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h2>
 
           {/* Theme */}
-          <div className="stable-settings-card rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div
+            data-tour-target="customize-layout"
+            className="stable-settings-card rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex items-center gap-1 shrink-0">
                 {appearanceSwatches.map((hex, i) => (
@@ -610,11 +656,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               data-testid="open-customize-btn"
               onClick={() => setThemeModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors shrink-0"
             >
               <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
               Customize...
             </button>
+          </div>
+
+          {/* Ultra Zen Mode (moved under Customize since it reshapes appearance) */}
+          <div
+            data-tour-target="ultra-zen"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                <span>Ultra Zen Mode</span>
+                <BetaLabel title="Replaces the top bar outside chats with a draggable right-edge droplet navigator and condenses chat header actions into a skewer menu." />
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                Replaces the top bar with a draggable right-edge droplet navigator outside chats; inside chats, keeps Back, Title, and a skewer menu.
+              </div>
+            </div>
+            <SegmentedToggle
+              checked={Boolean(draft.ultraZenMode)}
+              onChange={(checked) => {
+                setSavePromptMsg(null);
+                setDraft((prev) => ({ ...prev, ultraZenMode: checked }));
+              }}
+              ariaLabel="Ultra Zen Mode"
+            />
           </div>
 
           {/* Avatars */}

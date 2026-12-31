@@ -533,6 +533,10 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   bubbleToolsMode: 'default',
   showSidebarButton: true,
   showBrandLogo: true,
+  hideNavLabels: false,
+  onboardingSeen: false,
+  tackRoomEnabled: false,
+  installedModuleIds: [],
   showGuidedBeatBar: false,
   showFindButton: true,
   showOocButton: true,
@@ -1662,6 +1666,19 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         bubbleToolsMode: rawSettings.bubbleToolsMode === 'gestures' ? 'gestures' : 'default',
         showSidebarButton: rawSettings.showSidebarButton !== false,
         showBrandLogo: rawSettings.showBrandLogo !== false,
+        hideNavLabels: rawSettings.hideNavLabels === true,
+        onboardingSeen: rawSettings.onboardingSeen === true,
+        tackRoomEnabled: rawSettings.tackRoomEnabled === true,
+        installedModuleIds: Array.isArray(rawSettings.installedModuleIds)
+          ? Array.from(
+              new Set(
+                rawSettings.installedModuleIds.filter(
+                  (id): id is string =>
+                    typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{1,63}$/.test(id)
+                )
+              )
+            ).slice(0, 64)
+          : [],
         showGuidedBeatBar: rawSettings.showGuidedBeatBar === true,
         showFindButton: rawSettings.showFindButton !== false,
         showOocButton: rawSettings.showOocButton !== false,

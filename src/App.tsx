@@ -66,6 +66,7 @@ import { buildCustomFontsCss } from './core/fonts';
 import { getCharacterDisplayTitle, resolveEffectiveCharacter } from './core/characters';
 import { FALLBACK_PERSONA } from './core/personas';
 import {
+  DEFAULT_ANTHROPIC_CONFIG,
   DEFAULT_BACKEND_CONFIG,
   DEFAULT_PRESETS,
   DEFAULT_PROMPT_MANAGER,
@@ -156,6 +157,10 @@ import { executeSlashPipeline, parseSlashPipeline } from './core/slashCommands';
 import { findMatchingCssPresetMeta } from './core/cssPresetMeta';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
+import { TackRoomModal } from './components/TackRoomModal';
+import { HorseQuickstartModal, HorseSpotlightTour } from './components/HorseGuideModal';
+import { composeActiveModuleHooks, type CachedTackModule } from './core/tackModules';
+import { loadTackLocker } from './services/tackLocker';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
@@ -233,6 +238,14 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('characters');
   const [chatOpen, setChatOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [tackRoomOpen, setTackRoomOpen] = useState(false);
+  const [tackModules, setTackModules] = useState<CachedTackModule[]>(() => loadTackLocker());
+  const tackModulesRef = useRef<CachedTackModule[]>(tackModules);
+  tackModulesRef.current = tackModules;
+  const [quickstartOpen, setQuickstartOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const horseTapTimesRef = useRef<number[]>([]);
+  const autoOnboardingCheckedRef = useRef(false);
   const [editorModal, setEditorModal] = useState<
     null | { mode: 'create' } | { mode: 'edit'; card: CharacterCard }
   >(null);
@@ -1052,6 +1065,28 @@ export default function App() {
     [activeModelKey, calibrationVersion]
   );
 
+  const composedHooks = useMemo(
+    () =>
+      composeActiveModuleHooks({
+        settings: store.settings,
+        preset: activePreset,
+        cachedModules: tackModules,
+      }),
+    [store.settings, activePreset, tackModules]
+  );
+
+  const effectiveChatSettings = useMemo(
+    () =>
+      composedHooks.activeCount > 0
+        ? {
+            ...store.settings,
+            regexRules: composedHooks.regexRules,
+            quickReplies: composedHooks.quickReplies,
+          }
+        : store.settings,
+    [store.settings, composedHooks]
+  );
+
   const promptBuildParams = useMemo(() => {
     if (!effectiveActiveCharacter || (!chatOpen && activeTab !== 'lorebooks')) return null;
     const previousCacheMetrics =
@@ -1061,7 +1096,7 @@ export default function App() {
     return {
       character: effectiveActiveCharacter,
       persona: activeChatPersona,
-      preset: activePreset,
+      preset: composedHooks.preset,
       globalBook: activeResolvedLore.globalBook,
       extraBooks: activeStandaloneBooks,
       includeCharacterBook: activeResolvedLore.includeCharacterBook,
@@ -1070,7 +1105,7 @@ export default function App() {
       reasoning: store.backendConfig.reasoning,
       promptManager: store.backendConfig.promptManager,
       contextTemplate: store.backendConfig.contextTemplate,
-      regexRules: store.settings.regexRules,
+      regexRules: composedHooks.regexRules,
       authorNoteOverride: threadForInspector?.authorNoteOverride,
       memorySummary: threadForInspector?.memorySummary,
       stateTracker: threadForInspector?.stateTracker,
@@ -1113,7 +1148,8 @@ export default function App() {
     store.backendConfig.reasoning,
     store.backendConfig.promptManager,
     store.backendConfig.contextTemplate,
-    store.settings.regexRules,
+    composedHooks.preset,
+    composedHooks.regexRules,
     store.settings.preferCharPrompt,
     store.settings.preferCharInstructions,
     store.settings.stripSpeakerPrefix,
@@ -1735,10 +1771,15 @@ export default function App() {
     }
 
     const prevCalibrationFactor = getModelCalibrationMultiplier(activeModelName);
+    const liveHooks = composeActiveModuleHooks({
+      settings: currentStore.settings,
+      preset: currentPreset,
+      cachedModules: tackModulesRef.current,
+    });
     const assembled = assemblePrompt({
       character: primaryChar,
       persona: personaForThread,
-      preset: currentPreset,
+      preset: liveHooks.preset,
       globalBook: targetLore.globalBook,
       extraBooks: targetLore.extraBooks,
       includeCharacterBook: targetLore.includeCharacterBook,
@@ -1747,7 +1788,7 @@ export default function App() {
       reasoning: effectiveBackend.reasoning,
       promptManager: effectiveBackend.promptManager,
       contextTemplate: effectiveBackend.contextTemplate,
-      regexRules: currentStore.settings.regexRules,
+      regexRules: liveHooks.regexRules,
       authorNoteOverride: threadObj?.authorNoteOverride,
       memorySummary: threadObj?.memorySummary,
       stateTracker: threadObj?.stateTracker,
@@ -1791,13 +1832,18 @@ export default function App() {
       if (settled) return;
       settled = true;
       const latestSettings = latestStoreRef.current.settings;
+      const settleHooks = composeActiveModuleHooks({
+        settings: latestSettings,
+        preset: currentPreset,
+        cachedModules: tackModulesRef.current,
+      });
       const outcome = resolveGenerationOutcome({
         reason,
         accumulated,
         accumulatedReasoning,
         stripSpeakerPrefix: latestSettings.stripSpeakerPrefix !== false,
         speakerAliases,
-        regexRules: latestSettings.regexRules,
+        regexRules: settleHooks.regexRules,
         startedAt,
         firstTokenAt,
         finishedAt: performance.now(),
@@ -1961,8 +2007,13 @@ export default function App() {
     attachments?: MessageAttachment[]
   ) => {
     const currentStore = latestStoreRef.current;
+    const inputHooks = composeActiveModuleHooks({
+      settings: currentStore.settings,
+      preset: activePreset,
+      cachedModules: tackModulesRef.current,
+    });
     const cleanedInput = trimmed
-      ? applyRegexRules(trimmed, currentStore.settings.regexRules, 'user_input')
+      ? applyRegexRules(trimmed, inputHooks.regexRules, 'user_input')
       : '';
     const userMsg = createMessage('user', cleanedInput);
     if (attachments && attachments.length > 0) {
@@ -3629,6 +3680,47 @@ export default function App() {
     }
   };
 
+  const isWorkspaceConfigured = useCallback((s: SableStoreState): boolean => {
+    const hasKey = Boolean(
+      s.secrets.length > 0 ||
+        s.backendConfig.geminiSecretId?.trim() ||
+        s.backendConfig.openaiCompat.apiKey?.trim() ||
+        s.backendConfig.openaiCompat.secretId?.trim() ||
+        s.backendConfig.llamaCpp.secretId?.trim() ||
+        s.backendConfig.anthropic?.apiKey?.trim() ||
+        s.backendConfig.anthropic?.secretId?.trim()
+    );
+    const hasRealChat = s.threads.some((t) => (t.messageCount ?? t.messages.length) > 1);
+    return Boolean(hasKey || hasRealChat || s.settings.onboardingSeen);
+  }, []);
+
+  useEffect(() => {
+    if (!idbReady || autoOnboardingCheckedRef.current) return;
+    autoOnboardingCheckedRef.current = true;
+    const current = latestStoreRef.current;
+    if (!isWorkspaceConfigured(current)) {
+      setQuickstartOpen(true);
+    }
+  }, [idbReady, isWorkspaceConfigured]);
+
+  const handleHorseTap = useCallback(() => {
+    const now = Date.now();
+    const recent = horseTapTimesRef.current.filter((ts) => now - ts < 2500);
+    recent.push(now);
+    horseTapTimesRef.current = recent;
+    if (recent.length >= 5) {
+      horseTapTimesRef.current = [];
+      const current = latestStoreRef.current;
+      if (isWorkspaceConfigured(current)) {
+        setChatOpen(false);
+        setActiveTab('settings');
+        setTourOpen(true);
+      } else {
+        setQuickstartOpen(true);
+      }
+    }
+  }, [isWorkspaceConfigured]);
+
   if (!idbReady) {
     return (
       <div className="h-dvh w-full flex flex-col items-center justify-center gap-2 bg-[var(--bg-app)] text-[var(--text-primary)]">
@@ -3644,6 +3736,7 @@ export default function App() {
   const showUltraZenBlob = isUltraZen && !inActiveChatView;
   const hideTopHeader = effectiveZenMode || isUltraZen;
   const showBrandLogo = store.settings.showBrandLogo !== false;
+  const hideNavLabels = Boolean(store.settings.hideNavLabels);
 
   const handleStepTab = (delta: -1 | 1) => {
     const tabIds = tabs.map((t) => t.id);
@@ -3672,7 +3765,11 @@ export default function App() {
         {showBrandLogo && (
           <button
             type="button"
-            onClick={() => setActiveTab('characters')}
+            data-testid="header-horse-logo"
+            onClick={() => {
+              handleHorseTap();
+              setActiveTab('characters');
+            }}
             aria-label="Stable"
             title="Stable"
             className="stable-brand inline-flex items-center justify-center rounded-lg p-1 text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap shrink-0"
@@ -3686,11 +3783,13 @@ export default function App() {
 
         {/* Single Compact Top Navigation */}
         <nav
+          data-tour-target="nav-bar"
           aria-label="Primary workspace tabs"
           className="stable-nav flex-1 min-w-0 flex items-center md:justify-center gap-0.5 sm:gap-1 overflow-x-auto"
         >
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
+            const iconOnly = Boolean(tab.iconOnly || hideNavLabels);
             const activeStyle = tab.monochrome
               ? 'stable-nav-tab-active bg-[var(--bg-hover)] text-[var(--text-primary)] border-b-2 border-[var(--text-primary)]'
               : 'stable-nav-tab-active bg-[var(--bg-active)] text-[var(--text-primary)] border-b-2 border-[var(--accent)]';
@@ -3703,17 +3802,17 @@ export default function App() {
                 type="button"
                 data-testid={tab.iconOnly ? 'tab-extras-icon' : `tab-${tab.id}`}
                 onClick={() => handleTabSelect(tab.id)}
-                aria-label={tab.iconOnly ? tab.label : undefined}
-                title={tab.iconOnly ? tab.label : undefined}
+                aria-label={iconOnly ? tab.label : undefined}
+                title={iconOnly ? tab.label : undefined}
                 aria-current={isActive ? 'page' : undefined}
                 className={`stable-nav-tab inline-flex items-center justify-center gap-1.5 ${
-                  tab.iconOnly ? 'px-2.5 min-w-[40px]' : 'px-2.5 sm:px-3'
+                  iconOnly ? 'px-2.5 min-w-[40px]' : 'px-2.5 sm:px-3'
                 } h-11 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive ? activeStyle : idleStyle
                 }`}
               >
                 {tab.icon}
-                {!tab.iconOnly && <span>{tab.label}</span>}
+                {!iconOnly && <span>{tab.label}</span>}
               </button>
             );
           })}
@@ -3946,7 +4045,7 @@ export default function App() {
                 presets={store.presets}
                 backendConfig={store.backendConfig}
                 secrets={store.secrets}
-                settings={store.settings}
+                settings={effectiveChatSettings}
                 assembledPrompt={assembledPrompt}
                 onSelectPreset={handleChatSelectPreset}
                 onUpdateBackendConfig={handleChatUpdateBackendConfig}
@@ -4266,11 +4365,105 @@ export default function App() {
               onResetSettingsOnly={handleResetSettingsOnly}
               onResetWorkspace={handleResetWorkspace}
               onNotify={notify}
+              onHorseTap={handleHorseTap}
+              onOpenTackRoom={() => setTackRoomOpen(true)}
+              activeModuleCount={composedHooks.activeCount}
+              cachedModuleCount={tackModules.length}
             />
           </Suspense>
           </ErrorBoundary>
         )}
       </div>
+
+      <TackRoomModal
+        open={tackRoomOpen}
+        settings={store.settings}
+        modules={tackModules}
+        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+        layoutPreviewKind={activeLayoutPreset?.previewKind}
+        onClose={() => setTackRoomOpen(false)}
+        onUpdateSettings={handleUpdateSettingsPatch}
+        onUpdateModules={setTackModules}
+        onNotify={notify}
+      />
+
+      <HorseQuickstartModal
+        open={quickstartOpen}
+        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+        config={store.backendConfig}
+        persona={activeChatPersona}
+        onSaveProvider={({ backend, apiKey, baseUrl }) => {
+          let secretId: string | undefined;
+          if (apiKey) {
+            const label =
+              backend === 'gemini'
+                ? 'Gemini Quickstart'
+                : backend === 'anthropic'
+                  ? 'Anthropic Quickstart'
+                  : backend === 'llamacpp'
+                    ? 'llama.cpp Quickstart'
+                    : 'OpenAI-compat Quickstart';
+            secretId = handleAddSecret(label, apiKey);
+          }
+          setStore((prev) => {
+            const nextCfg = { ...prev.backendConfig, activeBackend: backend };
+            if (backend === 'gemini') {
+              if (secretId) nextCfg.geminiSecretId = secretId;
+            } else if (backend === 'anthropic') {
+              nextCfg.anthropic = {
+                ...DEFAULT_ANTHROPIC_CONFIG,
+                ...nextCfg.anthropic,
+                ...(secretId ? { secretId } : {}),
+              };
+            } else if (backend === 'llamacpp') {
+              nextCfg.llamaCpp = {
+                ...nextCfg.llamaCpp,
+                ...(baseUrl ? { baseUrl } : {}),
+                ...(secretId ? { secretId } : {}),
+              };
+            } else {
+              nextCfg.openaiCompat = {
+                ...nextCfg.openaiCompat,
+                ...(baseUrl ? { baseUrl } : {}),
+                ...(secretId ? { secretId } : {}),
+              };
+            }
+            return { ...prev, backendConfig: nextCfg };
+          });
+        }}
+        onSavePersona={({ name, description }) => {
+          setStore((prev) => {
+            const targetId = prev.activePersonaId || prev.personas[0]?.id;
+            if (!targetId) return prev;
+            return {
+              ...prev,
+              personas: prev.personas.map((p) =>
+                p.id === targetId ? { ...p, name, description, updatedAt: Date.now() } : p
+              ),
+            };
+          });
+        }}
+        onFinishToTour={() => {
+          handleUpdateSettingsPatch({ onboardingSeen: true });
+          setQuickstartOpen(false);
+          setChatOpen(false);
+          setActiveTab('settings');
+          window.setTimeout(() => setTourOpen(true), 120);
+        }}
+        onSkip={() => {
+          handleUpdateSettingsPatch({ onboardingSeen: true });
+          setQuickstartOpen(false);
+        }}
+      />
+
+      <HorseSpotlightTour
+        open={tourOpen}
+        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+        onClose={() => {
+          handleUpdateSettingsPatch({ onboardingSeen: true });
+          setTourOpen(false);
+        }}
+      />
 
       {showUltraZenBlob && (
         <UltraZenBlobNav

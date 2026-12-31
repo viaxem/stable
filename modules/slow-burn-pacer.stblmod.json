@@ -1,0 +1,25 @@
+{
+  "schema": "stable-module-v1",
+  "id": "slow-burn-pacer",
+  "name": "Slow-Burn Beat Pacer",
+  "version": "1.0.0",
+  "author": "Stable",
+  "category": "pacing",
+  "description": "Keeps scenes grounded and unhurried—lingering on subtext, sensory detail, and natural back-and-forth instead of rushing plot beats.",
+  "prompts": [
+    {
+      "id": "slow-burn-pre",
+      "slot": "preHistory",
+      "content": "Pacing directive: Advance the scene one natural beat at a time. Leave room for {{user}} to react and speak. Favor subtext, small pauses, and concrete sensory details over rapid time skips or dramatic monologues."
+    }
+  ],
+  "commands": [
+    {
+      "id": "slow-burn-cmd",
+      "label": "Hold Beat",
+      "command": "*\\guide Slow the pacing slightly; linger on atmosphere and subtext instead of resolving the moment.",
+      "autoSend": true
+    }
+  ],
+  "regexRules": []
+}

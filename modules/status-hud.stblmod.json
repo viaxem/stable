@@ -5,7 +5,8 @@
   "version": "1.0.0",
   "author": "Stable",
   "category": "hud",
-  "description": "Appends a compact inline status card (location, mood, condition, inventory) at the end of replies using Stable's built-in HUD renderer.",
+  "widget": "status-hud",
+  "description": "Appends a compact inline status card (location, mood, condition, inventory) at the end of replies and unlocks the interactive Status HUD UI inside chat.",
   "prompts": [
     {
       "id": "status-hud-note",

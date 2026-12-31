@@ -21,6 +21,7 @@ import type {
   UserPersona,
   UserSettings,
 } from '../types/sable';
+import { sanitizeStatusHudData } from '../core/statusHud';
 import {
   DEFAULT_BACKEND_CONFIG,
   DEFAULT_CHARACTERS,
@@ -1341,6 +1342,7 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
             ...(Array.isArray(t.sceneDigests)
               ? { sceneDigests: sanitizeSceneDigests(t.sceneDigests) }
               : {}),
+            ...(t.hudState ? { hudState: sanitizeStatusHudData(t.hudState) } : {}),
           }))
       : buildInitialThreads(characters, personas[0]?.id ?? '');
 

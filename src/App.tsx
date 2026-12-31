@@ -160,7 +160,8 @@ import { UltraZenBlobNav } from './components/UltraZenBlobNav';
 import { TackRoomModal } from './components/TackRoomModal';
 import { HorseQuickstartModal, HorseSpotlightTour } from './components/HorseGuideModal';
 import { composeActiveModuleHooks, type CachedTackModule } from './core/tackModules';
-import { loadTackLocker } from './services/tackLocker';
+import { extractLatestHudBlock, parseHudFields } from './core/statusHud';
+import { loadTackLocker, scanBackendModules } from './services/tackLocker';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
@@ -1071,8 +1072,9 @@ export default function App() {
         settings: store.settings,
         preset: activePreset,
         cachedModules: tackModules,
+        hudState: threadForInspector?.hudState,
       }),
-    [store.settings, activePreset, tackModules]
+    [store.settings, activePreset, tackModules, threadForInspector?.hudState]
   );
 
   const effectiveChatSettings = useMemo(
@@ -1775,6 +1777,7 @@ export default function App() {
       settings: currentStore.settings,
       preset: currentPreset,
       cachedModules: tackModulesRef.current,
+      hudState: threadObj?.hudState,
     });
     const assembled = assemblePrompt({
       character: primaryChar,
@@ -1864,6 +1867,23 @@ export default function App() {
           }
           next = updateActiveSwipeText(next, targetAssistantMsgId, outcome.text, false);
           next = updateActiveSwipeStats(next, targetAssistantMsgId, outcome.stats);
+          if (settleHooks.statusHudActive) {
+            const rawHud = extractLatestHudBlock(outcome.text);
+            if (rawHud) {
+              const parsedFields = parseHudFields(rawHud);
+              if (parsedFields.length > 0) {
+                next = {
+                  ...next,
+                  hudState: {
+                    fields: parsedFields,
+                    pinnedBar: next.hudState?.pinnedBar ?? true,
+                    updatedAt: Date.now(),
+                    sourceMessageId: targetAssistantMsgId,
+                  },
+                };
+              }
+            }
+          }
           return next;
         });
       }
@@ -3701,6 +3721,11 @@ export default function App() {
     if (!isWorkspaceConfigured(current)) {
       setQuickstartOpen(true);
     }
+    void scanBackendModules(tackModulesRef.current).then((result) => {
+      if (result.backendAvailable) {
+        setTackModules(result.modules);
+      }
+    });
   }, [idbReady, isWorkspaceConfigured]);
 
   const handleHorseTap = useCallback(() => {
@@ -4115,6 +4140,7 @@ export default function App() {
                 zenMode={effectiveZenMode}
                 ultraZenMode={isUltraZen}
                 onSetZenMode={setZenMode}
+                statusHudActive={composedHooks.statusHudActive}
                 onNotify={notify}
               />
             </Suspense>

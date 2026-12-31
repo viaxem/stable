@@ -3,11 +3,13 @@ import type {
   RegexPlacement,
   RegexRule,
   SamplingPreset,
+  StatusHudData,
   UserSettings,
 } from '../types/stable';
 import type { CustomCssPresetPreviewKind } from './cssPresetMeta';
 import { isSafeRegexPattern } from './prose';
 import { stripPrototypeKeys } from './coreUtils';
+import { formatHudPromptContext } from './statusHud';
 
 export const TACK_MODULE_SCHEMA = 'stable-module-v1' as const;
 export const TACK_MODULE_MAX_BYTES = 256 * 1024;
@@ -17,6 +19,10 @@ export const TACK_MODULE_MAX_REGEX = 24;
 export const TACK_MODULE_MAX_TEXT_LEN = 8000;
 
 export type TackModulePromptSlot = 'preHistory' | 'systemPrompt' | 'authorNote' | 'postHistory';
+
+export type TackModuleWidgetKind = 'status-hud';
+
+const VALID_WIDGETS = new Set<TackModuleWidgetKind>(['status-hud']);
 
 export interface TackModulePromptHook {
   id: string;
@@ -31,10 +37,15 @@ export interface TackModuleManifest {
   version: string;
   author?: string;
   category?: string;
+  widget?: TackModuleWidgetKind;
   description: string;
   prompts: TackModulePromptHook[];
   commands: QuickReplyItem[];
   regexRules: RegexRule[];
+}
+
+export function isOfficialStableModule(manifest: Pick<TackModuleManifest, 'author'>): boolean {
+  return (manifest.author ?? '').trim().toLowerCase() === 'stable';
 }
 
 export type TackModuleSource = 'builtin' | 'disk' | 'imported';
@@ -98,6 +109,10 @@ export function validateTackModule(raw: unknown): TackModuleValidationResult {
   const version = clampString(obj.version || '1.0.0', 24).trim() || '1.0.0';
   const author = clampString(obj.author, 60).trim() || undefined;
   const category = clampString(obj.category, 32).trim() || undefined;
+  const rawWidget = typeof obj.widget === 'string' ? obj.widget.trim() : '';
+  const widget = VALID_WIDGETS.has(rawWidget as TackModuleWidgetKind)
+    ? (rawWidget as TackModuleWidgetKind)
+    : undefined;
   const description = clampString(obj.description, 400).trim();
 
   const prompts: TackModulePromptHook[] = [];
@@ -225,6 +240,7 @@ export function validateTackModule(raw: unknown): TackModuleValidationResult {
       version,
       ...(author ? { author } : {}),
       ...(category ? { category } : {}),
+      ...(widget ? { widget } : {}),
       description,
       prompts,
       commands,
@@ -244,8 +260,9 @@ export const BUNDLED_STARTER_MODULES: readonly TackModuleManifest[] = [
     version: '1.0.0',
     author: 'Stable',
     category: 'hud',
+    widget: 'status-hud',
     description:
-      "Appends a compact inline status card (location, mood, condition, inventory) at the end of replies using Stable's built-in HUD renderer.",
+      "Appends a compact inline status card (location, mood, condition, inventory) at the end of replies and unlocks the interactive Status HUD UI inside chat.",
     prompts: [
       {
         id: 'status-hud-note',
@@ -380,6 +397,7 @@ export interface ComposedModuleHooks {
   regexRules: RegexRule[] | undefined;
   quickReplies: QuickReplyItem[] | undefined;
   activeCount: number;
+  statusHudActive: boolean;
 }
 
 /**
@@ -391,8 +409,9 @@ export function composeActiveModuleHooks(params: {
   settings: Pick<UserSettings, 'tackRoomEnabled' | 'installedModuleIds' | 'regexRules' | 'quickReplies'>;
   preset: SamplingPreset;
   cachedModules: readonly CachedTackModule[];
+  hudState?: StatusHudData;
 }): ComposedModuleHooks {
-  const { settings, preset, cachedModules } = params;
+  const { settings, preset, cachedModules, hudState } = params;
   if (
     !settings.tackRoomEnabled ||
     !settings.installedModuleIds ||
@@ -404,6 +423,7 @@ export function composeActiveModuleHooks(params: {
       regexRules: settings.regexRules,
       quickReplies: settings.quickReplies,
       activeCount: 0,
+      statusHudActive: false,
     };
   }
 
@@ -415,6 +435,7 @@ export function composeActiveModuleHooks(params: {
       regexRules: settings.regexRules,
       quickReplies: settings.quickReplies,
       activeCount: 0,
+      statusHudActive: false,
     };
   }
 
@@ -424,9 +445,13 @@ export function composeActiveModuleHooks(params: {
   const postParts: string[] = [];
   const extraRegex: RegexRule[] = [];
   const extraCommands: QuickReplyItem[] = [];
+  let statusHudActive = false;
 
   for (const entry of active) {
     const m = entry.manifest;
+    if (m.widget === 'status-hud' || m.id === 'status-hud') {
+      statusHudActive = true;
+    }
     for (const hook of m.prompts) {
       if (hook.slot === 'preHistory') preParts.push(hook.content);
       else if (hook.slot === 'systemPrompt') sysParts.push(hook.content);
@@ -435,6 +460,11 @@ export function composeActiveModuleHooks(params: {
     }
     for (const rx of m.regexRules) extraRegex.push(rx);
     for (const cmd of m.commands) extraCommands.push(cmd);
+  }
+
+  if (statusHudActive && hudState && hudState.fields.length > 0) {
+    const hudBlock = formatHudPromptContext(hudState);
+    if (hudBlock) noteParts.push(hudBlock);
   }
 
   const appendBlock = (base: string | undefined, parts: string[]): string | undefined => {
@@ -470,6 +500,7 @@ export function composeActiveModuleHooks(params: {
     regexRules: nextRegexRules,
     quickReplies: nextQuickReplies,
     activeCount: active.length,
+    statusHudActive,
   };
 }
 
@@ -581,6 +612,9 @@ export function getTackFxLabel(fx: TackRoomFxKind): string {
 
 export function summarizeModuleHooks(manifest: TackModuleManifest): string {
   const parts: string[] = [`v${manifest.version}`];
+  if (manifest.widget) {
+    parts.push('Interactive UI');
+  }
   if (manifest.prompts.length > 0) {
     parts.push(`${manifest.prompts.length} prompt${manifest.prompts.length === 1 ? '' : 's'}`);
   }

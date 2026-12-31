@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowLeft,
   Bookmark,
@@ -162,6 +163,7 @@ import {
   CompareSwipesModal,
   ManageChatsModal,
 } from './chat/ChatModals';
+import { StatusHudPinnedBar, StatusHudSheet } from './StatusHudSheet';
 
 const ChatTreeCanvas = lazy(() =>
   import('./ChatTreeCanvas').then((m) => ({ default: m.ChatTreeCanvas }))
@@ -280,6 +282,7 @@ interface ChatViewProps {
   zenMode?: boolean;
   ultraZenMode?: boolean;
   onSetZenMode?: (next: boolean) => void;
+  statusHudActive?: boolean;
 }
 
 
@@ -366,6 +369,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   zenMode: controlledZenMode,
   ultraZenMode = false,
   onSetZenMode,
+  statusHudActive = false,
 }) => {
   type SidebarExpandedField =
     | null
@@ -415,6 +419,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [expandedRoomMemberId, setExpandedRoomMemberId] = useState<string | null>(null);
   const [cardGalleryOpen, setCardGalleryOpen] = useState(false);
   const [scratchpadOpen, setScratchpadOpen] = useState(false);
+  const [statusHudOpen, setStatusHudOpen] = useState(false);
   const [headerSkewerOpen, setHeaderSkewerOpen] = useState(false);
   const headerSkewerRef = useRef<HTMLDivElement>(null);
   const [exportCardMenuOpen, setExportCardMenuOpen] = useState(false);
@@ -2133,6 +2138,14 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
         )}
 
+        {!zenMode && !ultraZenMode && statusHudActive && (
+          <StatusHudPinnedBar
+            hudState={thread.hudState}
+            messages={thread.messages}
+            onOpenSheet={() => setStatusHudOpen(true)}
+          />
+        )}
+
         {/* In-Chat Search Bar */}
         {!zenMode && settings.showFindButton !== false && searchBarOpen && (
           <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5 py-1.5">
@@ -2811,6 +2824,29 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
                       <span>Scratchpad</span>
                     </button>
+
+                    {statusHudActive && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="menu-status-hud"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setStatusHudOpen(true);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <Activity className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Status HUD</span>
+                        </span>
+                        {(thread.hudState?.fields.length ?? 0) > 0 && (
+                          <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                            {thread.hudState?.fields.length}
+                          </span>
+                        )}
+                      </button>
+                    )}
 
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
 
@@ -5415,6 +5451,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           </div>
         </div>
       )}
+      <StatusHudSheet
+        open={statusHudOpen && statusHudActive}
+        characterName={character.name}
+        hudState={thread.hudState}
+        messages={thread.messages}
+        isStreaming={isStreaming}
+        onClose={() => setStatusHudOpen(false)}
+        onUpdateHudState={(nextHud) =>
+          onUpdateThread(thread.id, (t) => ({
+            ...t,
+            hudState: nextHud,
+            updatedAt: Date.now(),
+          }))
+        }
+        onRequestRefreshHud={() =>
+          onSendMessage('*\\guide Include an updated ```hud status card reflecting the latest turn.')
+        }
+        onNotify={onNotify}
+      />
     </div>
   );
 });

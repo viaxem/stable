@@ -8,12 +8,24 @@ import {
   composeActiveModuleHooks,
   getLayoutTackFxKind,
   getTackFxLabel,
+  isOfficialStableModule,
   mergeModuleCatalogs,
   summarizeModuleHooks,
   validateTackModule,
   type CachedTackModule,
 } from './tackModules';
-import type { QuickReplyItem, RegexRule, SamplingPreset } from '../types/stable';
+import {
+  extractLatestHudBlock,
+  findLatestHudInMessages,
+  formatHudPromptContext,
+  formatInventoryList,
+  parseHudFields,
+  parseHudMeter,
+  parseInventoryList,
+  sanitizeStatusHudData,
+  stepHudMeter,
+} from './statusHud';
+import type { ChatMessage, QuickReplyItem, RegexRule, SamplingPreset } from '../types/stable';
 
 const BASE_PRESET: SamplingPreset = {
   id: 'test-preset',
@@ -312,6 +324,119 @@ describe('mergeModuleCatalogs and layout FX mapping', () => {
     assert.equal(getLayoutTackFxKind('velvet-stage'), 'velvet');
     assert.equal(getLayoutTackFxKind('studio-classic'), 'lantern');
     assert.ok(getTackFxLabel('scanline').length > 0);
-    assert.ok(summarizeModuleHooks(BUNDLED_STARTER_MODULES[0]).includes('v1.0.0'));
+    assert.ok(summarizeModuleHooks(BUNDLED_STARTER_MODULES[0]).includes('Interactive UI'));
+  });
+
+  it('classifies author "Stable" separately from custom module authors', () => {
+    assert.equal(isOfficialStableModule({ author: 'Stable' }), true);
+    assert.equal(isOfficialStableModule({ author: ' stable ' }), true);
+    assert.equal(isOfficialStableModule({ author: 'Kael' }), false);
+    assert.equal(isOfficialStableModule({}), false);
+  });
+});
+
+describe('Status HUD engine & Tack Room UI sync', () => {
+  it('extracts and parses the newest HUD block and ignores non-HUD code fences', () => {
+    const text = [
+      'Earlier text',
+      '```js',
+      'Location: fake',
+      '```',
+      '```hud',
+      'Location: Harbor Pier',
+      'Mood: Watchful',
+      'HP: 80/100',
+      'Holding: Brass Key, Lantern',
+      '```',
+    ].join('\n');
+
+    const raw = extractLatestHudBlock(text);
+    assert.ok(raw);
+    const fields = parseHudFields(raw);
+    assert.equal(fields.length, 4);
+    assert.equal(fields[0].key, 'Location');
+    assert.equal(fields[0].value, 'Harbor Pier');
+    assert.equal(fields[2].key, 'HP');
+    assert.equal(fields[2].value, '80/100');
+  });
+
+  it('parses and steps numeric gauges and inventory chip lists cleanly', () => {
+    const frac = parseHudMeter('80/100');
+    assert.ok(frac && frac.kind === 'fraction' && frac.pct === 80);
+    assert.equal(stepHudMeter('80/100', -15), '65/100');
+    assert.equal(stepHudMeter('80/100', 50), '100/100');
+    assert.equal(stepHudMeter('40%', -60), '0%');
+
+    const items = parseInventoryList('Brass Key, Lantern, Dried Herbs');
+    assert.deepEqual(items, ['Brass Key', 'Lantern', 'Dried Herbs']);
+    assert.equal(formatInventoryList(['Lantern']), 'Lantern');
+    assert.equal(formatInventoryList([]), 'none');
+    assert.deepEqual(parseInventoryList('none'), []);
+  });
+
+  it('finds latest HUD in visible assistant messages and injects edits when Status HUD is active', () => {
+    const messages: ChatMessage[] = [
+      {
+        id: 'm1',
+        role: 'user',
+        swipes: ['hello'],
+        activeSwipeIndex: 0,
+        createdAt: 1,
+      },
+      {
+        id: 'm2',
+        role: 'assistant',
+        swipes: ['Hi\n```status\nLocation: Tavern\nMood: Warm\nCondition: Rested\nHolding: Mug\n```'],
+        activeSwipeIndex: 0,
+        createdAt: 2,
+      },
+    ];
+    const latest = findLatestHudInMessages(messages);
+    assert.ok(latest);
+    assert.equal(latest.messageId, 'm2');
+    assert.equal(latest.fields[0].value, 'Tavern');
+
+    const sanitized = sanitizeStatusHudData({
+      fields: latest.fields,
+      pinnedBar: true,
+      updatedAt: 100,
+    });
+    assert.ok(sanitized);
+    assert.ok(formatHudPromptContext(sanitized).includes('[Active Status HUD]'));
+
+    const cached: CachedTackModule[] = BUNDLED_STARTER_MODULES.map((manifest) => ({
+      manifest,
+      source: 'builtin',
+      cachedAt: 1000,
+    }));
+
+    const active = composeActiveModuleHooks({
+      settings: {
+        tackRoomEnabled: true,
+        installedModuleIds: ['status-hud'],
+        regexRules: BASE_REGEX,
+        quickReplies: BASE_QR,
+      },
+      preset: BASE_PRESET,
+      cachedModules: cached,
+      hudState: sanitized,
+    });
+    assert.equal(active.statusHudActive, true);
+    assert.ok(active.preset.authorNote.includes('[Active Status HUD]'));
+    assert.ok(active.preset.authorNote.includes('- Location: Tavern'));
+
+    const inactive = composeActiveModuleHooks({
+      settings: {
+        tackRoomEnabled: false,
+        installedModuleIds: ['status-hud'],
+        regexRules: BASE_REGEX,
+        quickReplies: BASE_QR,
+      },
+      preset: BASE_PRESET,
+      cachedModules: cached,
+      hudState: sanitized,
+    });
+    assert.equal(inactive.statusHudActive, false);
+    assert.equal(inactive.preset, BASE_PRESET);
   });
 });

@@ -13,6 +13,7 @@ import type { UserSettings } from '../types/stable';
 import {
   getLayoutTackFxKind,
   getTackFxLabel,
+  isOfficialStableModule,
   summarizeModuleHooks,
   type CachedTackModule,
 } from '../core/tackModules';
@@ -62,6 +63,10 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   const [fxBurstKey, setFxBurstKey] = useState(0);
   const [fxActive, setFxActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const latestModulesRef = useRef(modules);
+  latestModulesRef.current = modules;
+  const onUpdateModulesRef = useRef(onUpdateModules);
+  onUpdateModulesRef.current = onUpdateModules;
 
   const fxKind = useMemo(
     () => getLayoutTackFxKind(layoutId, layoutPreviewKind),
@@ -78,6 +83,30 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     () => modules.filter((m) => installedSet.has(m.manifest.id)).length,
     [modules, installedSet]
   );
+  const { customModules, stableModules } = useMemo(() => {
+    const custom: CachedTackModule[] = [];
+    const stable: CachedTackModule[] = [];
+    for (const entry of modules) {
+      if (isOfficialStableModule(entry.manifest)) {
+        stable.push(entry);
+      } else {
+        custom.push(entry);
+      }
+    }
+    return { customModules: custom, stableModules: stable };
+  }, [modules]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void scanBackendModules(latestModulesRef.current).then((result) => {
+      if (cancelled || !result.backendAvailable) return;
+      onUpdateModulesRef.current(result.modules);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -169,6 +198,162 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   const windowFxClass = fxActive && fxKind === 'ink' ? 'stable-tack-fx-ink-window' : '';
   const overlayFxClass =
     fxActive && fxKind !== 'ink' ? `stable-tack-fx-overlay stable-tack-fx-${fxKind}` : '';
+
+  const renderModuleCard = (entry: CachedTackModule) => {
+    const { manifest, source } = entry;
+    const installed = installedSet.has(manifest.id);
+    const inspected = inspectedId === manifest.id;
+    return (
+      <div
+        key={manifest.id}
+        data-testid={`tack-module-${manifest.id}`}
+        className={`rounded-xl border transition-colors ${
+          installed && isEnabled
+            ? 'border-[var(--accent)]/55 bg-[var(--bg-active)]/25'
+            : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/40'
+        }`}
+      >
+        <div className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <h4 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                {manifest.name}
+              </h4>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {installed ? (isEnabled ? 'Active' : 'Installed (off)') : 'Cached'}
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {summarizeModuleHooks(manifest)} · {SOURCE_LABELS[source]} ·{' '}
+              {manifest.author ? `Author: ${manifest.author}` : 'Custom author'}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5">
+              {manifest.description}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid={`tack-inspect-${manifest.id}`}
+              aria-expanded={inspected}
+              onClick={() => setInspectedId((cur) => (cur === manifest.id ? null : manifest.id))}
+              className="min-h-[44px] inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <span>Inspect</span>
+              {inspected ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid={`tack-toggle-${manifest.id}`}
+              onClick={() => handleToggleInstall(manifest.id, manifest.name)}
+              className={`min-h-[44px] inline-flex items-center justify-center rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                installed
+                  ? 'border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--danger)] hover:text-[var(--danger)]'
+                  : 'bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
+              }`}
+            >
+              {installed ? 'Uninstall' : 'Install'}
+            </button>
+
+            {source === 'imported' && (
+              <button
+                type="button"
+                onClick={() => handleRemoveCached(manifest.id, manifest.name)}
+                aria-label={`Remove cached ${manifest.name}`}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {inspected && (
+          <div className="border-t border-[var(--border-subtle)] px-4 py-3 space-y-3 text-xs bg-[var(--bg-surface)]/70 rounded-b-xl">
+            {manifest.widget && (
+              <div className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 text-[11px] text-[var(--text-secondary)]">
+                Unlocks live interactive UI in the chat burger menu and HUD strip.
+              </div>
+            )}
+
+            {manifest.prompts.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Prompt Additions
+                </div>
+                {manifest.prompts.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 space-y-1"
+                  >
+                    <div className="text-[10px] font-medium text-[var(--accent)]">
+                      {SLOT_LABELS[p.slot] ?? p.slot}
+                    </div>
+                    <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-[var(--text-secondary)]">
+                      {p.content}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {manifest.commands.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Quick Commands
+                </div>
+                {manifest.commands.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-0.5"
+                  >
+                    <span className="font-medium text-[var(--text-primary)]">{c.label}</span>
+                    <code className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
+                      {c.command}
+                    </code>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {manifest.regexRules.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Regex Rules
+                </div>
+                {manifest.regexRules.map((rx) => (
+                  <div
+                    key={rx.id}
+                    className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 space-y-0.5"
+                  >
+                    <div className="font-medium text-[var(--text-primary)]">
+                      {rx.name}{' '}
+                      <span className="font-normal text-[11px] text-[var(--text-muted)]">
+                        · {rx.placements.join(', ')}
+                      </span>
+                    </div>
+                    <code className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
+                      /{rx.pattern}/{rx.flags} → {JSON.stringify(rx.replacement)}
+                    </code>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Uninstalling disables these hooks cleanly without deleting the pack file from your locker or /modules.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -281,14 +466,14 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
         )}
 
         {/* Module locker list */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           {!isEnabled && (
-            <p className="text-xs text-[var(--text-muted)] pb-1">
+            <p className="text-xs text-[var(--text-muted)]">
               Tack Room is currently turned off. You can still scan, inspect, and install packs now—they stay dormant with zero overhead until you flip the power switch above.
             </p>
           )}
 
-          {modules.length === 0 && (
+          {modules.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-app)]/40 px-4 py-6 text-center space-y-1">
               <p className="text-xs font-medium text-[var(--text-primary)]">
                 No module packs in /modules or your locker
@@ -297,157 +482,43 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                 Drop a <code className="font-mono">.stblmod.json</code> file into <code className="font-mono">/modules</code> and press Scan, or click Import Pack above.
               </p>
             </div>
-          )}
-
-          {modules.map((entry) => {
-            const { manifest, source } = entry;
-            const installed = installedSet.has(manifest.id);
-            const inspected = inspectedId === manifest.id;
-            return (
-              <div
-                key={manifest.id}
-                data-testid={`tack-module-${manifest.id}`}
-                className={`rounded-xl border transition-colors ${
-                  installed && isEnabled
-                    ? 'border-[var(--accent)]/55 bg-[var(--bg-active)]/25'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-app)]/40'
-                }`}
-              >
-                <div className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                        {manifest.name}
-                      </h3>
-                      <span className="text-[11px] text-[var(--text-muted)]">
-                        {installed ? (isEnabled ? 'Active' : 'Installed (off)') : 'Cached'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      {summarizeModuleHooks(manifest)} · {SOURCE_LABELS[source]}
-                      {manifest.author ? ` · ${manifest.author}` : ''}
-                    </p>
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed pt-0.5">
-                      {manifest.description}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      data-testid={`tack-inspect-${manifest.id}`}
-                      aria-expanded={inspected}
-                      onClick={() => setInspectedId((cur) => (cur === manifest.id ? null : manifest.id))}
-                      className="min-h-[44px] inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
-                    >
-                      <span>Inspect</span>
-                      {inspected ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      data-testid={`tack-toggle-${manifest.id}`}
-                      onClick={() => handleToggleInstall(manifest.id, manifest.name)}
-                      className={`min-h-[44px] inline-flex items-center justify-center rounded-lg px-3.5 text-xs font-semibold transition-colors ${
-                        installed
-                          ? 'border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--danger)] hover:text-[var(--danger)]'
-                          : 'bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
-                      }`}
-                    >
-                      {installed ? 'Uninstall' : 'Install'}
-                    </button>
-
-                    {source === 'imported' && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCached(manifest.id, manifest.name)}
-                        aria-label={`Remove cached ${manifest.name}`}
-                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-bg)] transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+          ) : (
+            <>
+              <section data-testid="tack-custom-section" className="space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                    Custom Modules
+                  </h3>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {customModules.length} {customModules.length === 1 ? 'pack' : 'packs'}
+                  </span>
                 </div>
 
-                {inspected && (
-                  <div className="border-t border-[var(--border-subtle)] px-4 py-3 space-y-3 text-xs bg-[var(--bg-surface)]/70 rounded-b-xl">
-                    {manifest.prompts.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                          Prompt Additions
-                        </div>
-                        {manifest.prompts.map((p) => (
-                          <div
-                            key={p.id}
-                            className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 space-y-1"
-                          >
-                            <div className="text-[10px] font-medium text-[var(--accent)]">
-                              {SLOT_LABELS[p.slot] ?? p.slot}
-                            </div>
-                            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-[var(--text-secondary)]">
-                              {p.content}
-                            </pre>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {manifest.commands.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                          Quick Commands
-                        </div>
-                        {manifest.commands.map((c) => (
-                          <div
-                            key={c.id}
-                            className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 flex flex-col gap-0.5"
-                          >
-                            <span className="font-medium text-[var(--text-primary)]">{c.label}</span>
-                            <code className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
-                              {c.command}
-                            </code>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {manifest.regexRules.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="text-[11px] font-medium text-[var(--text-muted)]">
-                          Regex Rules
-                        </div>
-                        {manifest.regexRules.map((rx) => (
-                          <div
-                            key={rx.id}
-                            className="rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-2.5 space-y-0.5"
-                          >
-                            <div className="font-medium text-[var(--text-primary)]">
-                              {rx.name}{' '}
-                              <span className="font-normal text-[11px] text-[var(--text-muted)]">
-                                · {rx.placements.join(', ')}
-                              </span>
-                            </div>
-                            <code className="font-mono text-[11px] text-[var(--text-secondary)] break-words">
-                              /{rx.pattern}/{rx.flags} → {JSON.stringify(rx.replacement)}
-                            </code>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      Uninstalling disables these hooks cleanly without deleting the pack file from your locker or /modules.
-                    </p>
-                  </div>
+                {customModules.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-app)]/30 px-3.5 py-2.5 text-[11px] text-[var(--text-muted)]">
+                    No custom modules loaded yet. Drop a <code className="font-mono">.stblmod.json</code> pack with your Author name into <code className="font-mono">/modules</code> or click Import Pack.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">{customModules.map(renderModuleCard)}</div>
                 )}
-              </div>
-            );
-          })}
+              </section>
+
+              {stableModules.length > 0 && (
+                <section data-testid="tack-stable-section" className="space-y-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                      Stable Modules
+                    </h3>
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {stableModules.length} {stableModules.length === 1 ? 'pack' : 'packs'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">{stableModules.map(renderModuleCard)}</div>
+                </section>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

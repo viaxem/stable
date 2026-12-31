@@ -714,10 +714,10 @@ where
 pub(crate) async fn health() -> impl IntoResponse {
     let mut resp = (
         StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "version": env!("CARGO_PKG_VERSION"),
-        })),
+        Json(HealthResp {
+            ok: true,
+            version: env!("CARGO_PKG_VERSION"),
+        }),
     )
         .into_response();
     resp.headers_mut()

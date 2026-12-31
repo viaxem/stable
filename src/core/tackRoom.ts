@@ -22,10 +22,8 @@ import {
   type CharacterTackRoomPin,
   type ScopedThemeTokens,
 } from './tackRoomVars';
-import { BUILTIN_SHOWCASE_MODULES } from './tackRoomShowcase';
 
 export type { CharacterTackRoomPin, ScopedThemeTokens };
-export { BUILTIN_SHOWCASE_MODULES };
 
 export type TackRoomModuleSource = 'stable' | 'custom';
 export type TackRoomViewLayout = 'default' | 'compact';
@@ -68,7 +66,6 @@ export type TackRoomTagMode =
   | 'delta_var'
   | 'list_diff'
   | 'checklist_add'
-  | 'choice'
   | 'skill_check'
   | 'card'
   | 'mood';
@@ -114,8 +111,6 @@ export interface TackRoomTagRule {
   label?: string;
   /** Accent tone used by interactive cards/checks/delta strips. */
   cardTone?: TackRoomHudTone;
-  /** Click behavior for `<choice>` blocks (`insert` into composer vs direct `send`). */
-  choiceAction?: 'insert' | 'send';
   /** Display template for `mode === 'callout'`, supports `{{value}}`, `{{tag}}`, and `{{var:...}}`. */
   template?: string;
   enabled?: boolean;
@@ -203,10 +198,8 @@ export interface TackRoomLifecycleHooks {
 export interface TackRoomModuleEngine {
   /** Optional category badge for Tack Room shelf grouping. */
   category?: TackRoomModuleCategory;
-  /** Short one-line summary shown on showcase cards. */
+  /** Short one-line summary shown on module cards. */
   tagline?: string;
-  /** Marks a first-party module featured in the Showcase shelf. */
-  showcase?: boolean;
   /** Optional compact prompt instruction injected when the module is enabled. */
   promptHint?: string;
   /** Optional XML-like tag name (e.g. "roll_dice") the engine listens for. */
@@ -297,8 +290,7 @@ export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
 };
 
 /**
- * First-party Stable modules shipped directly with the app (Dice Roll + 6 Showcase modules).
- * Showcase modules stay uninstalled/disabled by default so idle cost stays zero.
+ * First-party Stable modules shipped directly with the app.
  */
 export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
   {
@@ -323,7 +315,6 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
       },
     },
   },
-  ...BUILTIN_SHOWCASE_MODULES,
 ];
 
 export const TACK_ROOM_STARTER_TEMPLATES: readonly TackRoomModuleManifest[] = [
@@ -385,7 +376,7 @@ export const TACK_ROOM_STARTER_TEMPLATES: readonly TackRoomModuleManifest[] = [
           format: 'list',
           varKey: 'inventory',
           tone: 'accent',
-          defaultValue: 'Traveler Pack, Waterskin',
+          defaultValue: '',
         },
       ],
       commands: [
@@ -576,7 +567,6 @@ const VALID_TAG_MODES = new Set<TackRoomTagMode>([
   'delta_var',
   'list_diff',
   'checklist_add',
-  'choice',
   'skill_check',
   'card',
   'mood',
@@ -610,9 +600,6 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
   }
   if (typeof obj.tagline === 'string' && obj.tagline.trim()) {
     out.tagline = obj.tagline.trim().slice(0, 120);
-  }
-  if (obj.showcase === true) {
-    out.showcase = true;
   }
   if (typeof obj.promptHint === 'string' && obj.promptHint.trim()) {
     out.promptHint = obj.promptHint.trim().slice(0, MAX_PROMPT_HINT_CHARS);
@@ -737,7 +724,6 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
         typeof rec.cardTone === 'string' && VALID_HUD_TONES.has(rec.cardTone as TackRoomHudTone)
           ? (rec.cardTone as TackRoomHudTone)
           : undefined;
-      const choiceAction = rec.choiceAction === 'send' || rec.choiceAction === 'insert' ? rec.choiceAction : undefined;
       const template = sanitizeString(rec.template, 200);
       rules.push({
         id: sanitizeId(rec.id, `tag-${i}`),
@@ -751,7 +737,6 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
         ...(max !== undefined ? { max } : {}),
         ...(label ? { label } : {}),
         ...(cardTone ? { cardTone } : {}),
-        ...(choiceAction ? { choiceAction } : {}),
         ...(template ? { template } : {}),
         enabled: rec.enabled !== false,
       });

@@ -5,7 +5,7 @@
  * - Global + per-character pinned module merging (`resolveEffectiveTackRoomSettings`)
  * - Opt-in allowlisted scoped theme tokens (light/dark aware)
  * - Relative/list/checklist/nested tag operations (`delta_var`, `list_diff`, `checklist_add`)
- * - Interactive in-message tag emitters (`choice`, `skill_check`, `card`, `mood`)
+ * - Interactive in-message tag emitters (`skill_check`, `card`, `mood`)
  * - Conditional template interpolation (`{{var:key}}`, `{{if var:key}}...{{/if}}`)
  * - Sandboxed zero-eval LoreScript v2 lifecycle hooks (`onPrompt`, `onUserSend`,
  *   `onTagCaptured`, `onTurnEnd`, `onCommand`) with safe UI/audio/theme/dice capabilities
@@ -21,7 +21,6 @@ import {
 import {
   formatCardMarker,
   formatCheckMarker,
-  formatChoiceMarker,
   formatDeltaMarker,
   parseTagAttributes,
 } from './tackRoomBlocks';
@@ -504,13 +503,6 @@ export function applyTackRoomTagRules(
             return '';
           }
 
-          if (rule.mode === 'choice') {
-            const label = (attrs.label ?? innerVal ?? eqVal ?? rawValue).trim();
-            if (!label) return '';
-            const mode = attrs.action === 'send' || rule.choiceAction === 'send' ? 'send' : 'insert';
-            return `\n${formatChoiceMarker(label, mode)}\n`;
-          }
-
           if (rule.mode === 'skill_check') {
             const skill = attrs.skill || attrs.stat || rule.label || 'Check';
             const dcParsed = Number.parseInt(attrs.dc ?? '', 10);
@@ -742,14 +734,16 @@ export function evaluateTackRoomHooks(params: {
 
 /**
  * Resolves a HUD widget's display string/value from branch chatVariables,
- * falling back to its declared `defaultValue`.
+ * preserving explicit empty values (so clearing a list doesn't snap back)
+ * and falling back to `defaultValue` only when the variable is unset.
  */
 export function resolveHudWidgetValue(
   widget: TackRoomHudWidget,
   chatVariables: Record<string, string> | undefined
 ): string {
-  const raw = chatVariables?.[widget.varKey];
-  if (raw !== undefined && raw !== '') return raw;
+  if (chatVariables && Object.prototype.hasOwnProperty.call(chatVariables, widget.varKey)) {
+    return chatVariables[widget.varKey] ?? '';
+  }
   return widget.defaultValue ?? '';
 }
 

@@ -268,10 +268,10 @@ export const StatusHudBar: React.FC<StatusHudBarProps> = ({
               type="button"
               onClick={onToggleTop}
               aria-expanded={topOpen}
-              aria-label={topOpen ? 'Collapse Status bar' : 'Expand Status bar'}
+              aria-label={topOpen ? 'Collapse HUD bar' : 'Expand HUD bar'}
               className="inline-flex items-center gap-1 px-3 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
-              <span>Status</span>
+              <span>HUD</span>
               {topOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
             </button>
           </div>

@@ -8,10 +8,6 @@ import type { TackRoomHudTone } from './tackRoom';
 
 export type TackRoomMessageBlock =
   | {
-      kind: 'choice';
-      items: Array<{ label: string; sendText: string; mode: 'insert' | 'send' }>;
-    }
-  | {
       kind: 'check';
       skill: string;
       dc?: number;
@@ -88,10 +84,6 @@ export function encodeBlockText(val: string): string {
   return val.replace(/\r?\n/g, ' ').replace(/\|/g, '&#124;').trim().slice(0, 320);
 }
 
-export function formatChoiceMarker(label: string, mode: 'insert' | 'send' = 'insert'): string {
-  return `:::choice ${mode}|${encodeBlockText(label)}`;
-}
-
 export function formatCheckMarker(opts: {
   skill: string;
   dc?: number;
@@ -125,7 +117,7 @@ export function hasTackRoomBlocks(text: string): boolean {
 /**
  * Splits message prose into alternating plain-text and structured interactive
  * block chunks while strictly ignoring fenced code blocks.
- * Adjacent `:::choice` and `:::delta` lines are coalesced into compact strips.
+ * Adjacent `:::delta` lines are coalesced into compact strips.
  */
 export function splitTackRoomMessageBlocks(rawText: string): TackRoomProseChunk[] {
   if (!hasTackRoomBlocks(rawText)) {
@@ -141,16 +133,6 @@ export function splitTackRoomMessageBlocks(rawText: string): TackRoomProseChunk[
     const joined = textBuf.join('\n').replace(/^\n+|\n+$/g, '');
     textBuf.length = 0;
     if (joined) out.push({ kind: 'text', text: joined });
-  };
-
-  const pushChoice = (label: string, mode: 'insert' | 'send') => {
-    if (!label) return;
-    const prev = out[out.length - 1];
-    if (prev && prev.kind === 'block' && prev.block.kind === 'choice' && prev.block.items.length < 6) {
-      prev.block.items.push({ label, sendText: label, mode });
-      return;
-    }
-    out.push({ kind: 'block', block: { kind: 'choice', items: [{ label, sendText: label, mode }] } });
   };
 
   const pushDelta = (label: string, value: string, tone: TackRoomHudTone) => {
@@ -173,18 +155,7 @@ export function splitTackRoomMessageBlocks(rawText: string): TackRoomProseChunk[
       continue;
     }
     if (!inFence && trimmed.startsWith(':::')) {
-      if (trimmed.startsWith(':::choice ')) {
-        const rest = trimmed.slice(':::choice '.length);
-        const barIdx = rest.indexOf('|');
-        const mode: 'insert' | 'send' =
-          barIdx !== -1 && rest.slice(0, barIdx).trim() === 'send' ? 'send' : 'insert';
-        const label = unescapeAttrPipe(barIdx !== -1 ? rest.slice(barIdx + 1) : rest);
-        if (label) {
-          flushText();
-          pushChoice(label, mode);
-          continue;
-        }
-      } else if (trimmed.startsWith(':::check ')) {
+      if (trimmed.startsWith(':::check ')) {
         const parts = trimmed.slice(':::check '.length).split('|');
         const skill = unescapeAttrPipe(parts[0] ?? 'Check') || 'Check';
         const dcRaw = Number.parseInt((parts[1] ?? '').trim(), 10);

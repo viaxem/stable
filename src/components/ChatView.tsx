@@ -499,12 +499,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   }, [tackRoomRuntime, isDarkSurface]);
   const tackRoomCallbacks = useMemo(
     () => ({
-      onInsertChoice: (text: string) => {
-        composerHandleRef.current?.setText((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-      },
-      onSendChoice: (text: string) => {
-        onSendMessage(text);
-      },
       onDiceCheckResult: (rec: import('../core/diceEngine').DiceRollRecord, label: string, dc?: number) => {
         const summary = formatDiceRollOutcomeText(rec);
         const passed = dc !== undefined ? (rec.total >= dc ? ' (Success)' : ' (Failure)') : '';
@@ -513,7 +507,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         onNotify?.(`${label}: ${summary}${passed}`);
       },
     }),
-    [onSendMessage, onNotify]
+    [onNotify]
   );
   const handleUpdateChatVar = useCallback(
     (varKey: string, value: string) => {

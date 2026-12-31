@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  BUILTIN_SHOWCASE_MODULES,
   BUILTIN_STABLE_MODULES,
   exportExperiencePackJson,
   sanitizeTackRoomSettings,
@@ -18,6 +16,7 @@ import {
   resolveActiveThemeTokens,
   resolveCharacterMoodAvatar,
   resolveEffectiveTackRoomSettings,
+  resolveHudWidgetValue,
 } from './tackRoomRuntime';
 import {
   applyChecklistOp,
@@ -31,7 +30,6 @@ import {
 import {
   formatCardMarker,
   formatCheckMarker,
-  formatChoiceMarker,
   splitTackRoomMessageBlocks,
 } from './tackRoomBlocks';
 import { StatusHudBar } from '../components/StatusHudBar';
@@ -86,31 +84,39 @@ test('sanitizeScopedThemeTokens enforces allowlist and rejects unsafe CSS values
   });
 });
 
-test('all six built-in showcase modules pass strict validation and match /modules/*.json', () => {
-  assert.equal(BUILTIN_SHOWCASE_MODULES.length, 6);
-  for (const mod of BUILTIN_SHOWCASE_MODULES) {
-    assert.ok(BUILTIN_STABLE_MODULES.some((b) => b.id === mod.id));
-    const res = validateTackRoomModuleJson(mod, { forceSource: 'stable' });
-    assert.equal(res.ok, true, `Showcase module ${mod.id} must validate cleanly`);
-
-    const diskRaw = readFileSync(`modules/${mod.id}.json`, 'utf8');
-    assert.ok(diskRaw.length < 256 * 1024);
-    const diskParsed = JSON.parse(diskRaw) as unknown;
-    const diskRes = validateTackRoomModuleJson(diskParsed, { defaultSource: 'custom' });
-    assert.equal(diskRes.ok, true, `/modules/${mod.id}.json must validate cleanly`);
-  }
+test('BUILTIN_STABLE_MODULES stays minimal with Dice Roll only', () => {
+  assert.deepEqual(
+    BUILTIN_STABLE_MODULES.map((m) => m.id),
+    ['dice-roll']
+  );
 });
 
 test('Experience Pack export/import round-trips safely and rejects malformed envelopes', () => {
-  const sample = BUILTIN_SHOWCASE_MODULES[0];
-  const packed = exportExperiencePackJson(sample);
+  const customModRes = validateTackRoomModuleJson(
+    {
+      id: 'custom-pack-test',
+      name: 'Custom Pack Test',
+      author: 'Tester',
+      engine: {
+        themeTokens: {
+          light: { '--accent': '#be4b68' },
+          dark: { '--accent': '#e57b96' },
+        },
+      },
+    },
+    { forceSource: 'custom' }
+  );
+  assert.equal(customModRes.ok, true);
+  if (!customModRes.ok) return;
+
+  const packed = exportExperiencePackJson(customModRes.module);
   const parsed = JSON.parse(packed) as unknown;
   const checked = validateModuleOrExperiencePack(parsed, { forceSource: 'custom' });
   assert.equal(checked.ok, true);
   assert.equal(checked.isExperiencePack, true);
   if (checked.ok) {
-    assert.equal(checked.module.id, sample.id);
-    assert.ok(checked.module.engine?.themeTokens?.light?.['--accent']);
+    assert.equal(checked.module.id, customModRes.module.id);
+    assert.equal(checked.module.engine?.themeTokens?.light?.['--accent'], '#be4b68');
   }
   assert.equal(
     validateModuleOrExperiencePack({ format: 'stable-experience-pack', version: 1, module: null })
@@ -120,21 +126,38 @@ test('Experience Pack export/import round-trips safely and rejects malformed env
 });
 
 test('resolveEffectiveTackRoomSettings merges character pins, opt-in theme tokens, and mood portraits', () => {
+  const modRes = validateTackRoomModuleJson(
+    {
+      id: 'romance-accent',
+      name: 'Romance Accent',
+      author: 'Tester',
+      engine: {
+        themeTokens: {
+          light: { '--accent': '#be4b68' },
+        },
+      },
+    },
+    { forceSource: 'custom' }
+  );
+  assert.equal(modRes.ok, true);
+  if (!modRes.ok) return;
+
   const pin = sanitizeCharacterTackRoomPin({
-    moduleIds: ['hearts-and-choices'],
+    moduleIds: ['romance-accent'],
     disabledModuleIds: ['dice-roll'],
-    themeOptInIds: ['hearts-and-choices'],
+    themeOptInIds: ['romance-accent'],
   });
   assert.ok(pin);
 
   const globalCfg = sanitizeTackRoomSettings({
     enabled: false,
-    installedIds: ['dice-roll'],
+    installedIds: ['dice-roll', 'romance-accent'],
     enabledIds: ['dice-roll'],
+    customModules: [modRes.module],
   });
   const effective = resolveEffectiveTackRoomSettings(globalCfg, pin);
   assert.ok(effective?.enabled);
-  assert.deepEqual(effective?.enabledIds, ['hearts-and-choices']);
+  assert.deepEqual(effective?.enabledIds, ['romance-accent']);
 
   const rt = compileTackRoomRuntime(effective);
   assert.equal(rt.active, true);
@@ -151,40 +174,68 @@ test('resolveEffectiveTackRoomSettings merges character pins, opt-in theme token
   assert.equal(sprite, 'smile.png');
 });
 
-test('interactive tags parse deltas, list diffs, choices, skill checks, cards, and moods safely', () => {
+test('resolveHudWidgetValue preserves explicit empty values instead of resetting lists', () => {
+  const widget = {
+    id: 'hud-inv',
+    label: 'Inventory',
+    slot: 'side-drawer' as const,
+    format: 'list' as const,
+    varKey: 'inventory',
+    defaultValue: 'Fallback',
+  };
+  assert.equal(resolveHudWidgetValue(widget, undefined), 'Fallback');
+  assert.equal(resolveHudWidgetValue(widget, {}), 'Fallback');
+  assert.equal(resolveHudWidgetValue(widget, { inventory: '' }), '');
+  assert.equal(resolveHudWidgetValue(widget, { inventory: 'Compass' }), 'Compass');
+});
+
+test('interactive tags parse deltas, list diffs, checklists, skill checks, cards, and moods safely', () => {
+  const modRes = validateTackRoomModuleJson(
+    {
+      id: 'tag-engine-test',
+      name: 'Tag Engine Test',
+      author: 'Tester',
+      engine: {
+        tagRules: [
+          { id: 'r1', tag: 'hp', mode: 'delta_var', varKey: 'hp', min: 0, max: 100, label: 'HP' },
+          { id: 'r2', tag: 'mood', mode: 'mood', varKey: 'char_mood' },
+          { id: 'r3', tag: 'inv', mode: 'list_diff', varKey: 'inventory' },
+          { id: 'r4', tag: 'clue', mode: 'card', alsoVarKey: 'evidence', alsoOp: 'checklist', label: 'Clue' },
+          { id: 'r5', tag: 'check', mode: 'skill_check' },
+        ],
+      },
+    },
+    { forceSource: 'custom' }
+  );
+  assert.equal(modRes.ok, true);
+  if (!modRes.ok) return;
+
   const cfg = sanitizeTackRoomSettings({
     enabled: true,
-    installedIds: ['hearts-and-choices', 'delve-ledger', 'casefile-noir'],
-    enabledIds: ['hearts-and-choices', 'delve-ledger', 'casefile-noir'],
+    installedIds: ['tag-engine-test'],
+    enabledIds: ['tag-engine-test'],
+    customModules: [modRes.module],
   });
   const rt = compileTackRoomRuntime(cfg);
   const raw = [
-    'She smiles softly. <affinity=+6> <mood=warm> <inv=+Iron Key/-Torch> <clue=Broken seal>',
+    'She steps forward. <hp=-15> <mood=warm> <inv=+Iron Key/-Torch> <clue=Broken seal>',
     '<check skill="Stealth" dc="14" label="Slip past the guard">',
-    '<choice>Step closer</choice>',
-    '<choice>Wait silently</choice>',
     '```xml',
-    '<affinity=-99>',
+    '<hp=-99>',
     '```',
   ].join('\n');
 
   const out = applyTackRoomTagRules(raw, rt, {
-    affinity: '40',
+    hp: '80',
     inventory: 'Torch, Map',
     evidence: '',
   });
-  assert.equal(out.variablePatch.affinity, '46');
+  assert.equal(out.variablePatch.hp, '65');
   assert.equal(out.variablePatch.char_mood, 'warm');
   assert.equal(out.variablePatch.inventory, 'Map, Iron Key');
   assert.match(out.variablePatch.evidence ?? '', /Broken seal/);
   assert.match(out.cleanedText, /:::check Stealth\|14/);
-  assert.match(out.cleanedText, /:::choice insert\|Step closer/);
-  assert.match(out.cleanedText, /<affinity=-99>/);
-
-  const chunks = splitTackRoomMessageBlocks(out.cleanedText);
-  const choiceBlock = chunks.find((c) => c.kind === 'block' && c.block.kind === 'choice');
-  assert.ok(choiceBlock && choiceBlock.kind === 'block' && choiceBlock.block.kind === 'choice');
-  assert.equal(choiceBlock.block.items.length, 2);
+  assert.match(out.cleanedText, /<hp=-99>/);
 });
 
 test('LoreScript v2 lifecycle hooks execute safe audio, toast, hud tab, dice, and theme capabilities', () => {
@@ -238,18 +289,36 @@ test('LoreScript v2 lifecycle hooks execute safe audio, toast, hud tab, dice, an
 });
 
 test('StatusHudBar and TackRoomBlockView render cleanly via SSR without raw HTML risks', () => {
+  const modRes = validateTackRoomModuleJson(
+    {
+      id: 'hud-ssr-test',
+      name: 'HUD SSR Test',
+      author: 'Tester',
+      engine: {
+        hudWidgets: [
+          { id: 'w1', label: 'Counter', slot: 'top-meter', format: 'counter', varKey: 'count' },
+          { id: 'w2', label: 'Notes', slot: 'side-drawer', tab: 'Notes', format: 'checklist', varKey: 'notes' },
+        ],
+      },
+    },
+    { forceSource: 'custom' }
+  );
+  assert.equal(modRes.ok, true);
+  if (!modRes.ok) return;
+
   const rt = compileTackRoomRuntime(
     sanitizeTackRoomSettings({
       enabled: true,
-      installedIds: ['casefile-noir'],
-      enabledIds: ['casefile-noir'],
+      installedIds: ['hud-ssr-test'],
+      enabledIds: ['hud-ssr-test'],
+      customModules: [modRes.module],
     })
   );
   const hudHtml = renderToStaticMarkup(
     React.createElement(StatusHudBar, {
       topMeters: rt.topMeters,
       sideWidgets: rt.sideWidgets,
-      chatVariables: { heat: '25', leads: '2', evidence: '[x] Keycard\n[ ] Receipt' },
+      chatVariables: { count: '2', notes: '[x] First item' },
       topOpen: true,
       sideOpen: true,
       onToggleTop: () => undefined,
@@ -257,34 +326,22 @@ test('StatusHudBar and TackRoomBlockView render cleanly via SSR without raw HTML
       onUpdateVar: () => undefined,
     })
   );
-  assert.match(hudHtml, /Clues/);
-  assert.match(hudHtml, /Suspects/);
-  assert.match(hudHtml, /Keycard/);
-
-  const choiceHtml = renderToStaticMarkup(
-    React.createElement(TackRoomBlockView, {
-      block: {
-        kind: 'choice',
-        items: [{ label: 'Open the drawer', sendText: 'Open the drawer', mode: 'insert' }],
-      },
-    })
-  );
-  assert.match(choiceHtml, /Open the drawer/);
+  assert.match(hudHtml, /HUD/);
+  assert.match(hudHtml, /Notes/);
+  assert.match(hudHtml, /First item/);
 
   const checkHtml = renderToStaticMarkup(
     React.createElement(TackRoomBlockView, {
-      block: { kind: 'check', skill: 'Hack', dc: 15, expr: '1d20', label: 'Bypass ICE', tone: 'emerald' },
+      block: { kind: 'check', skill: 'Perception', dc: 14, expr: '1d20', label: 'Spot trap', tone: 'emerald' },
     })
   );
-  assert.match(checkHtml, /DC 15/);
+  assert.match(checkHtml, /DC 14/);
   assert.match(checkHtml, /Roll 1d20/);
 
-  // Smoke marker formatting roundtrip
   const joined = [
-    formatChoiceMarker('Wait', 'send'),
     formatCheckMarker({ skill: 'Lore', dc: 12 }),
-    formatCardMarker({ title: 'Clue', body: 'Red wax seal', tone: 'amber' }),
+    formatCardMarker({ title: 'Note', body: 'Locked door', tone: 'amber' }),
   ].join('\n');
   const parsed = splitTackRoomMessageBlocks(joined);
-  assert.equal(parsed.length, 3);
+  assert.equal(parsed.length, 2);
 });

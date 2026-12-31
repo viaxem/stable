@@ -487,8 +487,6 @@ export const ProseText: React.FC<ProseTextProps> = React.memo(({
                     key={`tr-blk-${bIdx}-${cIdx}`}
                     block={ch.block}
                     interactive={interactiveBlocks}
-                    onInsertChoice={tackRoomCallbacks?.onInsertChoice}
-                    onSendChoice={tackRoomCallbacks?.onSendChoice}
                     onDiceCheckResult={tackRoomCallbacks?.onDiceCheckResult}
                   />
                 ) : (

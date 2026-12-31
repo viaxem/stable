@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Dices } from 'lucide-react';
+import { Dices } from 'lucide-react';
 import {
   formatDiceRollOutcomeText,
   rollDiceExpression,
@@ -10,8 +10,6 @@ import type { TackRoomMessageBlock } from '../core/tackRoomBlocks';
 import { playTackRoomAudioCue } from '../core/audioCues';
 
 export interface TackRoomBlocksCallbacks {
-  onInsertChoice?: (text: string) => void;
-  onSendChoice?: (text: string) => void;
   onDiceCheckResult?: (record: DiceRollRecord, label: string, dc?: number) => void;
 }
 
@@ -52,14 +50,12 @@ interface TackRoomBlockViewProps extends TackRoomBlocksCallbacks {
 
 /**
  * Pure-React interactive renderer for declarative Tack Room message blocks
- * (`choice`, `check`, `card`, `delta`). Zero raw HTML injection, single-elevation
+ * (`check`, `card`, `delta`). Zero raw HTML injection, single-elevation
  * hairline borders, tabular numerals, and explicit text states.
  */
 export const TackRoomBlockView: React.FC<TackRoomBlockViewProps> = ({
   block,
   interactive = true,
-  onInsertChoice,
-  onSendChoice,
   onDiceCheckResult,
 }) => {
   const [rollResult, setRollResult] = useState<DiceRollRecord | null>(null);
@@ -179,37 +175,5 @@ export const TackRoomBlockView: React.FC<TackRoomBlockViewProps> = ({
     );
   }
 
-  // Choice chips strip
-  return (
-    <div
-      data-testid="tack-room-choice-strip"
-      className="my-2.5 flex flex-col gap-1.5"
-      role="group"
-      aria-label="Suggested story choices"
-    >
-      {block.items.map((choice, idx) => (
-        <button
-          key={`${choice.label}-${idx}`}
-          type="button"
-          disabled={!interactive}
-          onClick={() => {
-            if (!interactive) return;
-            playTackRoomAudioCue('click');
-            if (choice.mode === 'send' && onSendChoice) {
-              onSendChoice(choice.sendText);
-            } else {
-              onInsertChoice?.(choice.sendText);
-            }
-          }}
-          className="group w-full text-left flex items-center justify-between gap-2 min-h-[40px] px-3.5 py-2 rounded-lg border border-[var(--tr-choice-border,var(--border-subtle))] bg-[var(--tr-choice-bg,var(--bg-surface-2))] hover:bg-[var(--tr-choice-hover,var(--bg-hover))] hover:border-[var(--accent)] text-[13px] font-medium text-[var(--text-primary)] transition-colors duration-150 cursor-pointer disabled:opacity-55 disabled:cursor-default"
-        >
-          <span className="truncate">{choice.label}</span>
-          <ArrowUpRight
-            className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors"
-            aria-hidden="true"
-          />
-        </button>
-      ))}
-    </div>
-  );
+  return null;
 };

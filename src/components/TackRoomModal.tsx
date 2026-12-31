@@ -310,10 +310,8 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
       const matchedBuiltin = BUILTIN_STABLE_MODULES.find((b) => b.id === checked.module.id);
       if (matchedBuiltin) {
         setInlineNotice({
-          kind: 'info',
-          text: matchedBuiltin.engine?.showcase
-            ? `"${matchedBuiltin.name}" is already built into Tack Room — install or enable it directly above.`
-            : `Module ID "${checked.module.id}" is reserved by a built-in Stable module.`,
+          kind: 'error',
+          text: `Module ID "${checked.module.id}" is reserved by a built-in Stable module.`,
         });
         return;
       }

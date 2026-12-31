@@ -196,14 +196,10 @@ import type { PaletteAction, PaletteSearchThread } from './components/CommandPal
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
 import {
-  AlmanacMarginNotes,
-  ArenaFloatingDock,
-  ArenaPortraitRail,
-  CommandDeckStrip,
-  ContextInspector,
-  SplitDivider,
-  WorkbenchRail,
-  WorkbenchRoster,
+  OutriderChatCastDrawer,
+  OutriderChatInspector,
+  OutriderRail,
+  OutriderSessionBar,
 } from './components/shell/ShellChrome';
 
 const CharacterEditorModal = lazy(() =>
@@ -293,9 +289,9 @@ export default function App() {
   const [zenMode, setZenMode] = useState(false);
   const [chatboxStudioOpen, setChatboxStudioOpen] = useState(false);
   const [globalCustomizeOpen, setGlobalCustomizeOpen] = useState(false);
-  const [mobileRosterOpen, setMobileRosterOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileCastOpen, setMobileCastOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const horseTapTimesRef = useRef<number[]>([]);
@@ -4494,11 +4490,7 @@ export default function App() {
   const updateShellPrefs = (patch: Partial<typeof shellPrefs>) => {
     handleUpdateSettingsPatch({ shellPrefs: { ...shellPrefs, ...patch } });
   };
-  const isFarrierShell = activeShellId === 'farrier' && !effectiveZenMode && !isUltraZen;
-  const isArenaShell = activeShellId === 'arena' && !effectiveZenMode && !isUltraZen;
-  const isAlmanacShell = activeShellId === 'almanac' && !effectiveZenMode && !isUltraZen;
-  const isBridleShell = activeShellId === 'bridle' && !effectiveZenMode && !isUltraZen;
-  const isDoubleStallShell = activeShellId === 'double-stall' && !effectiveZenMode && !isUltraZen;
+  const isOutrider = activeShellId === 'outrider' && !effectiveZenMode && !isUltraZen;
   const activeTabLabel = tabs.find((t) => t.id === activeTab)?.label ?? 'Stable';
   const shellTabs = tabs.map((t) => ({
     id: t.id,
@@ -4515,8 +4507,15 @@ export default function App() {
     handleOpenThread(threadId);
     setActiveTab('characters');
   };
-  const showClassicHeader = !hideTopHeader && !isFarrierShell && !isArenaShell && !isBridleShell;
-  const splitActive = isDoubleStallShell && inActiveChatView;
+  const activeModelLabel =
+    store.backendConfig.activeBackend === 'gemini'
+      ? store.backendConfig.geminiModel || 'Gemini'
+      : store.backendConfig.activeBackend === 'anthropic'
+        ? store.backendConfig.anthropic?.model || 'Anthropic'
+        : store.backendConfig.activeBackend === 'llamacpp'
+          ? store.backendConfig.llamaCpp.model || 'llama.cpp'
+          : store.backendConfig.openaiCompat.model || 'OpenAI Compatible';
+  const showClassicHeader = !hideTopHeader && !isOutrider;
 
   return (
     <WorkspaceStoreProvider store={workspaceStore}>
@@ -4528,59 +4527,23 @@ export default function App() {
       onTouchStart={handleShellTouchStart}
       onTouchEnd={handleShellTouchEnd}
       className={`stable-shell h-dvh w-full flex ${
-        isFarrierShell ? 'flex-row' : 'flex-col'
+        isOutrider ? 'flex-row' : 'flex-col'
       } bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden`}
     >
-      {/* Farrier (Studio Workbench) Left Rail + Live Roster */}
-      {isFarrierShell && (
-        <>
-          <WorkbenchRail
-            tabs={shellTabs}
-            activeTab={activeTab}
-            layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
-            collapsed={shellPrefs.railCollapsed}
-            rosterOpen={shellPrefs.rosterOpen}
-            inspectorOpen={shellPrefs.inspectorOpen}
-            onSelectTab={(id) => handleTabSelect(id as AppTab)}
-            onToggleCollapsed={() => updateShellPrefs({ railCollapsed: !shellPrefs.railCollapsed })}
-            onToggleRoster={() => updateShellPrefs({ rosterOpen: !shellPrefs.rosterOpen })}
-            onToggleInspector={() => updateShellPrefs({ inspectorOpen: !shellPrefs.inspectorOpen })}
-            onOpenCustomize={() => setGlobalCustomizeOpen(true)}
-            onOpenChatbox={() => setChatboxStudioOpen(true)}
-            onHorseClick={() => {
-              handleHorseTap();
-              setActiveTab('characters');
-            }}
-          />
-          <WorkbenchRoster
-            characters={store.characters}
-            threads={store.threads}
-            activeCharacterId={activeCharacter?.id ?? null}
-            activeThreadId={activeThread?.id ?? null}
-            settings={store.settings}
-            open={shellPrefs.rosterOpen}
-            mobileOpen={mobileRosterOpen}
-            onCloseMobile={() => setMobileRosterOpen(false)}
-            onSelectCharacter={handleShellSelectCharacter}
-            onSelectThread={handleShellSelectThread}
-            onCreateCharacter={() => setEditorModal({ mode: 'create' })}
-          />
-        </>
-      )}
-
-      {/* Right Column Wrapper (full-width outside Farrier) */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-      {/* Bridle (Command Deck) Minimal Strip */}
-      {isBridleShell && (
-        <CommandDeckStrip
+      {/* Outrider Left Workspace Spine Rail */}
+      {isOutrider && (
+        <OutriderRail
           tabs={shellTabs}
           activeTab={activeTab}
-          activeLabel={inActiveChatView && activeCharacter ? `${activeTabLabel} / ${activeCharacter.name}` : activeTabLabel}
           layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+          collapsed={shellPrefs.railCollapsed}
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
           onSelectTab={(id) => handleTabSelect(id as AppTab)}
-          onOpenCommandPalette={handleOpenCommandPalette}
+          onToggleCollapsed={() => updateShellPrefs({ railCollapsed: !shellPrefs.railCollapsed })}
           onOpenCustomize={() => setGlobalCustomizeOpen(true)}
           onOpenChatbox={() => setChatboxStudioOpen(true)}
+          onOpenCommandPalette={handleOpenCommandPalette}
           onHorseClick={() => {
             handleHorseTap();
             setActiveTab('characters');
@@ -4588,65 +4551,42 @@ export default function App() {
         />
       )}
 
-      {/* Farrier Compact Breadcrumb Strip (desktop + mobile drawer triggers) */}
-      {isFarrierShell && (
-        <header
-          data-stable-region="header"
-          className="h-11 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileRosterOpen(true)}
-              aria-label="Open roster"
-              className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
-            <span className="text-xs font-medium text-[var(--text-muted)] hidden sm:inline">Farrier</span>
-            <span className="text-xs text-[var(--text-muted)] hidden sm:inline">/</span>
-            <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-              {inActiveChatView && activeCharacter ? activeCharacter.name : activeTabLabel}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setChatboxStudioOpen(true)}
-              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap"
-            >
-              <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span className="hidden sm:inline">Chatbox</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGlobalCustomizeOpen(true)}
-              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Customize</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileInspectorOpen(true)}
-              aria-label="Open inspector"
-              className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              <PanelRight className="w-4 h-4" />
-            </button>
-            <PWAInstallButton />
-          </div>
-        </header>
+      {/* Right Column Wrapper (full-width in Stable mode) */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+
+      {/* Outrider Top Session Breadcrumb & Quick Cast Bar */}
+      {isOutrider && (
+        <OutriderSessionBar
+          activeSectionLabel={activeTabLabel}
+          activeCharacter={inActiveChatView ? (effectiveActiveCharacter ?? activeCharacter ?? null) : null}
+          activeModelLabel={activeModelLabel}
+          activePersonaName={activeChatPersona.name}
+          inChat={inActiveChatView}
+          characters={store.characters}
+          threads={store.threads}
+          settings={store.settings}
+          castOpen={shellPrefs.chatCastOpen}
+          inspectorOpen={shellPrefs.chatInspectorOpen}
+          onOpenMobileNav={() => setMobileNavOpen(true)}
+          onToggleCast={() => updateShellPrefs({ chatCastOpen: !shellPrefs.chatCastOpen })}
+          onToggleInspector={() => updateShellPrefs({ chatInspectorOpen: !shellPrefs.chatInspectorOpen })}
+          onOpenMobileCast={() => setMobileCastOpen(true)}
+          onOpenMobileInspector={() => setMobileInspectorOpen(true)}
+          onSelectCharacter={handleShellSelectCharacter}
+          onSelectThread={handleShellSelectThread}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+          onOpenCommandPalette={handleOpenCommandPalette}
+          rightSlot={<PWAInstallButton />}
+        />
       )}
 
-      {/* Top Bar — Stable (Default), Almanac (Masthead), Double Stall */}
+      {/* Classic Top Bar — Stable (Default) */}
       <header
         data-stable-region="header"
-        className={`stable-header ${isAlmanacShell ? 'h-13' : 'h-11'} shrink-0 ${
+        className={`stable-header h-11 shrink-0 ${
           !showClassicHeader ? 'hidden' : 'flex'
-        } items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-5 border-b ${
-          isAlmanacShell ? 'border-[var(--border-strong)] bg-[var(--bg-app)]' : 'border-[var(--border-subtle)] bg-[var(--bg-header)]'
-        }`}
+        } items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]`}
       >
         {showBrandLogo && (
           <button
@@ -4664,11 +4604,6 @@ export default function App() {
               layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
               className="w-5 h-5"
             />
-            {isAlmanacShell && (
-              <span className="font-display text-sm font-semibold tracking-tight hidden sm:inline">
-                Stable
-              </span>
-            )}
           </button>
         )}
 
@@ -4684,9 +4619,7 @@ export default function App() {
             const iconOnly = Boolean(tab.iconOnly || hideNavLabels);
             const activeStyle = tab.monochrome
               ? 'stable-nav-tab-active bg-[var(--bg-hover)] text-[var(--text-primary)] border-b-2 border-[var(--text-primary)]'
-              : isAlmanacShell
-                ? 'stable-nav-tab-active text-[var(--text-primary)] border-b border-[var(--accent)]'
-                : 'stable-nav-tab-active bg-[var(--bg-active)] text-[var(--text-primary)] border-b-2 border-[var(--accent)]';
+              : 'stable-nav-tab-active bg-[var(--bg-active)] text-[var(--text-primary)] border-b-2 border-[var(--accent)]';
             const idleStyle =
               'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]';
 
@@ -4701,7 +4634,7 @@ export default function App() {
                 aria-current={isActive ? 'page' : undefined}
                 className={`stable-nav-tab inline-flex items-center justify-center gap-1.5 ${
                   iconOnly ? 'px-2.5 min-w-[40px]' : 'px-2.5 sm:px-3'
-                } ${isAlmanacShell ? 'h-13' : 'h-11'} text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                } h-11 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive ? activeStyle : idleStyle
                 }`}
               >
@@ -4713,62 +4646,26 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {isAlmanacShell && inActiveChatView && (
-            <button
-              type="button"
-              onClick={() => updateShellPrefs({ almanacNotesOpen: !shellPrefs.almanacNotesOpen })}
-              className="hidden xl:inline-flex items-center h-7 px-2 rounded-md text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
-              {shellPrefs.almanacNotesOpen ? 'Hide notes' : 'Margin notes'}
-            </button>
-          )}
           <PWAInstallButton />
         </div>
       </header>
 
-      {/* Center Stage Row (with optional Arena Portrait Rail, Double Stall Companion Pane, Almanac Margin Notes) */}
-      <div
-        ref={splitContainerRef}
-        className="flex-1 min-h-0 min-w-0 flex flex-row overflow-hidden relative"
-      >
-      {isArenaShell && inActiveChatView && (
-        <ArenaPortraitRail
-          character={effectiveActiveCharacter ?? activeCharacter ?? null}
-          thread={activeThread ?? null}
+      {/* Center Stage Row (with Outrider Chat Cast Drawer & Live Context Inspector) */}
+      <div className="flex-1 min-h-0 min-w-0 flex flex-row overflow-hidden relative">
+      {isOutrider && inActiveChatView && (
+        <OutriderChatCastDrawer
+          characters={store.characters}
+          threads={store.threads}
+          activeCharacterId={activeCharacter?.id ?? null}
+          activeThread={activeThread ?? null}
           settings={store.settings}
-          visible={shellPrefs.arenaPortraitVisible}
-          onOpenChatbox={() => setChatboxStudioOpen(true)}
-          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
-          onToggleVisible={() => updateShellPrefs({ arenaPortraitVisible: !shellPrefs.arenaPortraitVisible })}
+          open={shellPrefs.chatCastOpen}
+          mobileOpen={mobileCastOpen}
+          onCloseMobile={() => setMobileCastOpen(false)}
+          onSelectCharacter={handleShellSelectCharacter}
+          onSelectThread={handleShellSelectThread}
+          onCreateCharacter={() => setEditorModal({ mode: 'create' })}
         />
-      )}
-
-      {splitActive && (
-        <>
-          <aside
-            data-stable-region="split-pane"
-            aria-label="Split companion pane"
-            style={{ width: `var(--shell-split-ratio, ${shellPrefs.splitRatio}%)` }}
-            className="hidden lg:flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-[var(--bg-surface)]"
-          >
-            <WorkbenchRoster
-              characters={store.characters}
-              threads={store.threads}
-              activeCharacterId={activeCharacter?.id ?? null}
-              activeThreadId={activeThread?.id ?? null}
-              settings={store.settings}
-              open={true}
-              onSelectCharacter={handleShellSelectCharacter}
-              onSelectThread={handleShellSelectThread}
-              onCreateCharacter={() => setEditorModal({ mode: 'create' })}
-            />
-          </aside>
-          <SplitDivider
-            ratio={shellPrefs.splitRatio}
-            containerRef={splitContainerRef}
-            onChangeRatio={(next) => updateShellPrefs({ splitRatio: next })}
-          />
-        </>
       )}
 
       {/* Active Workspace Screen */}
@@ -4781,6 +4678,9 @@ export default function App() {
               settings={store.settings}
               presets={store.presets}
               activePreset={activePreset}
+              isOutrider={isOutrider}
+              outriderTab={shellPrefs.systemSubTab}
+              onChangeOutriderTab={(systemSubTab) => updateShellPrefs({ systemSubTab })}
               onUpdateConfig={(next) =>
                 setStore((prev) => ({ ...prev, backendConfig: next }))
               }
@@ -4850,6 +4750,7 @@ export default function App() {
               settings={store.settings}
               onUpdateSettings={(next) => setStore((prev) => ({ ...prev, settings: next }))}
               onNotify={notify}
+              isOutrider={isOutrider}
             />
           </Suspense>
           </ErrorBoundary>
@@ -4862,6 +4763,11 @@ export default function App() {
             activePersona={activePersona}
             personas={store.personas}
             settings={store.settings}
+            isOutrider={isOutrider}
+            outriderDossierOpen={shellPrefs.charactersDossierOpen}
+            onToggleOutriderDossier={() =>
+              updateShellPrefs({ charactersDossierOpen: !shellPrefs.charactersDossierOpen })
+            }
             onOpenThread={handleOpenThread}
             onOpenOrCreateForChar={handleOpenOrCreateForChar}
             onCreateNewChat={handleCreateNewChat}
@@ -4983,6 +4889,7 @@ export default function App() {
               <ChatView
                 character={effectiveActiveCharacter ?? activeCharacter}
                 baseCharacter={activeCharacter}
+                isOutrider={isOutrider}
                 allCharacters={store.characters}
                 thread={activeThread}
                 characterThreads={characterThreads}
@@ -5092,6 +4999,7 @@ export default function App() {
               forbidExternalMedia={store.settings.forbidExternalMedia}
               mediaCompressionPreset={store.settings.mediaCompressionPreset}
               standaloneBooks={store.standaloneBooks}
+              isOutrider={isOutrider}
               onSelectPersona={(id) =>
                 setStore((prev) => ({ ...prev, activePersonaId: id }))
               }
@@ -5201,6 +5109,7 @@ export default function App() {
               activeGlobalBookIds={store.activeGlobalBookIds}
               globalLoreSettings={store.globalLoreSettings}
               assembledPrompt={assembledPrompt}
+              isOutrider={isOutrider}
               onUpdateCharacter={(updated) =>
                 setStore((prev) => ({
                   ...prev,
@@ -5253,6 +5162,9 @@ export default function App() {
               secrets={store.secrets}
               presets={store.presets}
               activePreset={activePreset}
+              isOutrider={isOutrider}
+              outriderTab={shellPrefs.providerSubTab}
+              onChangeOutriderTab={(providerSubTab) => updateShellPrefs({ providerSubTab })}
               onUpdateConfig={(next) =>
                 setStore((prev) => ({ ...prev, backendConfig: next }))
               }
@@ -5277,6 +5189,9 @@ export default function App() {
             <SettingsView
               store={store}
               settings={store.settings}
+              isOutrider={isOutrider}
+              outriderCategory={shellPrefs.settingsCategory}
+              onChangeOutriderCategory={(settingsCategory) => updateShellPrefs({ settingsCategory })}
               onUpdateSettings={(next: UserSettings) =>
                 setStore((prev) => {
                   const prevLight = isLightTheme(prev.settings.theme, prev.settings.customCss);
@@ -5330,33 +5245,8 @@ export default function App() {
         )}
       </div>{/* End Stage */}
 
-      {isAlmanacShell && inActiveChatView && (
-        <AlmanacMarginNotes
-          character={effectiveActiveCharacter ?? activeCharacter ?? null}
-          thread={activeThread ?? null}
-          personaName={activeChatPersona.name}
-          assembledPrompt={assembledPrompt}
-          open={shellPrefs.almanacNotesOpen}
-          onToggleOpen={() => updateShellPrefs({ almanacNotesOpen: !shellPrefs.almanacNotesOpen })}
-          onOpenChatbox={() => setChatboxStudioOpen(true)}
-        />
-      )}
-      </div>{/* End Center Stage Row */}
-
-      {isArenaShell && (
-        <ArenaFloatingDock
-          tabs={shellTabs}
-          activeTab={activeTab}
-          onSelectTab={(id) => handleTabSelect(id as AppTab)}
-          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
-          onOpenChatbox={() => setChatboxStudioOpen(true)}
-        />
-      )}
-      </div>{/* End Right Column Wrapper */}
-
-      {/* Farrier (Studio Workbench) Right Context Inspector */}
-      {isFarrierShell && (
-        <ContextInspector
+      {isOutrider && inActiveChatView && (
+        <OutriderChatInspector
           character={effectiveActiveCharacter ?? activeCharacter ?? null}
           thread={activeThread ?? null}
           personas={store.personas}
@@ -5365,7 +5255,7 @@ export default function App() {
           activePresetId={activePreset.id}
           assembledPrompt={assembledPrompt}
           settings={store.settings}
-          open={shellPrefs.inspectorOpen}
+          open={shellPrefs.chatInspectorOpen}
           mobileOpen={mobileInspectorOpen}
           onCloseMobile={() => setMobileInspectorOpen(false)}
           onSelectPersona={handleChatSelectPersona}
@@ -5378,6 +5268,8 @@ export default function App() {
           onEditCharacter={(card) => setEditorModal({ mode: 'edit', card })}
         />
       )}
+      </div>{/* End Center Stage Row */}
+      </div>{/* End Right Column Wrapper */}
 
       {/* Shared Tack Room Manager Modal (accessible from Settings or Chat Header) */}
       {tackRoomModalOpen && (
@@ -5504,7 +5396,7 @@ export default function App() {
         }}
       />
 
-      {showUltraZenBlob && !isArenaShell && (
+      {showUltraZenBlob && !isOutrider && (
         <UltraZenBlobNav
           tabs={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon }))}
           activeTab={activeTab}

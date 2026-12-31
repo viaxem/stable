@@ -77,6 +77,7 @@ interface LorebookViewProps {
   onDeleteStandaloneBook: (bookId: string) => void;
   onDeleteAllLorebooks: () => void;
   onNotify?: (msg: string) => void;
+  isOutrider?: boolean;
 }
 
 type BookOption = {
@@ -137,11 +138,13 @@ export const LorebookView: React.FC<LorebookViewProps> = ({
   onDeleteStandaloneBook,
   onDeleteAllLorebooks,
   onNotify,
+  isOutrider = false,
 }) => {
   const [selectedBookKey, setSelectedBookKey] = useState<string | null>(null);
   const [libraryTab, setLibraryTab] = useState<'lorebooks' | 'scripts'>('lorebooks');
   const [librarySearch, setLibrarySearch] = useState('');
   const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
+  const [mobileAtlasStep, setMobileAtlasStep] = useState<'library' | 'index' | 'editor'>('library');
   const [advancedOpenId, setAdvancedOpenId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [showGlobalSettings, setShowGlobalSettings] = useState(false);
@@ -631,6 +634,808 @@ export const LorebookView: React.FC<LorebookViewProps> = ({
       </div>
     );
   };
+
+  if (isOutrider) {
+    const activeOpt = selectedOption ?? allBooks[0] ?? null;
+    const effectiveBook = activeOpt?.book ?? null;
+    const isScriptActive = Boolean(activeOpt?.isScript);
+    const activeKey = activeOpt?.key ?? null;
+
+    const updateAtlasBook = (nextBook: CharacterBook) => {
+      if (!activeOpt) return;
+      if (activeOpt.kind === 'character' && activeOpt.character) {
+        onUpdateCharacter({
+          ...activeOpt.character,
+          character_book: nextBook,
+          updatedAt: Date.now(),
+        });
+      } else if (activeOpt.kind === 'standalone' && activeOpt.book.id) {
+        onUpdateStandaloneBook(activeOpt.book.id, nextBook);
+      }
+    };
+
+    const atlasFilteredEntries = (() => {
+      if (!effectiveBook || isScriptActive) return [];
+      const q = query.trim().toLowerCase();
+      if (!q) return effectiveBook.entries;
+      return effectiveBook.entries.filter(
+        (entry) =>
+          (entry.name ?? '').toLowerCase().includes(q) ||
+          (entry.comment ?? '').toLowerCase().includes(q) ||
+          entry.keys.some((k) => k.toLowerCase().includes(q)) ||
+          entry.secondary_keys.some((k) => k.toLowerCase().includes(q)) ||
+          entry.content.toLowerCase().includes(q)
+      );
+    })();
+
+    const selectedEntry =
+      !isScriptActive && effectiveBook
+        ? effectiveBook.entries.find((e) => e.id === expandedEntryId) ??
+          atlasFilteredEntries[0] ??
+          effectiveBook.entries[0] ??
+          null
+        : null;
+
+    const patchAtlasEntry = (entryId: string, patch: Partial<LoreEntry>) => {
+      if (!effectiveBook) return;
+      updateAtlasBook({
+        ...effectiveBook,
+        entries: effectiveBook.entries.map((item) =>
+          item.id === entryId ? { ...item, ...patch } : item
+        ),
+      });
+    };
+
+    const handleAtlasAddEntry = () => {
+      if (!effectiveBook) return;
+      const newEntry: LoreEntry = {
+        id: `lore-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: 'New Entry',
+        comment: '',
+        keys: ['keyword'],
+        secondary_keys: [],
+        content: '',
+        enabled: true,
+        is_constant: false,
+        insertion_order: (effectiveBook.entries.length + 1) * 10,
+        case_sensitive: false,
+        position: 'before_char',
+        depth: 4,
+        selective_logic: 0,
+        use_regex: false,
+        match_whole_words: false,
+        probability: 100,
+        sticky: 0,
+        cooldown: 0,
+        delay: 0,
+        exclude_recursion: false,
+        prevent_recursion: false,
+        extensions: {},
+      };
+      updateAtlasBook({ ...effectiveBook, entries: [newEntry, ...effectiveBook.entries] });
+      setExpandedEntryId(newEntry.id);
+      setMobileAtlasStep('editor');
+    };
+
+    const libQ = librarySearch.trim().toLowerCase();
+    const filterLib = (list: BookOption[]) =>
+      libQ ? list.filter((b) => b.label.toLowerCase().includes(libQ)) : list;
+
+    const renderBookRow = (opt: BookOption) => {
+      const isSelected = activeKey === opt.key;
+      const isGloballyActive = opt.kind === 'standalone' && activeGlobalBookIds.includes(opt.id);
+      const countLabel = opt.isScript ? 'JS' : `${opt.book.entries.length}`;
+      return (
+        <div
+          key={opt.key}
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 border transition-colors ${
+            isSelected
+              ? 'bg-[var(--bg-active)] border-[var(--accent)]/60 text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedBookKey(opt.key);
+              setExpandedEntryId(null);
+              setScriptTestResult(null);
+              setMobileAtlasStep(opt.isScript ? 'editor' : 'index');
+            }}
+            className="flex-1 min-w-0 text-left flex items-center gap-2"
+          >
+            {opt.isScript ? (
+              <Code2 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            ) : (
+              <BookOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+            )}
+            <span className="text-xs font-medium truncate">{opt.label}</span>
+          </button>
+          <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+            {countLabel}
+          </span>
+          {opt.kind === 'standalone' && (
+            <button
+              type="button"
+              aria-pressed={isGloballyActive}
+              aria-label={`Toggle ${opt.label} globally`}
+              title={isGloballyActive ? 'Global ON' : 'Global OFF'}
+              onClick={() => onToggleGlobalBookId(opt.id)}
+              className={`h-4 w-7 rounded-full transition-colors relative shrink-0 ${
+                isGloballyActive ? 'bg-[var(--accent)]' : 'bg-[var(--bg-input)] border border-[var(--border-strong)]'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                  isGloballyActive ? 'left-3.5' : 'left-0.5'
+                }`}
+              />
+            </button>
+          )}
+        </div>
+      );
+    };
+
+    return (
+      <div className="stable-view stable-view-lorebooks flex-1 min-h-0 flex flex-row overflow-hidden bg-[var(--bg-app)]">
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".stbl,.json,.js,.txt,application/json,text/javascript"
+          onChange={handleImportFile}
+          className="hidden"
+        />
+
+        {/* Column 1: Library Tree */}
+        <aside
+          data-outrider-pane="lore-library"
+          aria-label="Lorebook library tree"
+          className={`${
+            mobileAtlasStep === 'library' ? 'flex' : 'hidden'
+          } lg:flex flex-col w-full lg:w-[256px] shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 min-h-0`}
+        >
+          <div className="p-3 border-b border-[var(--border-subtle)] space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <h1 className="font-display text-base font-semibold text-[var(--text-primary)] tracking-tight">
+                World Atlas
+              </h1>
+              <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
+                {activeGlobalCount} on
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  handleNewBook();
+                  setMobileAtlasStep('index');
+                }}
+                className="h-7 rounded-md bg-[var(--accent)] text-[11px] font-semibold text-[var(--accent-fg)] inline-flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3 h-3" />
+                Book
+              </button>
+              <button
+                type="button"
+                data-testid="new-script-btn"
+                onClick={() => {
+                  handleNewScript();
+                  setMobileAtlasStep('editor');
+                }}
+                className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1"
+              >
+                <Code2 className="w-3 h-3 text-[var(--accent)]" />
+                Script
+              </button>
+              <button
+                type="button"
+                data-testid="lore-import-btn"
+                onClick={() => importInputRef.current?.click()}
+                className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center justify-center gap-1"
+              >
+                <Upload className="w-3 h-3" />
+                Import
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportAllModalOpen(true)}
+                disabled={standaloneBooks.length === 0}
+                className="h-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 inline-flex items-center justify-center gap-1"
+              >
+                <Download className="w-3 h-3" />
+                Export
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={librarySearch}
+                onChange={(e) => setLibrarySearch(e.target.value)}
+                placeholder="Filter library..."
+                className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-2 space-y-3">
+            {/* Compact Global Budgets */}
+            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-2.5 space-y-2 text-[11px]">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                Global Activation
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[var(--text-muted)]">Scan depth</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={globalLoreSettings.scanDepth}
+                    onChange={(e) =>
+                      onUpdateGlobalLoreSettings({
+                        ...globalLoreSettings,
+                        scanDepth: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                      })
+                    }
+                    className="w-full h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-mono tabular-nums text-[var(--text-primary)]"
+                  />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="text-[10px] text-[var(--text-muted)]">Token budget</span>
+                  <input
+                    type="number"
+                    min={64}
+                    max={16000}
+                    value={globalLoreSettings.tokenBudget}
+                    onChange={(e) =>
+                      onUpdateGlobalLoreSettings({
+                        ...globalLoreSettings,
+                        tokenBudget: Math.max(64, Math.min(16000, Number(e.target.value) || 512)),
+                      })
+                    }
+                    className="w-full h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-mono tabular-nums text-[var(--text-primary)]"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {filterLib(lorebookLibrary).length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                  Lorebooks ({lorebookLibrary.length})
+                </div>
+                {filterLib(lorebookLibrary).map(renderBookRow)}
+              </div>
+            )}
+
+            {filterLib(scriptLibrary).length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                  Scripts ({scriptLibrary.length})
+                </div>
+                {filterLib(scriptLibrary).map(renderBookRow)}
+              </div>
+            )}
+
+            {filterLib(integratedLibrary).length > 0 && (
+              <div className="space-y-0.5">
+                <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                  Character Books ({integratedLibrary.length})
+                </div>
+                {filterLib(integratedLibrary).map(renderBookRow)}
+              </div>
+            )}
+
+            {allBooks.length === 0 && (
+              <p className="px-2 py-6 text-center text-xs text-[var(--text-muted)]">
+                No lorebooks yet. Create a book or import JSON/.stbl.
+              </p>
+            )}
+          </div>
+        </aside>
+
+        {/* Column 2: Entry Index */}
+        <section
+          data-outrider-pane="lore-index"
+          aria-label="Lorebook entry index"
+          className={`${
+            mobileAtlasStep === 'index' ? 'flex' : 'hidden'
+          } lg:flex flex-col w-full lg:w-[272px] shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-app)] min-h-0`}
+        >
+          <div className="p-3 border-b border-[var(--border-subtle)] space-y-2 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setMobileAtlasStep('library')}
+                className="lg:hidden px-2 py-1 rounded border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+              >
+                Books
+              </button>
+              <span className="text-xs font-semibold text-[var(--text-primary)] truncate flex-1">
+                {activeOpt ? activeOpt.label : 'Entries'}
+              </span>
+              {activeOpt && !isScriptActive && (
+                <button
+                  type="button"
+                  onClick={handleAtlasAddEntry}
+                  className="h-7 px-2 rounded-md bg-[var(--bg-active)] border border-[var(--accent)]/50 text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-3 h-3 text-[var(--accent)]" />
+                  Entry
+                </button>
+              )}
+            </div>
+            {activeOpt && !isScriptActive && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  aria-label="Filter entries by keyword"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Filter entries or keys..."
+                  className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]/60">
+            {!activeOpt ? (
+              <p className="p-4 text-xs text-[var(--text-muted)]">Select a lorebook from the left tree.</p>
+            ) : isScriptActive ? (
+              <div className="p-4 space-y-2 text-xs text-[var(--text-muted)]">
+                <p>Editing dynamic LoreScript.</p>
+                <button
+                  type="button"
+                  onClick={() => setMobileAtlasStep('editor')}
+                  className="lg:hidden px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-semibold"
+                >
+                  Open Script Editor
+                </button>
+              </div>
+            ) : atlasFilteredEntries.length > 0 ? (
+              atlasFilteredEntries.map((entry) => {
+                const isSelected = selectedEntry?.id === entry.id;
+                const displayTitle = entry.name?.trim() || entry.keys[0] || 'Untitled entry';
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setExpandedEntryId(entry.id);
+                      setMobileAtlasStep('editor');
+                    }}
+                    className={`w-full text-left px-3 py-2.5 transition-colors space-y-0.5 ${
+                      isSelected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs font-medium truncate ${
+                          entry.enabled ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] line-through'
+                        }`}
+                      >
+                        {displayTitle}
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                        {entry.is_constant ? 'const' : `#${entry.insertion_order}`}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)] truncate">
+                      {entry.keys.join(', ') || 'No trigger keys'}
+                    </div>
+                  </button>
+                );
+              })
+            ) : (
+              <p className="p-4 text-xs text-[var(--text-muted)]">No matching entries.</p>
+            )}
+          </div>
+        </section>
+
+        {/* Column 3: Live Entry / Script Editor */}
+        <section
+          data-outrider-pane="lore-editor"
+          aria-label="Lorebook entry editor"
+          className={`${
+            mobileAtlasStep === 'editor' ? 'flex' : 'hidden'
+          } lg:flex flex-1 min-w-0 flex-col h-full bg-[var(--bg-app)] min-h-0`}
+        >
+          {!activeOpt || !effectiveBook ? (
+            <div className="flex-1 flex items-center justify-center p-6 text-xs text-[var(--text-muted)]">
+              Create or select a Lorebook or Script to start editing in the World Atlas IDE.
+            </div>
+          ) : isScriptActive ? (
+            <div className="flex flex-col h-full min-h-0">
+              <div className="shrink-0 px-4 py-2.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileAtlasStep('library')}
+                    className="lg:hidden px-2 py-1 rounded border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+                  >
+                    Back
+                  </button>
+                  <input
+                    type="text"
+                    aria-label="Script name"
+                    value={effectiveBook.name ?? ''}
+                    onChange={(e) => updateAtlasBook({ ...effectiveBook, name: e.target.value })}
+                    className="flex-1 max-w-sm h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScriptTestResult(
+                        runLoreScript({
+                          scriptCode: effectiveBook.scriptCode ?? '',
+                          messages: Array.from({ length: Math.max(1, scriptTestCount) }, (_, idx) => ({
+                            role: idx % 2 === 0 ? ('user' as const) : ('assistant' as const),
+                            content: idx === Math.max(1, scriptTestCount) - 1 ? scriptTestMsg : '...',
+                          })),
+                          characterName: 'Character',
+                        })
+                      )
+                    }
+                    className="h-8 px-3 rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)]"
+                  >
+                    Run Test
+                  </button>
+                  {activeOpt.kind === 'standalone' && (
+                    <button
+                      type="button"
+                      onClick={() => setExportModalBook(effectiveBook)}
+                      className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]"
+                    >
+                      Export
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+                <textarea
+                  value={effectiveBook.scriptCode ?? ''}
+                  onChange={(e) => updateAtlasBook({ ...effectiveBook, scriptCode: e.target.value })}
+                  spellCheck={false}
+                  className="flex-1 min-h-[280px] w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3.5 font-mono text-xs leading-relaxed text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-2">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                    Test Input &amp; Output
+                  </div>
+                  <input
+                    type="text"
+                    value={scriptTestMsg}
+                    onChange={(e) => setScriptTestMsg(e.target.value)}
+                    className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+                  />
+                  {scriptTestResult && (
+                    <pre className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-app)] p-2.5 text-[11px] font-mono text-[var(--text-secondary)] overflow-x-auto whitespace-pre-wrap">
+                      {scriptTestResult.error
+                        ? `Error: ${scriptTestResult.error}`
+                        : [
+                            scriptTestResult.personalityAppend
+                              ? `[personality] ${scriptTestResult.personalityAppend}`
+                              : '',
+                            scriptTestResult.scenarioAppend
+                              ? `[scenario] ${scriptTestResult.scenarioAppend}`
+                              : '',
+                            Object.keys(scriptTestResult.variablePatch).length > 0
+                              ? `[vars] ${JSON.stringify(scriptTestResult.variablePatch)}`
+                              : '',
+                            scriptTestResult.logs.length > 0
+                              ? `[logs]\n${scriptTestResult.logs.join('\n')}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join('\n\n') || 'No output emitted.'}
+                    </pre>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : !selectedEntry ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
+              <p className="text-xs text-[var(--text-muted)]">
+                This lorebook has no entries yet.
+              </p>
+              <button
+                type="button"
+                onClick={handleAtlasAddEntry}
+                className="h-8 px-3 rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)] inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add First Entry
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col h-full min-h-0">
+              <div className="shrink-0 px-4 py-2.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => setMobileAtlasStep('index')}
+                    className="lg:hidden px-2 py-1 rounded border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+                  >
+                    Index
+                  </button>
+                  <input
+                    type="text"
+                    value={selectedEntry.name ?? ''}
+                    placeholder="Entry title"
+                    onChange={(e) => patchAtlasEntry(selectedEntry.id, { name: e.target.value })}
+                    className="flex-1 max-w-md h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-sm font-semibold text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+                <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                  <span className="font-mono tabular-nums text-[var(--text-muted)]">
+                    {estimateTokens(selectedEntry.content)} tok
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setExportModalBook(effectiveBook)}
+                    className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)]"
+                  >
+                    Export
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateAtlasBook({
+                        ...effectiveBook,
+                        entries: effectiveBook.entries.filter((e) => e.id !== selectedEntry.id),
+                      });
+                      setExpandedEntryId(null);
+                    }}
+                    aria-label="Delete selected entry"
+                    className="h-8 w-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--danger)]"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                {/* Inline Book Name & Toggle Bar */}
+                <div className="flex flex-wrap items-center gap-4 pb-3 border-b border-[var(--border-subtle)] text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <SegmentedToggle
+                      checked={selectedEntry.enabled}
+                      onChange={(enabled) => patchAtlasEntry(selectedEntry.id, { enabled })}
+                      ariaLabel="Entry enabled"
+                    />
+                    <span>Enabled</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <SegmentedToggle
+                      checked={selectedEntry.is_constant}
+                      onChange={(is_constant) => patchAtlasEntry(selectedEntry.id, { is_constant })}
+                      ariaLabel="Always active"
+                    />
+                    <span>Constant</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <SegmentedToggle
+                      checked={Boolean(selectedEntry.use_regex)}
+                      onChange={(use_regex) => patchAtlasEntry(selectedEntry.id, { use_regex })}
+                      ariaLabel="Use regex keys"
+                    />
+                    <span>Regex</span>
+                  </label>
+                </div>
+
+                {/* Keys & Placement Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Trigger Keys (comma-separated)
+                    </span>
+                    <input
+                      type="text"
+                      value={selectedEntry.keys.join(', ')}
+                      onChange={(e) =>
+                        patchAtlasEntry(selectedEntry.id, {
+                          keys: e.target.value
+                            .split(',')
+                            .map((k) => k.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Secondary Keys
+                    </span>
+                    <input
+                      type="text"
+                      value={selectedEntry.secondary_keys.join(', ')}
+                      onChange={(e) =>
+                        patchAtlasEntry(selectedEntry.id, {
+                          secondary_keys: e.target.value
+                            .split(',')
+                            .map((k) => k.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      Insertion Position
+                    </span>
+                    <select
+                      value={selectedEntry.position}
+                      onChange={(e) =>
+                        patchAtlasEntry(selectedEntry.id, {
+                          position: e.target.value as LorePosition,
+                        })
+                      }
+                      className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)]"
+                    >
+                      {(Object.keys(POSITION_LABELS) as LorePosition[]).map((pos) => (
+                        <option key={pos} value={pos}>
+                          {POSITION_LABELS[pos]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">Order</span>
+                      <input
+                        type="number"
+                        value={selectedEntry.insertion_order}
+                        onChange={(e) =>
+                          patchAtlasEntry(selectedEntry.id, {
+                            insertion_order: Number(e.target.value) || 0,
+                          })
+                        }
+                        className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono tabular-nums text-[var(--text-primary)]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Chance %
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={selectedEntry.probability ?? 100}
+                        onChange={(e) =>
+                          patchAtlasEntry(selectedEntry.id, {
+                            probability: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-full h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono tabular-nums text-[var(--text-primary)]"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Content Editor */}
+                <label className="block space-y-1.5">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Injected Lore Content
+                  </span>
+                  <textarea
+                    rows={12}
+                    value={selectedEntry.content}
+                    onChange={(e) => patchAtlasEntry(selectedEntry.id, { content: e.target.value })}
+                    className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3.5 text-xs leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Author Notes (not sent to AI)
+                  </span>
+                  <input
+                    type="text"
+                    value={selectedEntry.comment ?? ''}
+                    onChange={(e) => patchAtlasEntry(selectedEntry.id, { comment: e.target.value })}
+                    className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 text-xs text-[var(--text-secondary)]"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Export All Modal */}
+        {exportAllModalOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setExportAllModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Export World Atlas
+              </h2>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExportAll('json', 'all')}
+                  className="flex-1 h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-primary)]"
+                >
+                  JSON Bundle
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportAll('stbl', 'all')}
+                  className="flex-1 h-9 rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  .stbl Pack
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportAllModalOpen(false)}
+                className="w-full h-8 text-xs text-[var(--text-muted)]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Export Single Modal */}
+        {exportModalBook && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setExportModalBook(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                Export {exportModalBook.name || 'Lorebook'}
+              </h2>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleExport(exportModalBook, 'worldbook')}
+                  className="h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-xs font-medium text-[var(--text-primary)]"
+                >
+                  Worldbook JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExport(exportModalBook, 'stbl')}
+                  className="h-9 rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  .stbl Bundle
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportModalBook(null)}
+                className="w-full h-8 text-xs text-[var(--text-muted)]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="stable-view stable-view-lorebooks flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">

@@ -35,6 +35,7 @@ interface ExtrasViewProps {
   settings: UserSettings;
   onUpdateSettings: (next: UserSettings) => void;
   onNotify: (msg: string) => void;
+  isOutrider?: boolean;
 }
 
 const PLACEMENT_OPTIONS: Array<{ id: RegexPlacement; label: string }> = [
@@ -434,6 +435,7 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
   settings,
   onUpdateSettings,
   onNotify,
+  isOutrider = false,
 }) => {
   const [section, setSection] = useState<ExtrasSection>('features');
 
@@ -634,51 +636,116 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
   };
 
   return (
-    <div className="stable-view stable-view-extras flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">
-      <div className="max-w-4xl mx-auto space-y-5 pb-10">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-            <div>
-              <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Extras
-              </h1>
-              <p className="text-xs text-[var(--text-muted)]">
-                Toggle optional RP chrome (disabled features unmount completely), custom{' '}
-                <code className="font-mono text-[var(--accent)]">*\</code> commands, and regex rules.
-              </p>
+    <div
+      className={`stable-view stable-view-extras flex-1 min-h-0 bg-[var(--bg-app)] ${
+        isOutrider
+          ? 'flex flex-col md:flex-row overflow-hidden'
+          : 'overflow-y-auto px-4 sm:px-6 py-4'
+      }`}
+    >
+      {isOutrider && (
+        <aside
+          data-outrider-pane="extras-rail"
+          aria-label="Extras sections"
+          className="shrink-0 border-b md:border-b-0 md:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] md:w-60 flex flex-col"
+        >
+          <div className="hidden md:flex items-center gap-2 px-4 py-3.5 border-b border-[var(--border-subtle)]">
+            <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <div className="min-w-0">
+              <div className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
+                Extras Lab
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">
+                {enabledFeatureCount}/{ALL_TOGGLE_ITEMS.length} modules active
+              </div>
             </div>
           </div>
-        </div>
+          <nav
+            role="tablist"
+            aria-label="Extras sections"
+            className="flex md:flex-col gap-1 overflow-x-auto px-3 py-2.5 md:p-3 flex-1"
+          >
+            {sections.map((s) => {
+              const active = section === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSection(s.id)}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors min-h-[38px] border ${
+                    active
+                      ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border-[var(--accent)]/60'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border-transparent'
+                  }`}
+                >
+                  <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
+                    {s.icon}
+                  </span>
+                  <span>{s.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      )}
 
-        {/* Sub-navigation */}
-        <div
-          role="tablist"
-          aria-label="Extras sections"
-          className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] pb-2"
-        >
-          {sections.map((s) => {
-            const active = section === s.id;
-            return (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setSection(s.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors min-h-[36px] ${
-                  active
-                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--accent)]/60'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
-                }`}
-              >
-                {s.icon}
-                <span>{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
+      <div
+        className={
+          isOutrider
+            ? 'flex-1 min-w-0 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5'
+            : ''
+        }
+      >
+        <div className={isOutrider ? 'max-w-5xl mx-auto space-y-5 pb-12' : 'max-w-4xl mx-auto space-y-5 pb-10'}>
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              {!isOutrider && <Sparkles className="w-4 h-4 text-[var(--accent)]" />}
+              <div>
+                <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                  {isOutrider
+                    ? sections.find((s) => s.id === section)?.label ?? 'Extras'
+                    : 'Extras'}
+                </h1>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Toggle optional RP chrome (disabled features unmount completely), custom{' '}
+                  <code className="font-mono text-[var(--accent)]">*\</code> commands, and regex rules.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Sub-navigation (Stable default only — Outrider uses left rail) */}
+          {!isOutrider && (
+            <div
+              role="tablist"
+              aria-label="Extras sections"
+              className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] pb-2"
+            >
+              {sections.map((s) => {
+                const active = section === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSection(s.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors min-h-[36px] ${
+                      active
+                        ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--accent)]/60'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
+                    }`}
+                  >
+                    {s.icon}
+                    <span>{s.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
         {/* Features Hub */}
         {section === 'features' && (
@@ -1184,6 +1251,7 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
           </Suspense>
         )}
 
+        </div>
       </div>
     </div>
   );

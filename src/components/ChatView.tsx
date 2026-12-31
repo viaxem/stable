@@ -341,6 +341,7 @@ interface ChatViewProps {
   zenMode?: boolean;
   ultraZenMode?: boolean;
   onSetZenMode?: (next: boolean) => void;
+  isOutrider?: boolean;
 }
 
 
@@ -436,6 +437,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   zenMode: controlledZenMode,
   ultraZenMode = false,
   onSetZenMode,
+  isOutrider = false,
 }) => {
   type SidebarExpandedField =
     | null
@@ -2060,7 +2062,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   }, [totalMessages, hiddenEarlierCount]);
 
   return (
-    <div className="stable-view stable-view-chat flex-1 min-h-0 min-w-0 flex flex-col relative overflow-x-hidden">
+    <div
+      data-outrider-chat={isOutrider ? 'true' : undefined}
+      className="stable-view stable-view-chat flex-1 min-h-0 min-w-0 flex flex-col relative overflow-x-hidden"
+    >
       {/* Main Chat Box */}
       <main
         className="stable-chat-main flex-1 min-h-0 min-w-0 flex flex-col bg-[var(--bg-app)] relative overflow-x-hidden"

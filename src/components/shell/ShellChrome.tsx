@@ -1,8 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
+  ChevronsUpDown,
   Command,
   Dices,
+  Menu,
   MessageSquareText,
   PanelLeft,
   PanelLeftClose,
@@ -11,8 +14,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
-  Sparkles,
-  User,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -35,207 +37,590 @@ export interface ShellNavTab {
   monochrome?: boolean;
 }
 
-interface WorkbenchRailProps {
+interface OutriderRailProps {
   tabs: ShellNavTab[];
   activeTab: string;
   layoutId: string;
   collapsed: boolean;
-  rosterOpen: boolean;
-  inspectorOpen: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
   onSelectTab: (id: string) => void;
   onToggleCollapsed: () => void;
-  onToggleRoster: () => void;
-  onToggleInspector: () => void;
   onOpenCustomize: () => void;
   onOpenChatbox: () => void;
+  onOpenCommandPalette: () => void;
   onHorseClick: () => void;
 }
 
-export const WorkbenchRail: React.FC<WorkbenchRailProps> = React.memo(({
+export const OutriderRail: React.FC<OutriderRailProps> = React.memo(({
   tabs,
   activeTab,
   layoutId,
   collapsed,
-  rosterOpen,
-  inspectorOpen,
+  mobileOpen,
+  onCloseMobile,
   onSelectTab,
   onToggleCollapsed,
-  onToggleRoster,
-  onToggleInspector,
   onOpenCustomize,
   onOpenChatbox,
+  onOpenCommandPalette,
   onHorseClick,
 }) => {
-  return (
-    <aside
-      data-stable-region="nav"
-      aria-label="Workbench navigation"
-      style={{ width: 'var(--shell-rail-w, 176px)' }}
-      className="hidden lg:flex flex-col shrink-0 h-full border-r border-[var(--shell-border,var(--border-subtle))] bg-[var(--shell-bg-rail,var(--bg-header))] select-none"
-    >
-      <div className={`h-11 shrink-0 flex items-center border-b border-[var(--border-subtle)] ${collapsed ? 'justify-center px-1' : 'justify-between px-3'}`}>
-        <button
-          type="button"
-          onClick={onHorseClick}
-          title="Stable"
-          aria-label="Stable home"
-          className="inline-flex items-center gap-2 text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors min-w-0"
+  const renderContent = (isMobile: boolean) => {
+    const isSlim = !isMobile && collapsed;
+    return (
+      <div className="flex flex-col h-full min-h-0 select-none">
+        {/* Brand Spine Header */}
+        <div
+          className={`h-11 shrink-0 flex items-center border-b border-[var(--border-subtle)] ${
+            isSlim ? 'justify-center px-1' : 'justify-between px-3'
+          }`}
         >
-          <StableHorseLogo layoutId={layoutId} className="w-5 h-5 shrink-0" />
-          {!collapsed && (
-            <span className="font-display text-sm font-semibold tracking-tight truncate">
-              Stable
-            </span>
-          )}
-        </button>
-        {!collapsed && (
           <button
             type="button"
-            onClick={onToggleCollapsed}
-            title="Collapse rail"
-            aria-label="Collapse navigation rail"
-            className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            onClick={() => {
+              onHorseClick();
+              if (isMobile) onCloseMobile();
+            }}
+            title="Outrider Studio"
+            aria-label="Stable Outrider home"
+            className="inline-flex items-center gap-2 text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors min-w-0"
           >
-            <PanelLeftClose className="w-3.5 h-3.5" />
+            <StableHorseLogo layoutId={layoutId} className="w-5 h-5 shrink-0" />
+            {!isSlim && (
+              <span className="font-display text-sm font-semibold tracking-tight truncate">
+                Outrider
+              </span>
+            )}
           </button>
-        )}
+          {isMobile ? (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation"
+              className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            !isSlim && (
+              <button
+                type="button"
+                onClick={onToggleCollapsed}
+                title="Collapse sidebar"
+                aria-label="Collapse navigation rail"
+                className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              </button>
+            )
+          )}
+        </div>
+
+        {/* Workspace Sections */}
+        <nav
+          data-tour-target="nav-bar"
+          aria-label="Primary workspace navigation"
+          className="flex-1 overflow-y-auto py-3 px-2 space-y-1"
+        >
+          {!isSlim && (
+            <div className="px-2 pb-1 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]/80">
+              Workspace
+            </div>
+          )}
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={tab.iconOnly ? 'tab-extras-icon' : `tab-${tab.id}`}
+                aria-current={active ? 'page' : undefined}
+                title={isSlim ? tab.label : undefined}
+                onClick={() => {
+                  onSelectTab(tab.id);
+                  if (isMobile) onCloseMobile();
+                }}
+                className={`w-full flex items-center gap-2.5 rounded-lg h-9 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isSlim ? 'justify-center px-0' : 'px-2.5'
+                } ${
+                  active
+                    ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
+                }`}
+              >
+                <span className={active ? 'text-[var(--accent)] shrink-0' : 'shrink-0'}>
+                  {tab.icon}
+                </span>
+                {!isSlim && <span className="truncate">{tab.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Pinned Studio Controls */}
+        <div className="shrink-0 border-t border-[var(--border-subtle)] p-2 space-y-1">
+          {!isSlim && (
+            <div className="px-2 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]/80">
+              Studio
+            </div>
+          )}
+          {!isMobile && isSlim && (
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              title="Expand sidebar"
+              aria-label="Expand navigation rail"
+              className="w-full h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onOpenCommandPalette();
+              if (isMobile) onCloseMobile();
+            }}
+            title="Command palette"
+            className={`w-full flex items-center gap-2.5 rounded-lg h-8 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
+              isSlim ? 'justify-center px-0' : 'px-2.5'
+            }`}
+          >
+            <Command className="w-3.5 h-3.5 shrink-0" />
+            {!isSlim && <span>Palette</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenChatbox();
+              if (isMobile) onCloseMobile();
+            }}
+            title="Customize chatbox"
+            className={`w-full flex items-center gap-2.5 rounded-lg h-8 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
+              isSlim ? 'justify-center px-0' : 'px-2.5'
+            }`}
+          >
+            <MessageSquareText className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+            {!isSlim && <span>Chatbox</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenCustomize();
+              if (isMobile) onCloseMobile();
+            }}
+            title="Customize architecture, themes & layouts"
+            className={`w-full flex items-center gap-2.5 rounded-lg h-8 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
+              isSlim ? 'justify-center px-0' : 'px-2.5'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            {!isSlim && <span>Customize</span>}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {/* Desktop Spine Rail */}
+      <aside
+        data-stable-region="nav"
+        aria-label="Outrider navigation rail"
+        style={{ width: 'var(--shell-rail-w, 192px)' }}
+        className="hidden lg:flex flex-col shrink-0 h-full border-r border-[var(--shell-border,var(--border-subtle))] bg-[var(--shell-bg-rail,var(--bg-header))]"
+      >
+        {renderContent(false)}
+      </aside>
+
+      {/* Mobile Slide-Over Navigation */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex bg-black/60 backdrop-blur-[2px]"
+          onClick={onCloseMobile}
+        >
+          <aside
+            data-stable-region="nav"
+            aria-label="Outrider navigation menu"
+            onClick={(e) => e.stopPropagation()}
+            className="w-[min(264px,82vw)] h-full bg-[var(--bg-header)] border-r border-[var(--border-strong)] shadow-2xl"
+          >
+            {renderContent(true)}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+});
+OutriderRail.displayName = 'OutriderRail';
+
+interface OutriderSessionBarProps {
+  activeSectionLabel: string;
+  activeCharacter: CharacterCard | null;
+  activeModelLabel: string;
+  activePersonaName: string;
+  inChat: boolean;
+  characters: CharacterCard[];
+  threads: ChatThread[];
+  settings: UserSettings;
+  castOpen: boolean;
+  inspectorOpen: boolean;
+  onOpenMobileNav: () => void;
+  onToggleCast: () => void;
+  onToggleInspector: () => void;
+  onOpenMobileCast: () => void;
+  onOpenMobileInspector: () => void;
+  onSelectCharacter: (charId: string) => void;
+  onSelectThread: (threadId: string) => void;
+  onOpenChatbox: () => void;
+  onOpenCustomize: () => void;
+  onOpenCommandPalette: () => void;
+  rightSlot?: React.ReactNode;
+}
+
+export const OutriderSessionBar: React.FC<OutriderSessionBarProps> = React.memo(({
+  activeSectionLabel,
+  activeCharacter,
+  activeModelLabel,
+  activePersonaName,
+  inChat,
+  characters,
+  threads,
+  settings,
+  castOpen,
+  inspectorOpen,
+  onOpenMobileNav,
+  onToggleCast,
+  onToggleInspector,
+  onOpenMobileCast,
+  onOpenMobileInspector,
+  onSelectCharacter,
+  onSelectThread,
+  onOpenChatbox,
+  onOpenCustomize,
+  onOpenCommandPalette,
+  rightSlot,
+}) => {
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpQuery, setJumpQuery] = useState('');
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!jumpOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) {
+        setJumpOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setJumpOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [jumpOpen]);
+
+  const q = jumpQuery.trim().toLowerCase();
+  const filteredChars = useMemo(() => {
+    const list = q
+      ? characters.filter(
+          (c) =>
+            c.name.toLowerCase().includes(q) ||
+            c.tags.some((t) => t.toLowerCase().includes(q))
+        )
+      : characters;
+    return list.slice(0, 12);
+  }, [characters, q]);
+
+  const recentThreads = useMemo(() => {
+    const sorted = [...threads].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (!q) return sorted.slice(0, 6);
+    const nameMap = new Map(characters.map((c) => [c.id, c.name.toLowerCase()]));
+    return sorted
+      .filter(
+        (t) =>
+          (t.branchName || '').toLowerCase().includes(q) ||
+          (nameMap.get(t.characterId) || '').includes(q)
+      )
+      .slice(0, 6);
+  }, [threads, characters, q]);
+
+  const charNameById = useMemo(
+    () => new Map(characters.map((c) => [c.id, c.name])),
+    [characters]
+  );
+
+  return (
+    <header
+      data-stable-region="header"
+      className="h-11 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] relative z-30"
+    >
+      {/* Left: Mobile Nav + Breadcrumb */}
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenMobileNav}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-1.5 -ml-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+
+        <div className="flex items-center gap-1.5 min-w-0 text-xs">
+          <span className="hidden sm:inline text-[var(--text-muted)]">Outrider</span>
+          <span className="hidden sm:inline text-[var(--text-muted)]/60">/</span>
+          <span className="font-semibold text-[var(--text-primary)] truncate">
+            {activeSectionLabel}
+          </span>
+          {inChat && activeCharacter && (
+            <>
+              <span className="text-[var(--text-muted)]/60">/</span>
+              <span className="text-[var(--accent)] font-medium truncate max-w-[140px] sm:max-w-[220px]">
+                {activeCharacter.name}
+              </span>
+            </>
+          )}
+        </div>
+
+        {/* Active Context Metadata (unboxed text separator) */}
+        <div className="hidden xl:flex items-center gap-1.5 pl-3 ml-1 border-l border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] truncate max-w-[320px]">
+          <span className="truncate">{activeModelLabel}</span>
+          <span>·</span>
+          <span className="truncate">{activePersonaName}</span>
+        </div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-2 px-1.5 space-y-0.5">
-        {tabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`rail-tab-${tab.id}`}
-              aria-current={active ? 'page' : undefined}
-              title={collapsed ? tab.label : undefined}
-              onClick={() => onSelectTab(tab.id)}
-              className={`w-full flex items-center gap-2.5 rounded-lg px-2.5 h-9 text-xs font-medium transition-colors whitespace-nowrap ${
-                collapsed ? 'justify-center px-0' : ''
-              } ${
-                active
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
-              }`}
-            >
-              <span className={active ? 'text-[var(--accent)] shrink-0' : 'shrink-0'}>
-                {tab.icon}
-              </span>
-              {!collapsed && <span className="truncate">{tab.label}</span>}
-            </button>
-          );
-        })}
-      </nav>
-
-      <div className="shrink-0 border-t border-[var(--border-subtle)] p-1.5 space-y-0.5">
-        {collapsed && (
+      {/* Right: Quick Cast Jump + Chat Pane Toggles + Studio Shortcuts */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <div ref={popRef} className="relative">
           <button
             type="button"
-            onClick={onToggleCollapsed}
-            title="Expand rail"
-            aria-label="Expand navigation rail"
-            className="w-full h-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            data-testid="outrider-quick-jump-btn"
+            aria-expanded={jumpOpen}
+            onClick={() => setJumpOpen((v) => !v)}
+            className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors whitespace-nowrap"
           >
-            <PanelLeft className="w-3.5 h-3.5" />
+            <Users className="w-3 h-3 text-[var(--accent)]" />
+            <span className="hidden sm:inline">Quick Cast</span>
+            <ChevronsUpDown className="w-3 h-3 text-[var(--text-muted)]" />
           </button>
-        )}
-        <button
-          type="button"
-          onClick={onToggleRoster}
-          aria-pressed={rosterOpen}
-          title="Toggle live roster"
-          className={`w-full flex items-center gap-2 rounded-lg h-8 px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-            collapsed ? 'justify-center px-0' : ''
-          } ${
-            rosterOpen
-              ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-          }`}
-        >
-          <User className="w-3.5 h-3.5 shrink-0" />
-          {!collapsed && <span>Roster</span>}
-        </button>
-        <button
-          type="button"
-          onClick={onToggleInspector}
-          aria-pressed={inspectorOpen}
-          title="Toggle context inspector"
-          className={`w-full flex items-center gap-2 rounded-lg h-8 px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-            collapsed ? 'justify-center px-0' : ''
-          } ${
-            inspectorOpen
-              ? 'text-[var(--text-primary)] bg-[var(--bg-hover)]'
-              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-          }`}
-        >
-          {inspectorOpen ? (
-            <PanelRightClose className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <PanelRight className="w-3.5 h-3.5 shrink-0" />
+
+          {jumpOpen && (
+            <div
+              role="dialog"
+              aria-label="Quick cast and thread jump"
+              className="fixed sm:absolute right-3 sm:right-0 top-12 sm:top-9 w-[min(320px,calc(100vw-24px))] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden z-50"
+            >
+              <div className="p-2 border-b border-[var(--border-subtle)]">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={jumpQuery}
+                    onChange={(e) => setJumpQuery(e.target.value)}
+                    placeholder="Jump to character or chat..."
+                    className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </div>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5 space-y-2">
+                {filteredChars.length > 0 && (
+                  <div className="space-y-0.5">
+                    <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                      Characters
+                    </div>
+                    {filteredChars.map((char) => (
+                      <button
+                        key={char.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectCharacter(char.id);
+                          setJumpOpen(false);
+                          setJumpQuery('');
+                        }}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        <AvatarPortrait
+                          name={char.name}
+                          src={char.avatar}
+                          shape={settings.avatarShape}
+                          fitMode={settings.avatarFitMode}
+                          borderStyle={settings.avatarBorderStyle}
+                          forbidExternalMedia={settings.forbidExternalMedia}
+                          className="w-6 h-6 shrink-0"
+                        />
+                        <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                          {char.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {recentThreads.length > 0 && (
+                  <div className="space-y-0.5 border-t border-[var(--border-subtle)] pt-1.5">
+                    <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                      Recent Chats
+                    </div>
+                    {recentThreads.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectThread(t.id);
+                          setJumpOpen(false);
+                          setJumpQuery('');
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        <span className="text-xs text-[var(--text-secondary)] truncate">
+                          {charNameById.get(t.characterId) ?? 'Group'} · {t.branchName || 'Main'}
+                        </span>
+                        <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                          {t.messageCount ?? t.messages?.length ?? 0}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filteredChars.length === 0 && recentThreads.length === 0 && (
+                  <p className="px-2 py-4 text-center text-xs text-[var(--text-muted)]">
+                    No matching characters or chats.
+                  </p>
+                )}
+              </div>
+            </div>
           )}
-          {!collapsed && <span>Inspector</span>}
+        </div>
+
+        {inChat && (
+          <>
+            <button
+              type="button"
+              onClick={onToggleCast}
+              aria-pressed={castOpen}
+              title={castOpen ? 'Hide cast drawer' : 'Show cast drawer'}
+              aria-label={castOpen ? 'Hide cast drawer' : 'Show cast drawer'}
+              className={`hidden lg:inline-flex items-center justify-center h-7 w-7 rounded-lg border transition-colors ${
+                castOpen
+                  ? 'border-[var(--accent)]/60 bg-[var(--bg-active)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {castOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeft className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={onToggleInspector}
+              aria-pressed={inspectorOpen}
+              title={inspectorOpen ? 'Hide context inspector' : 'Show context inspector'}
+              aria-label={inspectorOpen ? 'Hide context inspector' : 'Show context inspector'}
+              className={`hidden lg:inline-flex items-center justify-center h-7 w-7 rounded-lg border transition-colors ${
+                inspectorOpen
+                  ? 'border-[var(--accent)]/60 bg-[var(--bg-active)] text-[var(--accent)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {inspectorOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRight className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMobileCast}
+              aria-label="Open cast drawer"
+              className="lg:hidden inline-flex items-center justify-center h-7 w-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <PanelLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMobileInspector}
+              aria-label="Open context inspector"
+              className="lg:hidden inline-flex items-center justify-center h-7 w-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              <PanelRight className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          title="Command palette"
+          aria-label="Open command palette"
+          className="hidden sm:inline-flex items-center justify-center h-7 w-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+        >
+          <Command className="w-3.5 h-3.5" />
         </button>
+
         <button
           type="button"
           onClick={onOpenChatbox}
           title="Customize chatbox"
-          className={`w-full flex items-center gap-2 rounded-lg h-8 px-2.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
-            collapsed ? 'justify-center px-0' : ''
-          }`}
+          className="hidden md:inline-flex h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap"
         >
-          <MessageSquareText className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
-          {!collapsed && <span>Chatbox</span>}
+          <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+          <span>Chatbox</span>
         </button>
+
         <button
           type="button"
           onClick={onOpenCustomize}
-          title="Customize saddles, themes & layouts"
-          className={`w-full flex items-center gap-2 rounded-lg h-8 px-2.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
-            collapsed ? 'justify-center px-0' : ''
-          }`}
+          title="Customize"
+          className="hidden md:inline-flex h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap"
         >
-          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-          {!collapsed && <span>Customize</span>}
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>Customize</span>
         </button>
+
+        {rightSlot}
       </div>
-    </aside>
+    </header>
   );
 });
-WorkbenchRail.displayName = 'WorkbenchRail';
+OutriderSessionBar.displayName = 'OutriderSessionBar';
 
-interface WorkbenchRosterProps {
+interface OutriderChatCastDrawerProps {
   characters: CharacterCard[];
   threads: ChatThread[];
   activeCharacterId: string | null;
-  activeThreadId: string | null;
+  activeThread: ChatThread | null;
   settings: UserSettings;
   open: boolean;
-  mobileOpen?: boolean;
-  onCloseMobile?: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
   onSelectCharacter: (charId: string) => void;
   onSelectThread: (threadId: string) => void;
   onCreateCharacter: () => void;
 }
 
-export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
+export const OutriderChatCastDrawer: React.FC<OutriderChatCastDrawerProps> = React.memo(({
   characters,
   threads,
   activeCharacterId,
-  activeThreadId,
+  activeThread,
   settings,
   open,
-  mobileOpen = false,
+  mobileOpen,
   onCloseMobile,
   onSelectCharacter,
   onSelectThread,
   onCreateCharacter,
 }) => {
   const [query, setQuery] = useState('');
-  const [mode, setMode] = useState<'characters' | 'threads'>('characters');
+  const [mode, setMode] = useState<'threads' | 'cast'>('threads');
 
   const q = query.trim().toLowerCase();
+  const charNameById = useMemo(
+    () => new Map(characters.map((c) => [c.id, c.name])),
+    [characters]
+  );
 
   const filteredChars = useMemo(() => {
     const list = q
@@ -249,49 +634,46 @@ export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
     return list.slice(0, 80);
   }, [characters, q]);
 
-  const charNameById = useMemo(
-    () => new Map(characters.map((c) => [c.id, c.name])),
-    [characters]
-  );
-
-  const recentThreads = useMemo(() => {
+  const sortedThreads = useMemo(() => {
     const sorted = [...threads].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const list = q
-      ? sorted.filter((t) => {
-          const charName = charNameById.get(t.characterId) ?? '';
-          return (
-            t.branchName.toLowerCase().includes(q) ||
-            charName.toLowerCase().includes(q)
-          );
-        })
-      : sorted;
-    return list.slice(0, 60);
+    if (!q) return sorted.slice(0, 60);
+    return sorted
+      .filter((t) => {
+        const cn = charNameById.get(t.characterId) ?? '';
+        return (
+          (t.branchName || '').toLowerCase().includes(q) ||
+          cn.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 60);
   }, [threads, charNameById, q]);
 
   if (!open && !mobileOpen) return null;
 
-  const content = (
+  const checkpoints = activeThread?.checkpoints ?? [];
+
+  const body = (
     <div className="flex flex-col h-full min-h-0">
-      <div className="h-11 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]">
-        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-          Live Roster
+      <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
+        <span className="text-[11px] font-semibold text-[var(--text-primary)] tracking-tight">
+          Cast &amp; Branches
         </span>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onCreateCharacter}
             title="New character"
             aria-label="New character"
-            className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
-          {mobileOpen && onCloseMobile && (
+          {mobileOpen && (
             <button
               type="button"
               onClick={onCloseMobile}
-              aria-label="Close roster"
-              className="lg:hidden p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              aria-label="Close cast drawer"
+              className="lg:hidden p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -306,24 +688,12 @@ export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter roster..."
-            aria-label="Filter characters or threads"
+            placeholder="Filter threads or cast..."
+            aria-label="Filter threads or cast"
             className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
           />
         </div>
         <div className="grid grid-cols-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5 text-[11px]">
-          <button
-            type="button"
-            aria-pressed={mode === 'characters'}
-            onClick={() => setMode('characters')}
-            className={`rounded-md py-1 font-medium transition-colors ${
-              mode === 'characters'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            Cast ({characters.length})
-          </button>
           <button
             type="button"
             aria-pressed={mode === 'threads'}
@@ -334,90 +704,116 @@ export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
                 : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Chats ({threads.length})
+            Threads ({threads.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'cast'}
+            onClick={() => setMode('cast')}
+            className={`rounded-md py-1 font-medium transition-colors ${
+              mode === 'cast'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            Cast ({characters.length})
           </button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
-        {mode === 'characters' ? (
-          filteredChars.length > 0 ? (
-            filteredChars.map((char) => {
-              const active = activeCharacterId === char.id;
+        {mode === 'threads' ? (
+          sortedThreads.length > 0 ? (
+            sortedThreads.map((t) => {
+              const active = activeThread?.id === t.id;
+              const charName = charNameById.get(t.characterId) ?? 'Group';
+              const msgCount = t.messageCount ?? t.messages?.length ?? 0;
               return (
                 <button
-                  key={char.id}
+                  key={t.id}
                   type="button"
                   onClick={() => {
-                    onSelectCharacter(char.id);
-                    onCloseMobile?.();
+                    onSelectThread(t.id);
+                    onCloseMobile();
                   }}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors ${
+                  className={`w-full flex flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                     active
                       ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] border border-transparent'
                   }`}
                 >
-                  <AvatarPortrait
-                    name={char.name}
-                    src={char.avatar}
-                    shape={settings.avatarShape}
-                    fitMode={settings.avatarFitMode}
-                    borderStyle={settings.avatarBorderStyle}
-                    forbidExternalMedia={settings.forbidExternalMedia}
-                    className="w-8 h-8 shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium truncate">{char.name}</div>
-                    <div className="text-[10px] text-[var(--text-muted)] truncate">
-                      {char.title || (char.tags.length > 0 ? char.tags.slice(0, 2).join(' · ') : 'Character')}
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium truncate">{charName}</span>
+                    <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                      {msgCount}
+                    </span>
                   </div>
+                  <span className="text-[10px] text-[var(--text-muted)] truncate">
+                    {t.branchName || 'Main thread'}
+                  </span>
                 </button>
               );
             })
           ) : (
             <p className="px-3 py-6 text-center text-[11px] text-[var(--text-muted)]">
-              No matching characters.
+              No matching threads.
             </p>
           )
-        ) : recentThreads.length > 0 ? (
-          recentThreads.map((t) => {
-            const active = activeThreadId === t.id;
-            const charName = charNameById.get(t.characterId) ?? 'Group';
-            const msgCount = t.messageCount ?? t.messages?.length ?? 0;
+        ) : filteredChars.length > 0 ? (
+          filteredChars.map((char) => {
+            const active = activeCharacterId === char.id;
             return (
               <button
-                key={t.id}
+                key={char.id}
                 type="button"
                 onClick={() => {
-                  onSelectThread(t.id);
-                  onCloseMobile?.();
+                  onSelectCharacter(char.id);
+                  onCloseMobile();
                 }}
-                className={`w-full flex flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                className={`w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors ${
                   active
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)] border border-[var(--border-subtle)]'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] border border-transparent'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium truncate">{charName}</span>
-                  <span className="text-[10px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
-                    {msgCount}
-                  </span>
+                <AvatarPortrait
+                  name={char.name}
+                  src={char.avatar}
+                  shape={settings.avatarShape}
+                  fitMode={settings.avatarFitMode}
+                  borderStyle={settings.avatarBorderStyle}
+                  forbidExternalMedia={settings.forbidExternalMedia}
+                  className="w-8 h-8 shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium truncate">{char.name}</div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {char.title || (char.tags.length > 0 ? char.tags.slice(0, 2).join(' · ') : 'Character')}
+                  </div>
                 </div>
-                <span className="text-[10px] text-[var(--text-muted)] truncate">
-                  {t.branchName || 'Main thread'}
-                </span>
               </button>
             );
           })
         ) : (
           <p className="px-3 py-6 text-center text-[11px] text-[var(--text-muted)]">
-            No matching threads.
+            No matching characters.
           </p>
         )}
       </div>
+
+      {checkpoints.length > 0 && (
+        <div className="shrink-0 border-t border-[var(--border-subtle)] p-2.5 space-y-1 max-h-36 overflow-y-auto">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            <Bookmark className="w-3 h-3 text-[var(--accent)]" />
+            Checkpoints ({checkpoints.length})
+          </div>
+          {checkpoints.slice(0, 5).map((cp) => (
+            <div key={cp.id} className="text-[11px] text-[var(--text-secondary)] truncate py-0.5">
+              {cp.name}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 
@@ -425,12 +821,12 @@ export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
     <>
       {open && (
         <aside
-          data-stable-region="roster"
-          aria-label="Live character and chat roster"
+          data-outrider-pane="chat-cast"
+          aria-label="Cast and branches drawer"
           style={{ width: 'var(--shell-roster-w, 252px)' }}
           className="hidden lg:flex flex-col shrink-0 h-full border-r border-[var(--shell-border,var(--border-subtle))] bg-[var(--bg-surface)]"
         >
-          {content}
+          {body}
         </aside>
       )}
       {mobileOpen && (
@@ -439,21 +835,21 @@ export const WorkbenchRoster: React.FC<WorkbenchRosterProps> = React.memo(({
           onClick={onCloseMobile}
         >
           <aside
-            data-stable-region="roster"
-            aria-label="Live character and chat roster"
+            data-outrider-pane="chat-cast"
+            aria-label="Cast and branches drawer"
             onClick={(e) => e.stopPropagation()}
             className="w-[min(300px,85vw)] h-full bg-[var(--bg-surface)] border-r border-[var(--border-strong)] shadow-2xl"
           >
-            {content}
+            {body}
           </aside>
         </div>
       )}
     </>
   );
 });
-WorkbenchRoster.displayName = 'WorkbenchRoster';
+OutriderChatCastDrawer.displayName = 'OutriderChatCastDrawer';
 
-interface ContextInspectorProps {
+interface OutriderChatInspectorProps {
   character: CharacterCard | null;
   thread: ChatThread | null;
   personas: UserPersona[];
@@ -463,8 +859,8 @@ interface ContextInspectorProps {
   assembledPrompt: AssembledPrompt | null;
   settings: UserSettings;
   open: boolean;
-  mobileOpen?: boolean;
-  onCloseMobile?: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
   onSelectPersona: (personaId: string) => void;
   onSelectPreset: (presetId: string) => void;
   onOpenChatbox: () => void;
@@ -475,7 +871,7 @@ interface ContextInspectorProps {
   onEditCharacter?: (card: CharacterCard) => void;
 }
 
-export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
+export const OutriderChatInspector: React.FC<OutriderChatInspectorProps> = React.memo(({
   character,
   thread,
   personas,
@@ -485,7 +881,7 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
   assembledPrompt,
   settings,
   open,
-  mobileOpen = false,
+  mobileOpen,
   onCloseMobile,
   onSelectPersona,
   onSelectPreset,
@@ -506,16 +902,16 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
 
   const body = (
     <div className="flex flex-col h-full min-h-0">
-      <div className="h-11 shrink-0 px-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
-        <span className="text-xs font-semibold text-[var(--text-primary)]">
-          Inspector
+      <div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
+        <span className="text-[11px] font-semibold text-[var(--text-primary)] tracking-tight">
+          Live Context Inspector
         </span>
-        {mobileOpen && onCloseMobile && (
+        {mobileOpen && (
           <button
             type="button"
             onClick={onCloseMobile}
             aria-label="Close inspector"
-            className="lg:hidden p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="lg:hidden p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -523,8 +919,7 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
-        {/* Active Character Snapshot */}
-        {character ? (
+        {character && (
           <div className="space-y-2 pb-3 border-b border-[var(--border-subtle)]">
             <div className="flex items-start gap-2.5">
               <AvatarPortrait
@@ -534,14 +929,14 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
                 fitMode={settings.avatarFitMode}
                 borderStyle={settings.avatarBorderStyle}
                 forbidExternalMedia={settings.forbidExternalMedia}
-                className="w-11 h-11 shrink-0"
+                className="w-12 h-12 shrink-0"
               />
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
                   {character.name}
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] truncate">
-                  {thread?.branchName || 'No active thread'} · <span className="tabular-nums">{msgCount}</span> msgs
+                  {thread?.branchName || 'Main'} · <span className="tabular-nums">{msgCount}</span> msgs
                 </div>
                 {onEditCharacter && (
                   <button
@@ -560,16 +955,41 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
               </p>
             )}
           </div>
-        ) : (
-          <div className="pb-3 border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-            Select a character from the roster to inspect active scene context.
-          </div>
         )}
 
-        {/* Quick Persona & Preset Switchers */}
+        {/* Token Budget */}
+        <div className="space-y-2 pb-3 border-b border-[var(--border-subtle)]">
+          <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+            Token Budget
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <div className="text-sm font-semibold font-mono tabular-nums text-[var(--text-primary)]">
+                {totalTokens}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Total</div>
+            </div>
+            <div>
+              <div className="text-sm font-semibold font-mono tabular-nums text-[var(--accent)]">
+                {staticTokens}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Prefix</div>
+            </div>
+            <div>
+              <div className="text-sm font-semibold font-mono tabular-nums text-[var(--text-secondary)]">
+                {historyTokens}
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">History</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Instant Context Switches */}
         <div className="space-y-2.5 pb-3 border-b border-[var(--border-subtle)]">
           <label className="block space-y-1">
-            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Persona</span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Persona
+            </span>
             <select
               value={activePersonaId}
               onChange={(e) => onSelectPersona(e.target.value)}
@@ -583,7 +1003,9 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
             </select>
           </label>
           <label className="block space-y-1">
-            <span className="text-[11px] font-medium text-[var(--text-secondary)]">Sampling Preset</span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Sampling Preset
+            </span>
             <select
               value={activePresetId}
               onChange={(e) => onSelectPreset(e.target.value)}
@@ -598,48 +1020,23 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
           </label>
         </div>
 
-        {/* Context Tokens */}
-        <div className="space-y-2 pb-3 border-b border-[var(--border-subtle)]">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)]">Context Budget</div>
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <div className="text-xs font-semibold font-mono tabular-nums text-[var(--text-primary)]">
-                {totalTokens}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">Total</div>
-            </div>
-            <div>
-              <div className="text-xs font-semibold font-mono tabular-nums text-[var(--text-primary)]">
-                {staticTokens}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">Prefix</div>
-            </div>
-            <div>
-              <div className="text-xs font-semibold font-mono tabular-nums text-[var(--text-primary)]">
-                {historyTokens}
-              </div>
-              <div className="text-[10px] text-[var(--text-muted)]">History</div>
-            </div>
-          </div>
-        </div>
-
         {/* Triggered Lore */}
         <div className="space-y-1.5 pb-3 border-b border-[var(--border-subtle)]">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
               <BookOpen className="w-3 h-3 text-[var(--accent)]" />
               Active Lore
             </span>
-            <span className="font-mono tabular-nums text-[var(--text-muted)]">
+            <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
               {triggeredLore.length}
             </span>
           </div>
           {triggeredLore.length > 0 ? (
-            <div className="space-y-1 max-h-40 overflow-y-auto">
-              {triggeredLore.slice(0, 8).map((entry, idx) => (
+            <div className="divide-y divide-[var(--border-subtle)]/60 max-h-44 overflow-y-auto">
+              {triggeredLore.slice(0, 10).map((entry, idx) => (
                 <div
                   key={`${entry.entryId}-${idx}`}
-                  className="py-1 border-b border-[var(--border-subtle)]/50 last:border-b-0 flex items-baseline justify-between gap-2 text-[11px]"
+                  className="py-1.5 flex items-baseline justify-between gap-2 text-[11px]"
                 >
                   <span className="truncate text-[var(--text-secondary)]">
                     {entry.name || entry.matchedKeys[0] || 'Entry'}
@@ -657,7 +1054,7 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
           )}
         </div>
 
-        {/* Working Quick Actions */}
+        {/* Quick Tools */}
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -708,9 +1105,9 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
     <>
       {open && (
         <aside
-          data-stable-region="inspector"
-          aria-label="Context inspector"
-          style={{ width: 'var(--shell-inspector-w, 284px)' }}
+          data-outrider-pane="chat-inspector"
+          aria-label="Live context inspector"
+          style={{ width: 'var(--shell-inspector-w, 292px)' }}
           className="hidden lg:flex flex-col shrink-0 h-full border-l border-[var(--shell-border,var(--border-subtle))] bg-[var(--shell-bg-inspector,var(--bg-surface))]"
         >
           {body}
@@ -722,8 +1119,8 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
           onClick={onCloseMobile}
         >
           <aside
-            data-stable-region="inspector"
-            aria-label="Context inspector"
+            data-outrider-pane="chat-inspector"
+            aria-label="Live context inspector"
             onClick={(e) => e.stopPropagation()}
             className="w-[min(310px,86vw)] h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-2xl"
           >
@@ -734,432 +1131,4 @@ export const ContextInspector: React.FC<ContextInspectorProps> = React.memo(({
     </>
   );
 });
-ContextInspector.displayName = 'ContextInspector';
-
-interface ArenaPortraitRailProps {
-  character: CharacterCard | null;
-  thread: ChatThread | null;
-  settings: UserSettings;
-  visible: boolean;
-  onOpenChatbox: () => void;
-  onOpenCustomize: () => void;
-  onToggleVisible: () => void;
-}
-
-export const ArenaPortraitRail: React.FC<ArenaPortraitRailProps> = React.memo(({
-  character,
-  thread,
-  settings,
-  visible,
-  onOpenChatbox,
-  onOpenCustomize,
-  onToggleVisible,
-}) => {
-  if (!visible || !character) return null;
-  return (
-    <aside
-      data-stable-region="portrait-rail"
-      aria-label="Speaker portrait stage"
-      className="hidden lg:flex flex-col justify-between w-[280px] xl:w-[320px] shrink-0 h-full border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] relative overflow-hidden"
-    >
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-5 gap-4 relative">
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 pointer-events-none"
-          style={{
-            background:
-              'radial-gradient(ellipse 80% 60% at 50% 35%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 72%)',
-          }}
-        />
-        <div className="relative z-10 flex flex-col items-center text-center gap-3 w-full">
-          <AvatarPortrait
-            name={character.name}
-            src={character.avatar}
-            shape={settings.avatarShape}
-            fitMode={settings.avatarFitMode}
-            borderStyle={settings.avatarBorderStyle}
-            forbidExternalMedia={settings.forbidExternalMedia}
-            className="w-40 h-40 xl:w-48 xl:h-48 shrink-0"
-          />
-          <div className="space-y-1 max-w-full px-2">
-            <h2 className="font-display text-lg font-semibold text-[var(--text-primary)] truncate">
-              {character.name}
-            </h2>
-            <p className="text-[11px] text-[var(--text-muted)] truncate">
-              {character.title || thread?.branchName || 'Active scene'}
-            </p>
-            {(character.scenario || character.description) && (
-              <p className="pt-1 text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-4">
-                {character.scenario || character.description}
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="shrink-0 p-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 bg-[var(--bg-header)]/80 backdrop-blur-sm">
-        <button
-          type="button"
-          onClick={onOpenChatbox}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap"
-        >
-          <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
-          Chatbox
-        </button>
-        <button
-          type="button"
-          onClick={onOpenCustomize}
-          title="Customize"
-          aria-label="Open customize"
-          className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onToggleVisible}
-          title="Hide portrait stage"
-          aria-label="Hide portrait stage"
-          className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-        >
-          <PanelLeftClose className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </aside>
-  );
-});
-ArenaPortraitRail.displayName = 'ArenaPortraitRail';
-
-interface ArenaFloatingDockProps {
-  tabs: ShellNavTab[];
-  activeTab: string;
-  onSelectTab: (id: string) => void;
-  onOpenCustomize: () => void;
-  onOpenChatbox: () => void;
-}
-
-export const ArenaFloatingDock: React.FC<ArenaFloatingDockProps> = React.memo(({
-  tabs,
-  activeTab,
-  onSelectTab,
-  onOpenCustomize,
-  onOpenChatbox,
-}) => (
-  <div className="shrink-0 px-3 pb-2.5 pt-1 flex justify-center pointer-events-none z-20">
-    <nav
-      data-stable-region="nav"
-      aria-label="Arena floating dock"
-      className="pointer-events-auto inline-flex items-center gap-0.5 max-w-full overflow-x-auto rounded-full border border-[var(--border-strong)] bg-[var(--bg-header)]/90 backdrop-blur-md px-2 py-1 shadow-xl"
-    >
-      {tabs.map((tab) => {
-        const active = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            aria-current={active ? 'page' : undefined}
-            title={tab.label}
-            aria-label={tab.label}
-            onClick={() => onSelectTab(tab.id)}
-            className={`inline-flex items-center gap-1.5 rounded-full h-9 px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              active
-                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            {tab.icon}
-            {!tab.iconOnly && <span className="hidden sm:inline">{tab.label}</span>}
-          </button>
-        );
-      })}
-      <span aria-hidden="true" className="w-px h-5 bg-[var(--border-subtle)] mx-1 shrink-0" />
-      <button
-        type="button"
-        onClick={onOpenChatbox}
-        title="Customize chatbox"
-        aria-label="Customize chatbox"
-        className="inline-flex items-center justify-center rounded-full h-9 w-9 text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] shrink-0"
-      >
-        <MessageSquareText className="w-4 h-4" />
-      </button>
-      <button
-        type="button"
-        onClick={onOpenCustomize}
-        title="Customize saddles, themes & layouts"
-        aria-label="Customize"
-        className="inline-flex items-center justify-center rounded-full h-9 w-9 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] shrink-0"
-      >
-        <SlidersHorizontal className="w-4 h-4" />
-      </button>
-    </nav>
-  </div>
-));
-ArenaFloatingDock.displayName = 'ArenaFloatingDock';
-
-interface AlmanacMarginNotesProps {
-  character: CharacterCard | null;
-  thread: ChatThread | null;
-  personaName: string;
-  assembledPrompt: AssembledPrompt | null;
-  open: boolean;
-  onToggleOpen: () => void;
-  onOpenChatbox: () => void;
-}
-
-export const AlmanacMarginNotes: React.FC<AlmanacMarginNotesProps> = React.memo(({
-  character,
-  thread,
-  personaName,
-  assembledPrompt,
-  open,
-  onToggleOpen,
-  onOpenChatbox,
-}) => {
-  if (!open) return null;
-  const triggeredLore = assembledPrompt?.triggeredLore ?? [];
-  const checkpoints = thread?.checkpoints ?? [];
-  const msgCount = thread ? (thread.messageCount ?? thread.messages?.length ?? 0) : 0;
-
-  return (
-    <aside
-      data-stable-region="margin-notes"
-      aria-label="Editorial margin notes"
-      className="hidden xl:flex flex-col w-[270px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-app)] px-5 py-6 overflow-y-auto space-y-6"
-    >
-      <div className="flex items-center justify-between border-b border-[var(--border-strong)] pb-2">
-        <span className="text-[11px] font-medium tracking-wide text-[var(--text-muted)]">
-          Margin Notes
-        </span>
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          aria-label="Hide margin notes"
-          className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {character ? (
-        <div className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
-          <div className="font-display text-sm font-semibold text-[var(--text-primary)]">
-            {character.name}
-          </div>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Chapter: {thread?.branchName || 'Main'} · <span className="tabular-nums">{msgCount}</span> entries
-          </p>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Reader persona: {personaName}
-          </p>
-        </div>
-      ) : (
-        <p className="text-xs italic text-[var(--text-muted)]">
-          Open a conversation to read annotations alongside the page.
-        </p>
-      )}
-
-      {triggeredLore.length > 0 && (
-        <div className="space-y-2 border-b border-[var(--border-subtle)] pb-4">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)]">
-            Referenced Lore
-          </div>
-          {triggeredLore.slice(0, 6).map((l, idx) => (
-            <div key={`${l.entryId}-${idx}`} className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-              <span className="font-medium text-[var(--text-secondary)]">
-                {idx + 1}. {l.name || l.matchedKeys[0] || 'Note'}
-              </span>
-              {l.content && (
-                <p className="mt-0.5 line-clamp-2">{l.content}</p>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {checkpoints.length > 0 && (
-        <div className="space-y-1.5 border-b border-[var(--border-subtle)] pb-4">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)]">
-            Bookmarks
-          </div>
-          {checkpoints.slice(0, 5).map((cp) => (
-            <div key={cp.id} className="text-[11px] text-[var(--text-muted)] truncate">
-              {cp.name}
-            </div>
-          ))}
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={onOpenChatbox}
-        className="w-full py-2 border border-[var(--border-subtle)] rounded-lg text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors inline-flex items-center justify-center gap-1.5"
-      >
-        <Sparkles className="w-3 h-3 text-[var(--accent)]" />
-        Reading Typography
-      </button>
-    </aside>
-  );
-});
-AlmanacMarginNotes.displayName = 'AlmanacMarginNotes';
-
-interface CommandDeckStripProps {
-  tabs: ShellNavTab[];
-  activeTab: string;
-  activeLabel: string;
-  layoutId: string;
-  onSelectTab: (id: string) => void;
-  onOpenCommandPalette: () => void;
-  onOpenCustomize: () => void;
-  onOpenChatbox: () => void;
-  onHorseClick: () => void;
-}
-
-export const CommandDeckStrip: React.FC<CommandDeckStripProps> = React.memo(({
-  tabs,
-  activeTab,
-  activeLabel,
-  layoutId,
-  onSelectTab,
-  onOpenCommandPalette,
-  onOpenCustomize,
-  onOpenChatbox,
-  onHorseClick,
-}) => (
-  <header
-    data-stable-region="header"
-    className="h-9 shrink-0 flex items-center justify-between gap-2 px-2.5 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]"
-  >
-    <div className="flex items-center gap-2 min-w-0">
-      <button
-        type="button"
-        onClick={onHorseClick}
-        aria-label="Stable"
-        className="text-[var(--text-primary)] hover:text-[var(--accent)] shrink-0"
-      >
-        <StableHorseLogo layoutId={layoutId} className="w-4 h-4" />
-      </button>
-      <span className="text-[11px] text-[var(--text-muted)] hidden sm:inline">/</span>
-      <span className="text-[11px] font-medium text-[var(--text-primary)] truncate">
-        {activeLabel}
-      </span>
-    </div>
-
-    <nav
-      data-stable-region="nav"
-      aria-label="Command strip tabs"
-      className="flex items-center gap-0.5 overflow-x-auto"
-    >
-      {tabs.map((tab) => {
-        const active = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            aria-current={active ? 'page' : undefined}
-            title={tab.label}
-            aria-label={tab.label}
-            onClick={() => onSelectTab(tab.id)}
-            className={`h-7 px-2 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-              active
-                ? 'bg-[var(--bg-active)] text-[var(--accent)]'
-                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            {tab.icon}
-          </button>
-        );
-      })}
-    </nav>
-
-    <div className="flex items-center gap-1 shrink-0">
-      <button
-        type="button"
-        onClick={onOpenCommandPalette}
-        className="h-6 px-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-input)] inline-flex items-center gap-1 text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap"
-      >
-        <Command className="w-3 h-3" />
-        <span className="hidden sm:inline">Palette</span>
-      </button>
-      <button
-        type="button"
-        onClick={onOpenChatbox}
-        title="Customize chatbox"
-        aria-label="Customize chatbox"
-        className="h-6 w-6 rounded inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)]"
-      >
-        <MessageSquareText className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={onOpenCustomize}
-        title="Customize"
-        aria-label="Customize"
-        className="h-6 w-6 rounded inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-      >
-        <SlidersHorizontal className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  </header>
-));
-CommandDeckStrip.displayName = 'CommandDeckStrip';
-
-interface SplitDividerProps {
-  ratio: number;
-  containerRef: React.RefObject<HTMLDivElement | null>;
-  onChangeRatio: (next: number) => void;
-}
-
-export const SplitDivider: React.FC<SplitDividerProps> = ({
-  ratio,
-  containerRef,
-  onChangeRatio,
-}) => {
-  const draggingRef = useRef(false);
-
-  const updateFromClientX = (clientX: number) => {
-    const el = containerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const pct = Math.round(((clientX - rect.left) / rect.width) * 100);
-    onChangeRatio(Math.max(25, Math.min(75, pct)));
-  };
-
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize split panes"
-      aria-valuemin={25}
-      aria-valuemax={75}
-      aria-valuenow={ratio}
-      tabIndex={0}
-      onDoubleClick={() => onChangeRatio(50)}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft') onChangeRatio(Math.max(25, ratio - 3));
-        if (e.key === 'ArrowRight') onChangeRatio(Math.min(75, ratio + 3));
-      }}
-      onPointerDown={(e) => {
-        draggingRef.current = true;
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }}
-      onPointerMove={(e) => {
-        if (!draggingRef.current) return;
-        updateFromClientX(e.clientX);
-      }}
-      onPointerUp={(e) => {
-        draggingRef.current = false;
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      }}
-      onPointerCancel={() => {
-        draggingRef.current = false;
-      }}
-      className="hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-transparent hover:bg-[var(--accent)]/25 transition-colors group touch-none"
-      title="Drag to resize · double-click for 50/50"
-    >
-      <span className="w-px h-full bg-[var(--border-subtle)] group-hover:bg-[var(--accent)]" />
-    </div>
-  );
-};
+OutriderChatInspector.displayName = 'OutriderChatInspector';

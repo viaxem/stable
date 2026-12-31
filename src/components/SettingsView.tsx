@@ -23,6 +23,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { AvatarPlacement, AvatarShape, CustomFontEntry, ThemeId, UserSettings } from '../types/sable';
+import type { OutriderSettingsCategory } from '../types/stable';
 import { BUILTIN_FONTS, detectFontFormat } from '../core/fonts';
 import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { deferredDownload } from '../core/media';
@@ -93,6 +94,9 @@ interface SettingsViewProps {
   onNotify: (msg: string) => void;
   onHorseTap?: () => void;
   onOpenTackRoom?: () => void;
+  isOutrider?: boolean;
+  outriderCategory?: OutriderSettingsCategory;
+  onChangeOutriderCategory?: (cat: OutriderSettingsCategory) => void;
 }
 
 const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string; hint: string }> = [
@@ -139,7 +143,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
   onHorseTap,
   onOpenTackRoom,
+  isOutrider = false,
+  outriderCategory = 'appearance',
+  onChangeOutriderCategory,
 }) => {
+  const [localCategory, setLocalCategory] = useState<OutriderSettingsCategory>(outriderCategory);
+  useEffect(() => {
+    setLocalCategory(outriderCategory);
+  }, [outriderCategory]);
+  const activeCategory: OutriderSettingsCategory = onChangeOutriderCategory
+    ? outriderCategory
+    : localCategory;
+  const setCategory = (cat: OutriderSettingsCategory) => {
+    setLocalCategory(cat);
+    onChangeOutriderCategory?.(cat);
+  };
+  const showCat = (cat: OutriderSettingsCategory) => !isOutrider || activeCategory === cat;
+  const outriderCategories: Array<{
+    id: OutriderSettingsCategory;
+    label: string;
+    hint: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'appearance',
+      label: 'Appearance & CSS',
+      hint: 'Shell, theme, avatars, fonts, CSS',
+      icon: <Palette className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'voice',
+      label: 'Voice & Audio',
+      hint: 'Speech synthesis & mic dictation',
+      icon: <Volume2 className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'optimization',
+      label: 'Backup & Sync',
+      hint: 'Vault sync, compaction, blueprint',
+      icon: <Database className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'cache',
+      label: 'Offline Cache',
+      hint: 'Images, fonts & quota stats',
+      icon: <HardDrive className="w-4 h-4 shrink-0" />,
+    },
+    {
+      id: 'reset',
+      label: 'Reset & Data',
+      hint: 'Settings reset & factory wipe',
+      icon: <RotateCcw className="w-4 h-4 shrink-0" />,
+    },
+  ];
   const [draft, setDraft] = useState<UserSettings>(() => ({
     ...settings,
     customCss: settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS,
@@ -436,90 +492,215 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? activeLayoutPreset.defaultPalette.swatches
       : currentTheme.swatches;
 
+  const activeCategoryMeta =
+    outriderCategories.find((c) => c.id === activeCategory) ?? outriderCategories[0];
+
+  const headerAndSaveBanner = (
+    <>
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] pb-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+              {isOutrider ? activeCategoryMeta.label : 'Settings'}
+            </h1>
+            {!isOutrider && onHorseTap && (
+              <button
+                type="button"
+                data-testid="settings-horse-logo"
+                onClick={onHorseTap}
+                aria-label="Stable emblem"
+                title="Stable"
+                className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+              >
+                <StableHorseLogo
+                  layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+                  className="w-5 h-5"
+                />
+              </button>
+            )}
+            <span className="font-mono text-[11px] text-[var(--text-muted)]">{APP_VERSION}</span>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)]">
+            {isOutrider
+              ? activeCategoryMeta.hint
+              : 'Appearance, fonts, formatting colors, optional features, backups, custom CSS, and server blueprint.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <PWAInstallButton />
+        </div>
+      </div>
+
+      {/* Sticky Save / Validation Prompt */}
+      {(isDirty || hasInvalidHex || savePromptMsg) && (
+        <div
+          role="status"
+          data-testid="settings-save-banner"
+          className={`sticky top-2 z-20 rounded-xl border px-3.5 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5 backdrop-blur-md ${
+            hasInvalidHex || savePromptMsg
+              ? 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]'
+              : 'border-[var(--accent)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)]'
+          }`}
+        >
+          <div className="flex items-center gap-2 text-xs font-medium">
+            {hasInvalidHex || savePromptMsg ? (
+              <>
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>
+                  {savePromptMsg ??
+                    'Invalid hex color detected — fix highlighted field(s) to save.'}
+                </span>
+              </>
+            ) : (
+              <span>Unsaved settings changes — save to apply across chats.</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDiscardSettings}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveSettings}
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+            >
+              <Check className="w-3.5 h-3.5" />
+              Save Settings
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   return (
-    <div className="stable-view stable-view-settings flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">
-      <div className="max-w-4xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                Settings
-              </h1>
-              {onHorseTap && (
+    <div
+      className={`stable-view stable-view-settings flex-1 min-h-0 bg-[var(--bg-app)] ${
+        isOutrider
+          ? 'flex flex-col md:flex-row overflow-hidden'
+          : 'overflow-y-auto px-4 sm:px-6 py-4'
+      }`}
+    >
+      {isOutrider && (
+        <aside
+          data-outrider-pane="settings-rail"
+          aria-label="Settings categories"
+          className="shrink-0 border-b md:border-b-0 md:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] md:w-64 lg:w-72 flex flex-col"
+        >
+          <div className="hidden md:flex items-center justify-between px-4 py-3.5 border-b border-[var(--border-subtle)]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {onHorseTap ? (
                 <button
                   type="button"
                   data-testid="settings-horse-logo"
                   onClick={onHorseTap}
                   aria-label="Stable emblem"
                   title="Stable"
-                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent)] hover:border-[var(--accent)] transition-colors shrink-0"
                 >
                   <StableHorseLogo
                     layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
-                    className="w-5 h-5"
+                    className="w-4 h-4"
                   />
                 </button>
-              )}
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">{APP_VERSION}</span>
-            </div>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Appearance, fonts, formatting colors, optional features, backups, custom CSS, and server blueprint.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <PWAInstallButton />
-          </div>
-        </div>
-
-        {/* Sticky Save / Validation Prompt */}
-        {(isDirty || hasInvalidHex || savePromptMsg) && (
-          <div
-            role="status"
-            data-testid="settings-save-banner"
-            className={`sticky top-2 z-20 rounded-xl border px-3.5 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5 backdrop-blur-md ${
-              hasInvalidHex || savePromptMsg
-                ? 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]'
-                : 'border-[var(--accent)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)]'
-            }`}
-          >
-            <div className="flex items-center gap-2 text-xs font-medium">
-              {hasInvalidHex || savePromptMsg ? (
-                <>
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>
-                    {savePromptMsg ??
-                      'Invalid hex color detected — fix highlighted field(s) to save.'}
-                  </span>
-                </>
               ) : (
-                <span>Unsaved settings changes — save to apply across chats.</span>
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--accent)] shrink-0">
+                  <StableHorseLogo
+                    layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+                    className="w-4 h-4"
+                  />
+                </span>
               )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleDiscardSettings}
-                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                Discard
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveSettings}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
-              >
-                <Check className="w-3.5 h-3.5" />
-                Save Settings
-              </button>
+              <div className="min-w-0">
+                <div className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
+                  Control Center
+                </div>
+                <div className="font-mono text-[10px] text-[var(--text-muted)]">
+                  Outrider · {APP_VERSION}
+                </div>
+              </div>
             </div>
           </div>
-        )}
+
+          <nav
+            role="tablist"
+            aria-label="Settings control categories"
+            className="flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto px-3 py-2.5 md:p-3 flex-1"
+          >
+            {outriderCategories.map((cat) => {
+              const active = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`outrider-settings-cat-${cat.id}`}
+                  onClick={() => setCategory(cat.id)}
+                  className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors whitespace-nowrap md:whitespace-normal shrink-0 md:shrink ${
+                    active
+                      ? 'border-[var(--accent)]/60 bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span className={active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}>
+                    {cat.icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold leading-tight truncate">{cat.label}</div>
+                    <div className="hidden md:block text-[10px] text-[var(--text-muted)] truncate mt-0.5">
+                      {cat.hint}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="hidden md:block border-t border-[var(--border-subtle)] p-3 space-y-2 bg-[var(--bg-app)]/40">
+            <button
+              type="button"
+              onClick={() => setThemeModalOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors"
+            >
+              <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Switch Shell / Theme
+            </button>
+            <button
+              type="button"
+              onClick={() => setChatboxModalOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Customize Chatbox
+            </button>
+          </div>
+        </aside>
+      )}
+
+      <div
+        className={
+          isOutrider
+            ? 'flex-1 min-w-0 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5'
+            : ''
+        }
+      >
+        <div className={isOutrider ? 'max-w-5xl mx-auto space-y-5 pb-12' : 'max-w-4xl mx-auto space-y-6'}>
+          {!isOutrider && headerAndSaveBanner}
+          {isOutrider && headerAndSaveBanner}
+
+
 
         {/* # Tack Room */}
-        <section aria-label="Tack Room" className="border-t border-[var(--border-subtle)] pt-5">
+        {showCat('appearance') && (
+        <section aria-label="Tack Room" className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}>
           {(() => {
             const tr = settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS;
             const activeCount = tr.enabled
@@ -568,9 +749,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             );
           })()}
         </section>
+        )}
 
         {/* # Extras Tab */}
-        <section aria-label="Extras" className="border-t border-[var(--border-subtle)] pt-5">
+        {showCat('appearance') && (
+        <section aria-label="Extras" className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}>
           <div
             data-tour-target="extras-tab"
             className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
@@ -597,9 +780,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
         </section>
+        )}
 
         {/* # Appearance */}
-        <section aria-label="Appearance" className="space-y-4 border-t border-[var(--border-subtle)] pt-5">
+        {showCat('appearance') && (
+        <section aria-label="Appearance" className={`space-y-4 ${isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}`}>
           <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
             Appearance
           </h2>
@@ -1274,11 +1459,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        )}
 
         {/* # Voice & Audio (TTS / STT) */}
+        {showCat('voice') && (
         <section
           aria-label="Voice and audio"
-          className="border-t border-[var(--border-subtle)] pt-5"
+          className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}
         >
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
             <div className="space-y-1">
@@ -1392,8 +1579,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* # Cross-Device Sync */}
+        {showCat('optimization') && (
         <SyncVaultPanel
           store={store}
           settings={draft}
@@ -1409,11 +1598,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onApplyMergedStore={onImportBackup}
           onNotify={onNotify}
         />
+        )}
 
         {/* # Backup & Stats */}
+        {showCat('optimization') && (
         <section
           aria-label="Backup and stats"
-          className="border-t border-[var(--border-subtle)] pt-5"
+          className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}
         >
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">
@@ -1437,11 +1628,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         </section>
+        )}
 
         {/* # Custom CSS (Collapsed by default, pre-filled with DEFAULT_CUSTOM_CSS, expandable) */}
+        {showCat('appearance') && (
         <section
           aria-label="Custom CSS"
-          className="border-t border-[var(--border-subtle)] pt-5"
+          className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}
         >
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
             <button
@@ -1553,14 +1746,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* # Rust Server Blueprint (Collapsed by default, moved below Backup & Stats) */}
+        {showCat('optimization') && (
         <RustBlueprintPanel onDownloadFile={downloadFile} onNotify={onNotify} />
+        )}
 
         {/* # Offline Media & Font Cache */}
+        {showCat('cache') && (
         <section
           aria-label="Cache cleanup"
-          className="pt-3"
+          className={isOutrider ? 'pt-1' : 'pt-3'}
         >
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">
@@ -1631,8 +1828,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        )}
 
         {/* # Reset Settings & Factory Reset */}
+        {showCat('reset') && (
         <section
           aria-label="Reset options"
           className="pt-3 pb-6 grid grid-cols-1 md:grid-cols-2 gap-3"
@@ -1675,6 +1874,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         </section>
+        )}
+        </div>
       </div>
 
       {chatboxModalOpen && (

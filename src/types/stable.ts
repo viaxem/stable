@@ -584,30 +584,25 @@ export type AvatarFitMode = 'fill' | 'fit';
 
 export type AvatarBorderStyle = 'subtle' | 'accent' | 'bold' | 'none';
 
-export type ShellId =
-  | 'stable'
-  | 'farrier'
-  | 'arena'
-  | 'almanac'
-  | 'bridle'
-  | 'double-stall';
+export type ShellId = 'stable' | 'outrider';
 
-export type ShellSplitView =
-  | 'characters'
-  | 'personas'
-  | 'lorebooks'
-  | 'api'
-  | 'system'
-  | 'settings';
+export type OutriderSystemTab = 'sampling' | 'prompts' | 'handling' | 'order' | 'all';
+export type OutriderProviderTab = 'profile' | 'reasoning' | 'template' | 'reset';
+export type OutriderSettingsCategory =
+  | 'appearance'
+  | 'voice'
+  | 'optimization'
+  | 'cache'
+  | 'reset';
 
 export interface ShellPrefs {
-  rosterOpen: boolean;
   railCollapsed: boolean;
-  inspectorOpen: boolean;
-  splitRatio: number;
-  splitPaneView: ShellSplitView;
-  arenaPortraitVisible: boolean;
-  almanacNotesOpen: boolean;
+  chatCastOpen: boolean;
+  chatInspectorOpen: boolean;
+  charactersDossierOpen: boolean;
+  systemSubTab: OutriderSystemTab;
+  providerSubTab: OutriderProviderTab;
+  settingsCategory: OutriderSettingsCategory;
 }
 
 export type ExperiencePresetId =
@@ -718,9 +713,9 @@ export interface UserSettings {
   avatarPlacement?: AvatarPlacement;
   /** Avatar size multiplier percentage (0 = off, 10 to 500, default 100) */
   avatarScale?: number;
-  /** Active full-app shell architecture ('stable' | 'farrier' | 'arena' | 'almanac' | 'bridle' | 'double-stall') */
+  /** Active workspace architecture ('stable' | 'outrider') */
   shellId?: ShellId;
-  /** Panel open/collapsed/split preferences across full-app Saddles */
+  /** Persistent pane and sub-tab preferences for Outrider mode */
   shellPrefs?: ShellPrefs;
   /** Active top-level Experience UX bundle ('balanced' | 'deep-reader' | 'compact-relay' | 'nocturne-stage' | 'ink-paper' | 'zen-sanctuary' | 'custom') */
   experiencePresetId?: ExperiencePresetId;

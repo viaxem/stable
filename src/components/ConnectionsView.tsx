@@ -71,6 +71,9 @@ interface ConnectionsViewProps {
   onSelectPreset: (presetId: string) => void;
   onResetModelOnly: () => void;
   onNotify: (msg: string) => void;
+  isOutrider?: boolean;
+  outriderTab?: import('../types/stable').OutriderProviderTab;
+  onChangeOutriderTab?: (tab: import('../types/stable').OutriderProviderTab) => void;
 }
 
 const PROVIDER_LABELS: Record<BackendKind, string> = {
@@ -106,7 +109,22 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
   onSelectPreset,
   onResetModelOnly,
   onNotify,
+  isOutrider = false,
+  outriderTab = 'profile',
+  onChangeOutriderTab,
 }) => {
+  const [localOutriderTab, setLocalOutriderTab] =
+    useState<import('../types/stable').OutriderProviderTab>(outriderTab);
+  const activeOutriderTab = onChangeOutriderTab ? outriderTab : localOutriderTab;
+  const setOutriderTab = (tab: import('../types/stable').OutriderProviderTab) => {
+    setLocalOutriderTab(tab);
+    onChangeOutriderTab?.(tab);
+    if (tab === 'template') setContextOpen(true);
+  };
+  const showProfile = !isOutrider || activeOutriderTab === 'profile';
+  const showReasoning = !isOutrider || activeOutriderTab === 'reasoning';
+  const showTemplate = !isOutrider || activeOutriderTab === 'template';
+  const showReset = !isOutrider || activeOutriderTab === 'reset';
   const [testing, setTesting] = useState(false);
   const [syncingModels, setSyncingModels] = useState(false);
   const [discoveredModels, setDiscoveredModels] = useState<DiscoveredModelInfo[]>([]);
@@ -928,23 +946,106 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       ? 'Built-in Server Secret (Default)'
       : 'No secret selected (click key icon)';
 
+  const outriderTabs: Array<{
+    id: import('../types/stable').OutriderProviderTab;
+    label: string;
+    detail: string;
+  }> = [
+    { id: 'profile', label: 'Connection Profile', detail: PROVIDER_LABELS[config.activeBackend] },
+    { id: 'reasoning', label: 'Reasoning', detail: config.reasoning?.requestReasoning ? 'Enabled' : 'Standard' },
+    { id: 'template', label: 'Context Template', detail: config.contextTemplate?.useInstructFormatting ? 'Instruct on' : 'Chat messages' },
+    { id: 'reset', label: 'Reset', detail: 'Restore defaults' },
+  ];
+
+  const activeModelDisplay =
+    config.activeBackend === 'gemini'
+      ? config.geminiModel || 'Default Gemini'
+      : config.activeBackend === 'anthropic'
+        ? config.anthropic?.model || 'Claude'
+        : config.activeBackend === 'llamacpp'
+          ? config.llamaCpp.model || 'Local model'
+          : config.openaiCompat.model || 'Custom model';
+
   return (
-    <div className="stable-view stable-view-connections flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">
-      <div className="max-w-4xl mx-auto space-y-5 pb-8">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-          <div>
-            <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-              Provider
+    <div
+      className={
+        isOutrider
+          ? 'stable-view stable-view-connections flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--bg-app)]'
+          : 'stable-view stable-view-connections flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]'
+      }
+    >
+      {isOutrider && (
+        <aside
+          data-outrider-pane="provider-deck"
+          aria-label="Provider switchboard"
+          style={{ width: undefined }}
+          className="lg:w-[252px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 flex flex-col"
+        >
+          <div className="hidden lg:block px-4 py-3.5 border-b border-[var(--border-subtle)] space-y-1">
+            <h1 className="font-display text-base font-semibold text-[var(--text-primary)] tracking-tight">
+              Switchboard
             </h1>
-            <p className="text-xs text-[var(--text-muted)]">
-              Manage connection profiles, reasoning options, and context template formatting.
-            </p>
+            <div className="text-[11px] font-medium text-[var(--accent)] truncate">
+              {PROVIDER_LABELS[config.activeBackend]}
+            </div>
+            <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+              {activeModelDisplay}
+            </div>
           </div>
-        </div>
+          <nav className="flex lg:flex-col gap-1 p-2 overflow-x-auto lg:overflow-x-visible lg:flex-1">
+            {outriderTabs.map((tab) => {
+              const active = activeOutriderTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-testid={`outrider-provider-tab-${tab.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setOutriderTab(tab.id)}
+                  className={`text-left rounded-lg px-3 py-2 transition-colors whitespace-nowrap lg:whitespace-normal shrink-0 border ${
+                    active
+                      ? 'bg-[var(--bg-active)] border-[var(--accent)]/50 text-[var(--text-primary)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <div className="text-xs font-medium">{tab.label}</div>
+                  <div className="hidden lg:block text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
+                    {tab.detail}
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+      )}
+
+      <div
+        className={
+          isOutrider
+            ? 'flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5'
+            : 'contents'
+        }
+      >
+      <div className={isOutrider ? 'max-w-5xl mx-auto space-y-6 pb-8' : 'max-w-4xl mx-auto space-y-5 pb-8'}>
+        {/* Header */}
+        {!isOutrider && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+            <div>
+              <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                Provider
+              </h1>
+              <p className="text-xs text-[var(--text-muted)]">
+                Manage connection profiles, reasoning options, and context template formatting.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* # Connection Profile */}
-        <section aria-label="Connection Profile" className="space-y-3">
+        <section
+          aria-label="Connection Profile"
+          className={showProfile ? 'space-y-3' : 'hidden'}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
               Connection Profile
@@ -1487,7 +1588,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         {/* # Reasoning */}
         <section
           aria-label="Reasoning and thinking settings"
-          className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+          className={
+            !showReasoning
+              ? 'hidden'
+              : isOutrider
+                ? 'space-y-4'
+                : 'space-y-3 border-t border-[var(--border-subtle)] pt-4'
+          }
         >
           <div className="flex items-center gap-2">
             <Brain className="w-4 h-4 text-[var(--accent)]" />
@@ -1655,7 +1762,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         {/* # Context Template & Formatting (Positioned under Reasoning) */}
         <section
           aria-label="Context Template and Formatting"
-          className="border-t border-[var(--border-subtle)] pt-4"
+          className={
+            !showTemplate
+              ? 'hidden'
+              : isOutrider
+                ? 'space-y-3'
+                : 'border-t border-[var(--border-subtle)] pt-4'
+          }
         >
           <button
             type="button"
@@ -1778,7 +1891,13 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
         {/* # Reset Connections */}
         <section
           aria-label="Reset Connections"
-          className="border-t border-[var(--border-subtle)] pt-4"
+          className={
+            !showReset
+              ? 'hidden'
+              : isOutrider
+                ? 'space-y-3'
+                : 'border-t border-[var(--border-subtle)] pt-4'
+          }
         >
           <div className="rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1801,6 +1920,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
             </button>
           </div>
         </section>
+      </div>
       </div>
 
       {/* Providers Modal */}

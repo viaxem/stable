@@ -478,7 +478,7 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-          {/* Saddles (Full-App Shell Architectures) — sits above Themes */}
+          {/* Workspace Architecture (Stable vs Outrider) — sits above Themes */}
           {settings && onPatchSettings && (
             <div className="pb-5 border-b border-[var(--border-subtle)]">
               <SaddlesSection settings={settings} onPatchSettings={onPatchSettings} />

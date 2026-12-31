@@ -122,6 +122,9 @@ interface CharactersViewProps {
   onImportTagsPayload?: (tags: string[], assignmentsByName: Record<string, string[]>) => void;
   onChangeViewMode?: (mode: CharacterViewMode) => void;
   onNotify?: (msg: string) => void;
+  isOutrider?: boolean;
+  outriderDossierOpen?: boolean;
+  onToggleOutriderDossier?: () => void;
 }
 
 export const CharactersView: React.FC<CharactersViewProps> = ({
@@ -149,6 +152,9 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   onImportTagsPayload,
   onChangeViewMode,
   onNotify,
+  isOutrider = false,
+  outriderDossierOpen = true,
+  onToggleOutriderDossier,
 }) => {
   const [query, setQuery] = useState('');
   const [activeTagFilter, setActiveTagFilter] = useState<string>('');
@@ -156,6 +162,9 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   const [tagsModalOpen, setTagsModalOpen] = useState(false);
   const [confirmDeleteCharId, setConfirmDeleteCharId] = useState<string | null>(null);
   const [newRoomOpen, setNewRoomOpen] = useState(false);
+  const [selectedDossierId, setSelectedDossierId] = useState<string | null>(null);
+  const [mobileDossierOpen, setMobileDossierOpen] = useState(false);
+  const [dossierSection, setDossierSection] = useState<'overview' | 'greeting' | 'prompt'>('overview');
   const [localViewMode, setLocalViewMode] = useState<CharacterViewMode>(
     settings.characterViewMode ?? 'default'
   );
@@ -330,6 +339,799 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         })
       );
   }, [characters, activeTagFilter, query]);
+
+  const selectedDossierChar = useMemo(() => {
+    if (!isOutrider) return null;
+    if (selectedDossierId) {
+      const found = characters.find((c) => c.id === selectedDossierId);
+      if (found) return found;
+    }
+    return filteredCharacters[0] ?? characters[0] ?? null;
+  }, [isOutrider, selectedDossierId, characters, filteredCharacters]);
+
+  const selectedDossierThreads = useMemo(() => {
+    if (!selectedDossierChar) return [];
+    return sortedThreads.filter(
+      (t) =>
+        t.characterId === selectedDossierChar.id ||
+        Boolean(t.isGroup && t.groupMemberIds?.includes(selectedDossierChar.id))
+    );
+  }, [selectedDossierChar, sortedThreads]);
+
+  if (isOutrider) {
+    const dossierTitle = selectedDossierChar ? getCharacterDisplayTitle(selectedDossierChar) : '';
+    const dossierLoreCount = selectedDossierChar?.character_book.entries.length ?? 0;
+    const hasDossierLore = dossierLoreCount > 0 || Boolean(selectedDossierChar?.linkedLorebookId);
+    const dossierConfirmDelete = Boolean(
+      selectedDossierChar && confirmDeleteCharId === selectedDossierChar.id
+    );
+
+    const renderDossierBody = (isMobile: boolean) => {
+      if (!selectedDossierChar) {
+        return (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+            Select a character from the roster to inspect their dossier and jump straight into a scene.
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex flex-col h-full min-h-0">
+          <div className="h-11 shrink-0 px-4 flex items-center justify-between border-b border-[var(--border-subtle)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Live Dossier
+            </span>
+            <div className="flex items-center gap-1">
+              {isMobile ? (
+                <button
+                  type="button"
+                  onClick={() => setMobileDossierOpen(false)}
+                  className="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1 rounded-md hover:bg-[var(--bg-hover)]"
+                >
+                  Close
+                </button>
+              ) : (
+                onToggleOutriderDossier && (
+                  <button
+                    type="button"
+                    onClick={onToggleOutriderDossier}
+                    aria-label="Hide dossier"
+                    className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-5">
+            {/* Hero Portrait + Identity */}
+            <div className="flex items-start gap-3.5">
+              <AvatarPortrait
+                src={selectedDossierChar.avatar}
+                name={dossierTitle}
+                shape={settings.avatarShape}
+                fitMode={settings.avatarFitMode}
+                borderStyle={settings.avatarBorderStyle}
+                forbidExternalMedia={settings.forbidExternalMedia}
+                className="w-20 h-20 shrink-0"
+              />
+              <div className="min-w-0 flex-1 space-y-1">
+                <h2 className="font-display text-base font-semibold text-[var(--text-primary)] leading-tight break-words">
+                  {dossierTitle}
+                </h2>
+                <div className="text-[11px] text-[var(--text-muted)] leading-snug">
+                  <span>{selectedDossierThreads.length} chats</span>
+                  {hasDossierLore && (
+                    <>
+                      {' · '}
+                      <span className="text-[var(--accent)]">
+                        {dossierLoreCount > 0 ? `${dossierLoreCount} lore` : 'Linked lore'}
+                      </span>
+                    </>
+                  )}
+                  {selectedDossierChar.character_version && (
+                    <>
+                      {' · '}
+                      <span>v{selectedDossierChar.character_version}</span>
+                    </>
+                  )}
+                </div>
+                {selectedDossierChar.creator && (
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">
+                    By {selectedDossierChar.creator}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Primary Actions */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenOrCreateForChar(selectedDossierChar.id)}
+                className="col-span-2 inline-flex items-center justify-center gap-1.5 h-9 rounded-lg bg-[var(--accent)] text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                {selectedDossierThreads.length > 0 ? 'Continue Chat' : 'Start First Chat'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreateNewChat(selectedDossierChar.id)}
+                className="inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
+                New Branch
+              </button>
+              <button
+                type="button"
+                onClick={() => onEditCharacter(selectedDossierChar)}
+                className="inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit Card
+              </button>
+              <button
+                type="button"
+                onClick={() => onDuplicateCharacter(selectedDossierChar)}
+                className="inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Duplicate
+              </button>
+              {dossierConfirmDelete ? (
+                <div className="flex items-center gap-1 h-8">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDeleteCharId(null);
+                      setSelectedDossierId(null);
+                      setMobileDossierOpen(false);
+                      onDeleteCharacter(selectedDossierChar.id);
+                    }}
+                    className="flex-1 h-full rounded-lg bg-[var(--danger)] text-white text-[11px] font-semibold"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteCharId(null)}
+                    className="px-2 h-full rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteCharId(selectedDossierChar.id)}
+                  className="inline-flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--danger)] hover:border-[var(--danger)]/60 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              )}
+            </div>
+
+            {/* Active Branches for Selected Character */}
+            <div className="space-y-1.5 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                <span>Threads</span>
+                <span className="font-mono tabular-nums">{selectedDossierThreads.length}</span>
+              </div>
+              {selectedDossierThreads.length > 0 ? (
+                <div className="divide-y divide-[var(--border-subtle)]/60 max-h-40 overflow-y-auto">
+                  {selectedDossierThreads.slice(0, 8).map((t) => {
+                    const count = t._summaryOnly ? (t.messageCount ?? 0) : t.messages.length;
+                    return (
+                      <div key={t.id} className="flex items-center gap-2 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenThread(t.id)}
+                          className="flex-1 min-w-0 text-left group"
+                        >
+                          <div className="text-xs font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] truncate">
+                            {t.isGroup ? getThreadDisplayName(t, characters) : (t.branchName || 'Main')}
+                          </div>
+                          <div className="text-[10px] text-[var(--text-muted)] font-mono tabular-nums">
+                            {count} msgs · {formatRelativeTime(t.updatedAt)}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteThread(t.id)}
+                          aria-label={`Delete thread ${t.branchName}`}
+                          className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)]"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-muted)]">No conversations started yet.</p>
+              )}
+            </div>
+
+            {/* Dossier Content Tabs */}
+            <div className="space-y-2.5 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex items-center gap-4 border-b border-[var(--border-subtle)] text-[11px]">
+                {(
+                  [
+                    ['overview', 'Overview'],
+                    ['greeting', 'Greeting'],
+                    ['prompt', 'System'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={dossierSection === key}
+                    onClick={() => setDossierSection(key)}
+                    className={`pb-2 font-medium border-b-2 -mb-px transition-colors ${
+                      dossierSection === key
+                        ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                        : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {dossierSection === 'overview' && (
+                <div className="space-y-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {selectedDossierChar.tags.length > 0 && (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {selectedDossierChar.tags.join(' · ')}
+                    </div>
+                  )}
+                  {selectedDossierChar.scenario && (
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Scenario
+                      </div>
+                      <p className="whitespace-pre-wrap line-clamp-6">{selectedDossierChar.scenario}</p>
+                    </div>
+                  )}
+                  {selectedDossierChar.description && (
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Description
+                      </div>
+                      <p className="whitespace-pre-wrap line-clamp-8">{selectedDossierChar.description}</p>
+                    </div>
+                  )}
+                  {!selectedDossierChar.scenario && !selectedDossierChar.description && (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      No scenario or description saved yet.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {dossierSection === 'greeting' && (
+                <div className="space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {selectedDossierChar.first_mes ? (
+                    <p className="whitespace-pre-wrap line-clamp-12">{selectedDossierChar.first_mes}</p>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">No opening greeting defined.</p>
+                  )}
+                  {selectedDossierChar.alternate_greetings.length > 0 && (
+                    <div className="text-[11px] text-[var(--text-muted)] pt-1">
+                      + {selectedDossierChar.alternate_greetings.length} alternate greeting
+                      {selectedDossierChar.alternate_greetings.length === 1 ? '' : 's'}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {dossierSection === 'prompt' && (
+                <div className="space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  {selectedDossierChar.system_prompt ? (
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        System Prompt
+                      </div>
+                      <p className="whitespace-pre-wrap line-clamp-8 font-mono text-[11px]">
+                        {selectedDossierChar.system_prompt}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Uses global System instructions.
+                    </p>
+                  )}
+                  {selectedDossierChar.creator_notes && (
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] mb-1">
+                        Creator Notes
+                      </div>
+                      <p className="whitespace-pre-wrap line-clamp-6 text-[11px] text-[var(--text-muted)]">
+                        {selectedDossierChar.creator_notes}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    };
+
+    return (
+      <div className="stable-view stable-view-characters flex-1 min-h-0 flex flex-row overflow-hidden bg-[var(--bg-app)]">
+        {/* Left/Main Roster Canvas */}
+        <div
+          data-outrider-pane="roster"
+          className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+        >
+          {/* Sticky Studio Command Bar */}
+          <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-app)] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2 min-w-0">
+                <h1 className="font-display text-lg font-semibold text-[var(--text-primary)] tracking-tight">
+                  Cast Roster
+                </h1>
+                <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                  {filteredCharacters.length} cards · {sortedThreads.length} active
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="new-room-btn"
+                  onClick={() => setNewRoomOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 h-8 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors whitespace-nowrap"
+                >
+                  <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Room
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-all-chars-btn"
+                  onClick={handleExportAllCharacters}
+                  disabled={characters.length === 0}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 h-8 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45 transition-colors whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Export</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="import-card-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 h-8 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Import</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCreateCharacter}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 h-8 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  New Card
+                </button>
+                {!outriderDossierOpen && onToggleOutriderDossier && (
+                  <button
+                    type="button"
+                    onClick={onToggleOutriderDossier}
+                    className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 h-8 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    Dossier
+                  </button>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".png,.json,.stbl,application/json,image/png"
+                  className="hidden"
+                  aria-label="Import character card PNG, JSON, or .stbl"
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    if (files.length > 0) {
+                      if (onImportCardFiles) onImportCardFiles(files);
+                      else files.forEach((file) => onImportCardFile(file));
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Filter roster by name..."
+                    aria-label="Search characters by name"
+                    className="w-full h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  data-testid="manage-tags-btn"
+                  onClick={() => setTagsModalOpen(true)}
+                  className="inline-flex items-center gap-1 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] whitespace-nowrap"
+                >
+                  <Tag className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Tags
+                </button>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Character view mode"
+                className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5 shrink-0"
+              >
+                {(
+                  [
+                    ['gallery', 'Gallery', ImageIcon],
+                    ['default', 'Cards', LayoutGrid],
+                    ['compact', 'List', List],
+                  ] as const
+                ).map(([mode, label, Icon]) => {
+                  const active = viewMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      data-testid={`char-view-mode-${mode}`}
+                      aria-pressed={active}
+                      onClick={() => handleSelectViewMode(mode)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2 h-7 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--accent)]' : ''}`} />
+                      <span className="hidden sm:inline">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {allTags.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTagFilter('')}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    !activeTagFilter
+                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  All
+                </button>
+                {allTags.slice(0, tagsExpanded ? allTags.length : 10).map((tag) => {
+                  const active = activeTagFilter.toLowerCase() === tag.toLowerCase();
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      data-testid={`tag-filter-${tag}`}
+                      onClick={() => setActiveTagFilter(active ? '' : tag)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+                {allTags.length > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setTagsExpanded((v) => !v)}
+                    className="text-[11px] font-medium text-[var(--accent)] px-1.5 whitespace-nowrap shrink-0"
+                  >
+                    {tagsExpanded ? 'Less' : `+${allTags.length - 10} more`}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Scrollable Main Area: Compact Recent Strip + Interactive Grid */}
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+            {activeThreadCards.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)] shrink-0 pr-1">
+                  Resume
+                </span>
+                {activeThreadCards.slice(0, 8).map(({ thread, isRoom, memberCards, leadChar, displayTitle, displayMsgCount }) => (
+                  <button
+                    key={thread.id}
+                    type="button"
+                    onClick={() => onOpenThread(thread.id)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:border-[var(--accent)] transition-colors shrink-0 max-w-[210px]"
+                  >
+                    {isRoom && memberCards.length > 0 ? (
+                      <StackedRoomAvatars
+                        members={memberCards}
+                        shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
+                        size="sm"
+                        forbidExternalMedia={settings.forbidExternalMedia}
+                      />
+                    ) : (
+                      <AvatarPortrait
+                        src={leadChar?.avatar}
+                        name={displayTitle}
+                        shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
+                        forbidExternalMedia={settings.forbidExternalMedia}
+                        className="w-6 h-6 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 text-left">
+                      <div className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                        {displayTitle}
+                      </div>
+                      <div className="text-[10px] font-mono tabular-nums text-[var(--text-muted)]">
+                        {displayMsgCount} msgs
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {characters.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-10 text-center space-y-3">
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No characters yet. Create a character card or import a PNG, JSON, or .stbl file.
+                </p>
+                <button
+                  type="button"
+                  onClick={onCreateCharacter}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Create Character
+                </button>
+              </div>
+            ) : filteredCharacters.length === 0 ? (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center space-y-2">
+                <p className="text-xs text-[var(--text-secondary)]">No characters match the current filters.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setActiveTagFilter('');
+                  }}
+                  className="text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  Clear filters
+                </button>
+              </div>
+            ) : (
+              <div
+                data-testid={`characters-grid-${viewMode}`}
+                className={
+                  viewMode === 'gallery'
+                    ? 'grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3'
+                    : viewMode === 'compact'
+                      ? 'divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden'
+                      : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5'
+                }
+              >
+                {filteredCharacters.map((char) => {
+                  const displayTitle = getCharacterDisplayTitle(char);
+                  const selected = selectedDossierChar?.id === char.id;
+                  const count = threadCountByCharId.get(char.id) ?? 0;
+                  const hasLore = char.character_book.entries.length > 0 || Boolean(char.linkedLorebookId);
+
+                  if (viewMode === 'gallery') {
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setSelectedDossierId(char.id);
+                          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                            setMobileDossierOpen(true);
+                          }
+                        }}
+                        onDoubleClick={() => onOpenOrCreateForChar(char.id)}
+                        className={`group relative aspect-[3/4] rounded-xl border overflow-hidden text-left transition-colors ${
+                          selected
+                            ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]/60'
+                            : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <GalleryPortraitCover
+                          src={char.avatar}
+                          name={displayTitle}
+                          forbidExternalMedia={settings.forbidExternalMedia}
+                        />
+                        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/85 via-black/45 to-transparent pointer-events-none" />
+                        <div className="absolute inset-x-0 bottom-0 p-2.5">
+                          <div className="font-display text-sm font-semibold text-white truncate drop-shadow-sm">
+                            {displayTitle}
+                          </div>
+                          <div className="text-[10px] text-white/75 truncate">
+                            {count} chats{hasLore ? ' · Lore' : ''}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  }
+
+                  if (viewMode === 'compact') {
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setSelectedDossierId(char.id);
+                          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                            setMobileDossierOpen(true);
+                          }
+                        }}
+                        onDoubleClick={() => onOpenOrCreateForChar(char.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 text-left transition-colors ${
+                          selected
+                            ? 'bg-[var(--bg-active)]'
+                            : 'hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        <AvatarPortrait
+                          src={char.avatar}
+                          name={displayTitle}
+                          shape={settings.avatarShape}
+                          fitMode={settings.avatarFitMode}
+                          borderStyle={settings.avatarBorderStyle}
+                          forbidExternalMedia={settings.forbidExternalMedia}
+                          className="w-9 h-9 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                            {displayTitle}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-muted)] truncate">
+                            {char.tags.slice(0, 3).join(' · ') || char.title || 'Character'}
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={char.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setSelectedDossierId(char.id);
+                        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                          setMobileDossierOpen(true);
+                        }
+                      }}
+                      onDoubleClick={() => onOpenOrCreateForChar(char.id)}
+                      className={`w-full flex items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--bg-active)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <AvatarPortrait
+                        src={char.avatar}
+                        name={displayTitle}
+                        shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
+                        forbidExternalMedia={settings.forbidExternalMedia}
+                        className="w-12 h-12 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
+                          {displayTitle}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                          {count} chats{hasLore ? ' · Lore' : ''}
+                        </div>
+                        {char.tags.length > 0 && (
+                          <div className="text-[11px] text-[var(--text-secondary)]/85 truncate pt-0.5">
+                            {char.tags.slice(0, 3).join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop Live Dossier Pane */}
+        {outriderDossierOpen && (
+          <aside
+            data-outrider-pane="dossier"
+            aria-label="Character live dossier"
+            style={{ width: 'var(--shell-dossier-w, 348px)' }}
+            className="hidden lg:flex flex-col shrink-0 h-full border-l border-[var(--shell-border,var(--border-subtle))] bg-[var(--shell-bg-inspector,var(--bg-surface))]"
+          >
+            {renderDossierBody(false)}
+          </aside>
+        )}
+
+        {/* Mobile Slide-Over Dossier */}
+        {mobileDossierOpen && (
+          <div
+            className="fixed inset-0 z-40 lg:hidden flex justify-end bg-black/60 backdrop-blur-[2px]"
+            onClick={() => setMobileDossierOpen(false)}
+          >
+            <aside
+              data-outrider-pane="dossier"
+              aria-label="Character live dossier"
+              onClick={(e) => e.stopPropagation()}
+              className="w-[min(360px,92vw)] h-full bg-[var(--bg-surface)] border-l border-[var(--border-strong)] shadow-2xl"
+            >
+              {renderDossierBody(true)}
+            </aside>
+          </div>
+        )}
+
+        {newRoomOpen && (
+          <Suspense fallback={null}>
+            <RoomEditorModal
+              mode="create"
+              characters={characters}
+              avatarShape={settings.avatarShape}
+              forbidExternalMedia={settings.forbidExternalMedia}
+              onSave={onCreateRoom}
+              onClose={() => setNewRoomOpen(false)}
+            />
+          </Suspense>
+        )}
+
+        {tagsModalOpen && (
+          <Suspense fallback={null}>
+            <TagsModal
+              characters={characters}
+              managedTags={combinedTags}
+              onCreateTag={(tag) => onCreateTag?.(tag)}
+              onRenameTag={(oldTag, newTag) => onRenameTag?.(oldTag, newTag)}
+              onDeleteTag={(tag) => {
+                if (activeTagFilter.toLowerCase() === tag.toLowerCase()) setActiveTagFilter('');
+                onDeleteTag?.(tag);
+              }}
+              onToggleTagOnCharacter={(charId, tag) => onToggleTagOnCharacter?.(charId, tag)}
+              onImportTagsPayload={(tags, assignments) => onImportTagsPayload?.(tags, assignments)}
+              onNotify={(msg) => onNotify?.(msg)}
+              onClose={() => setTagsModalOpen(false)}
+            />
+          </Suspense>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="stable-view stable-view-characters flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">

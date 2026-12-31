@@ -47,6 +47,9 @@ interface SystemViewProps {
   onDeletePreset: (presetId: string) => void;
   onResetSystem: () => void;
   onNotify: (msg: string) => void;
+  isOutrider?: boolean;
+  outriderTab?: import('../types/stable').OutriderSystemTab;
+  onChangeOutriderTab?: (tab: import('../types/stable').OutriderSystemTab) => void;
 }
 
 const IMPORT_TAG_MODES: Array<{ id: ImportTagMode; label: string; hint: string }> = [
@@ -226,7 +229,21 @@ export const SystemView: React.FC<SystemViewProps> = ({
   onDeletePreset,
   onResetSystem,
   onNotify,
+  isOutrider = false,
+  outriderTab = 'sampling',
+  onChangeOutriderTab,
 }) => {
+  const [localOutriderTab, setLocalOutriderTab] =
+    useState<import('../types/stable').OutriderSystemTab>(outriderTab);
+  const activeOutriderTab = onChangeOutriderTab ? outriderTab : localOutriderTab;
+  const setOutriderTab = (tab: import('../types/stable').OutriderSystemTab) => {
+    setLocalOutriderTab(tab);
+    onChangeOutriderTab?.(tab);
+  };
+  const showSampling = !isOutrider || activeOutriderTab === 'sampling' || activeOutriderTab === 'all';
+  const showPrompts = !isOutrider || activeOutriderTab === 'prompts' || activeOutriderTab === 'all';
+  const showHandling = !isOutrider || activeOutriderTab === 'handling' || activeOutriderTab === 'all';
+  const showOrder = !isOutrider || activeOutriderTab === 'order' || activeOutriderTab === 'all';
   const [addingPrompt, setAddingPrompt] = useState(false);
   const [newBlockName, setNewBlockName] = useState('');
   const [newBlockRole, setNewBlockRole] = useState<PromptRole>('system');
@@ -422,26 +439,111 @@ export const SystemView: React.FC<SystemViewProps> = ({
     }
   };
 
+  const outriderSections: Array<{
+    id: import('../types/stable').OutriderSystemTab;
+    label: string;
+    detail: string;
+  }> = [
+    { id: 'sampling', label: 'Sampling', detail: `Temp ${activePreset.temperature.toFixed(2)} · ${activePreset.contextTokenBudget} ctx` },
+    { id: 'prompts', label: 'System Prompts', detail: 'Pre / Post / Author Note' },
+    { id: 'handling', label: 'Character Handling', detail: 'Tags & overrides' },
+    { id: 'order', label: 'Prompt Order', detail: `${activePmProfile?.blocks?.length ?? 0} blocks` },
+    { id: 'all', label: 'All Sections', detail: 'Full scroll view' },
+  ];
+
   return (
-    <div className="stable-view stable-view-system flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]">
-      <div className="max-w-4xl mx-auto space-y-5 pb-10">
+    <div
+      className={
+        isOutrider
+          ? 'stable-view stable-view-system flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden bg-[var(--bg-app)]'
+          : 'stable-view stable-view-system flex-1 overflow-y-auto px-4 sm:px-6 py-4 bg-[var(--bg-app)]'
+      }
+    >
+      {isOutrider && (
+        <aside
+          data-outrider-pane="system-nav"
+          aria-label="System sections"
+          className="lg:w-[232px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/75 flex flex-col"
+        >
+          <div className="hidden lg:block px-4 py-3.5 border-b border-[var(--border-subtle)]">
+            <h1 className="font-display text-base font-semibold text-[var(--text-primary)] tracking-tight">
+              System Workbench
+            </h1>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+              Preset: {activePreset.name}
+            </p>
+          </div>
+          <nav className="flex lg:flex-col gap-1 p-2 overflow-x-auto lg:overflow-x-visible lg:flex-1">
+            {outriderSections.map((sec) => {
+              const active = activeOutriderTab === sec.id;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  data-testid={`outrider-system-tab-${sec.id}`}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setOutriderTab(sec.id)}
+                  className={`text-left rounded-lg px-3 py-2 transition-colors whitespace-nowrap lg:whitespace-normal shrink-0 border ${
+                    active
+                      ? 'bg-[var(--bg-active)] border-[var(--accent)]/50 text-[var(--text-primary)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <div className={`text-xs font-medium ${active ? 'text-[var(--text-primary)]' : ''}`}>
+                    {sec.label}
+                  </div>
+                  <div className="hidden lg:block text-[10px] font-mono tabular-nums text-[var(--text-muted)] mt-0.5 truncate">
+                    {sec.detail}
+                  </div>
+                </button>
+              );
+            })}
+          </nav>
+          <div className="hidden lg:block p-3 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              data-testid="reset-system-btn"
+              onClick={() => setResetModalOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--danger)]/45 bg-[var(--danger-bg)] px-3 py-2 text-xs font-medium text-[var(--danger)] hover:opacity-90 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset System
+            </button>
+          </div>
+        </aside>
+      )}
+
+      <div
+        className={
+          isOutrider
+            ? 'flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5'
+            : 'contents'
+        }
+      >
+      <div className={isOutrider ? 'max-w-5xl mx-auto space-y-6 pb-10' : 'max-w-4xl mx-auto space-y-5 pb-10'}>
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-          <div className="flex items-center gap-2">
-            <SlidersHorizontal className="w-4 h-4 text-[var(--accent)]" />
-            <div>
-              <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
-                System
-              </h1>
-              <p className="text-xs text-[var(--text-muted)]">
-                Sampling presets, system prompt management, character handling, and prompt order.
-              </p>
+        {!isOutrider && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-[var(--accent)]" />
+              <div>
+                <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
+                  System
+                </h1>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Sampling presets, system prompt management, character handling, and prompt order.
+                </p>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* # Sampling */}
-        <section aria-label="Sampling parameters" className="space-y-3">
+        <section
+          aria-label="Sampling parameters"
+          data-outrider-pane={isOutrider ? 'system-bento' : undefined}
+          className={showSampling ? 'space-y-3' : 'hidden'}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div>
               <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -1010,7 +1112,13 @@ export const SystemView: React.FC<SystemViewProps> = ({
         {/* # System Prompt Management */}
         <section
           aria-label="System Prompt Management"
-          className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+          className={
+            !showPrompts
+              ? 'hidden'
+              : isOutrider && activeOutriderTab !== 'all'
+                ? 'space-y-4'
+                : 'space-y-3 border-t border-[var(--border-subtle)] pt-4'
+          }
         >
           <div>
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -1302,7 +1410,13 @@ export const SystemView: React.FC<SystemViewProps> = ({
         {/* # Character Handling */}
         <section
           aria-label="Character handling"
-          className="border-t border-[var(--border-subtle)] pt-4 space-y-3"
+          className={
+            !showHandling
+              ? 'hidden'
+              : isOutrider && activeOutriderTab !== 'all'
+                ? 'space-y-4'
+                : 'border-t border-[var(--border-subtle)] pt-4 space-y-3'
+          }
         >
           <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
             Character Handling
@@ -1396,7 +1510,13 @@ export const SystemView: React.FC<SystemViewProps> = ({
         {/* # Prompts Order (Custom Prompt Manager) */}
         <section
           aria-label="Prompt Manager"
-          className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+          className={
+            !showOrder
+              ? 'hidden'
+              : isOutrider && activeOutriderTab !== 'all'
+                ? 'space-y-4'
+                : 'space-y-3 border-t border-[var(--border-subtle)] pt-4'
+          }
         >
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
@@ -1678,17 +1798,20 @@ export const SystemView: React.FC<SystemViewProps> = ({
         </section>
 
         {/* Bottom-right Reset to Default */}
-        <div className="flex justify-end pt-3 border-t border-[var(--border-subtle)]">
-          <button
-            type="button"
-            data-testid="reset-system-btn"
-            onClick={() => setResetModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/45 bg-[var(--danger-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--danger)] hover:opacity-90 transition-colors"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset to Default
-          </button>
-        </div>
+        {!isOutrider && (
+          <div className="flex justify-end pt-3 border-t border-[var(--border-subtle)]">
+            <button
+              type="button"
+              data-testid="reset-system-btn"
+              onClick={() => setResetModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/45 bg-[var(--danger-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--danger)] hover:opacity-90 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset to Default
+            </button>
+          </div>
+        )}
+      </div>
       </div>
 
       {resetModalOpen && (

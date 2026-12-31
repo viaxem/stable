@@ -1245,4 +1245,34 @@ use crate::*;
         assert_eq!(parsed["ephemeralWarning"], json!(true));
     }
 
+    #[tokio::test]
+    async fn module_discovery_scans_valid_json_and_skips_invalid_files() {
+        assert!(crate::blueprint::is_safe_module_filename("scene-cue.json"));
+        assert!(!crate::blueprint::is_safe_module_filename(".hidden.json"));
+        assert!(!crate::blueprint::is_safe_module_filename("../evil.json"));
+        assert!(!crate::blueprint::is_safe_module_filename("readme.md"));
+
+        let tmp = std::env::temp_dir().join(format!(
+            "stable-modules-test-{}-{}",
+            std::process::id(),
+            epoch_ms_now()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(
+            tmp.join("scene-cue.json"),
+            r#"{"id":"scene-cue","name":"Scene Cue","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(tmp.join(".dotfile.json"), r#"{"id":"x","name":"x"}"#).unwrap();
+        std::fs::write(tmp.join("missing-fields.json"), r#"{"foo":123}"#).unwrap();
+        std::fs::write(tmp.join("README.md"), "# not a module").unwrap();
+
+        let modules = crate::blueprint::read_tack_room_modules_in_dir(&tmp).await;
+        assert_eq!(modules.len(), 1);
+        assert_eq!(modules[0]["filename"], json!("scene-cue.json"));
+        assert_eq!(modules[0]["manifest"]["id"], json!("scene-cue"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
 

@@ -36,7 +36,7 @@ use tower_http::{
 use url::Url;
 
 use audio::{proxy_audio_speech, proxy_audio_transcriptions};
-use blueprint::rust_blueprint;
+use blueprint::{list_modules, rust_blueprint};
 use config::*;
 use embeddings::proxy_embeddings;
 use gemini::{chat_gemini, proxy_gemini_models, test_gemini};
@@ -160,6 +160,7 @@ pub(crate) fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
 
     let standard_api_routes = Router::new()
         .route("/api/health", get(health))
+        .route("/api/modules", get(list_modules))
         .route("/api/rust-blueprint", get(rust_blueprint))
         .route("/api/test/gemini", post(test_gemini))
         .route("/api/models/gemini", post(proxy_gemini_models))

@@ -71,12 +71,16 @@ export function appendSwipeAndSelect(
       const nextAttachments = msg.swipesAttachments
         ? [...msg.swipesAttachments, null]
         : undefined;
+      const nextDiceRolls = msg.swipesDiceRolls
+        ? [...msg.swipesDiceRolls, null]
+        : undefined;
       return {
         ...msg,
         swipes: nextSwipes,
         ...(nextReasoning ? { swipesReasoning: nextReasoning } : {}),
         ...(nextStats ? { swipesStats: nextStats } : {}),
         ...(nextAttachments ? { swipesAttachments: nextAttachments } : {}),
+        ...(nextDiceRolls ? { swipesDiceRolls: nextDiceRolls } : {}),
         activeSwipeIndex: nextSwipes.length - 1,
       };
     }),
@@ -176,6 +180,32 @@ export function setSwipeAttachments(
   };
 }
 
+export function appendDiceRollToActiveSwipe(
+  thread: ChatThread,
+  messageId: string,
+  record: import('./diceEngine').DiceRollRecord,
+  swipeIdx?: number
+): ChatThread {
+  return {
+    ...thread,
+    updatedAt: Date.now(),
+    messages: thread.messages.map((msg) => {
+      if (msg.id !== messageId) return msg;
+      const targetIdx = Math.max(0, Math.min(swipeIdx ?? msg.activeSwipeIndex, msg.swipes.length - 1));
+      const base: Array<import('./diceEngine').DiceRollRecord[] | null> = msg.swipesDiceRolls
+        ? msg.swipesDiceRolls.map((entry) => (entry ? [...entry] : null))
+        : msg.swipes.map(() => null);
+      while (base.length < msg.swipes.length) base.push(null);
+      const currentList = base[targetIdx] ?? [];
+      base[targetIdx] = [...currentList.slice(-19), record];
+      return {
+        ...msg,
+        swipesDiceRolls: base,
+      };
+    }),
+  };
+}
+
 export function toggleStarSwipe(
   thread: ChatThread,
   messageId: string,
@@ -215,6 +245,7 @@ export function deleteSwipe(
       const nextReasoning = msg.swipesReasoning?.filter((_, i) => i !== idx);
       const nextStats = msg.swipesStats?.filter((_, i) => i !== idx);
       const nextAttachments = msg.swipesAttachments?.filter((_, i) => i !== idx);
+      const nextDiceRolls = msg.swipesDiceRolls?.filter((_, i) => i !== idx);
       const nextStarred = msg.starredSwipes
         ?.filter((s) => s !== idx)
         .map((s) => (s > idx ? s - 1 : s));
@@ -225,6 +256,7 @@ export function deleteSwipe(
         ...(nextReasoning ? { swipesReasoning: nextReasoning } : {}),
         ...(nextStats ? { swipesStats: nextStats } : {}),
         ...(nextAttachments ? { swipesAttachments: nextAttachments } : {}),
+        ...(nextDiceRolls ? { swipesDiceRolls: nextDiceRolls } : {}),
         ...(nextStarred && nextStarred.length > 0 ? { starredSwipes: nextStarred } : { starredSwipes: undefined }),
         activeSwipeIndex: nextActive,
       };

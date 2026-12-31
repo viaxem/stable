@@ -83,6 +83,7 @@ interface SettingsViewProps {
   onResetWorkspace: () => void;
   onNotify: (msg: string) => void;
   onHorseTap?: () => void;
+  onOpenTackRoom?: () => void;
 }
 
 const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string; hint: string }> = [
@@ -128,6 +129,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetWorkspace,
   onNotify,
   onHorseTap,
+  onOpenTackRoom,
 }) => {
   const [draft, setDraft] = useState<UserSettings>(() => ({
     ...settings,
@@ -579,7 +581,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="flex items-center gap-2.5 shrink-0 ml-auto">
                   <button
                     type="button"
-                    onClick={() => setTackRoomModalOpen(true)}
+                    onClick={() => {
+                      if (onOpenTackRoom) onOpenTackRoom();
+                      else setTackRoomModalOpen(true);
+                    }}
                     className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors"
                   >
                     Manage

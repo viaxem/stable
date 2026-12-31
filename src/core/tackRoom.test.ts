@@ -4,6 +4,8 @@ import {
   BUILTIN_STABLE_MODULES,
   DEFAULT_TACK_ROOM_SETTINGS,
   exportTackRoomModuleJson,
+  getActiveTackRoomPromptHints,
+  isTackRoomModuleActive,
   sanitizeTackRoomSettings,
   validateTackRoomModuleJson,
 } from './tackRoom';
@@ -63,4 +65,25 @@ test('sanitizeTackRoomSettings enforces defaults, layout values, and prevents ov
   const fallback = sanitizeTackRoomSettings({ viewLayout: 'weird' });
   assert.equal(fallback.enabled, false);
   assert.equal(fallback.viewLayout, 'default');
+});
+
+test('isTackRoomModuleActive and getActiveTackRoomPromptHints stay silent when disabled', () => {
+  const off = sanitizeTackRoomSettings({
+    enabled: false,
+    installedIds: ['dice-roll'],
+    enabledIds: ['dice-roll'],
+  });
+  assert.equal(isTackRoomModuleActive(off, 'dice-roll'), false);
+  assert.equal(getActiveTackRoomPromptHints(off), '');
+
+  const on = sanitizeTackRoomSettings({
+    enabled: true,
+    installedIds: ['dice-roll'],
+    enabledIds: ['dice-roll'],
+    diceRoll: { presetId: 'narrative-2d6', defaultExpression: '2d6' },
+  });
+  assert.equal(isTackRoomModuleActive(on, 'dice-roll'), true);
+  const hints = getActiveTackRoomPromptHints(on);
+  assert.match(hints, /<roll_dice=2d6>/);
+  assert.match(hints, /2d6 Narrative/);
 });

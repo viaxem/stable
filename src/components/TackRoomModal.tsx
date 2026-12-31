@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Dices,
   Download,
   FolderOpen,
   LayoutGrid,
@@ -7,7 +8,9 @@ import {
   Package,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X,
@@ -17,6 +20,7 @@ import {
   DEFAULT_TACK_ROOM_SETTINGS,
   discoverServerModules,
   exportTackRoomModuleJson,
+  getActiveDiceRollConfig,
   sanitizeTackRoomSettings,
   validateTackRoomModuleJson,
   type DiscoveredTackRoomModule,
@@ -25,6 +29,16 @@ import {
   type TackRoomSettings,
   type TackRoomViewLayout,
 } from '../core/tackRoom';
+import {
+  buildDicePromptInstruction,
+  DEFAULT_DICE_ROLL_CONFIG,
+  DICE_ROLL_PRESETS,
+  parseDiceExpression,
+  sanitizeDiceRollConfig,
+  type DiceRollConfig,
+  type DiceRollPresetId,
+} from '../core/diceEngine';
+import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { deferredDownload } from '../core/media';
 import { getAccessToken } from '../services/storage';
 import { SegmentedToggle } from './SegmentedToggle';
@@ -35,6 +49,7 @@ interface TackRoomModalProps {
   onChangeTackRoom: (next: TackRoomSettings) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  onTestDiceRoll?: () => void;
 }
 
 interface ResolvedModuleItem extends TackRoomModuleManifest {
@@ -52,11 +67,14 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   onChangeTackRoom,
   onClose,
   onNotify,
+  onTestDiceRoll,
 }) => {
   const [discovered, setDiscovered] = useState<DiscoveredTackRoomModule[]>([]);
   const [scanAvailable, setScanAvailable] = useState<boolean | null>(null);
   const [scanning, setScanning] = useState(false);
   const [search, setSearch] = useState('');
+  const [diceConfigOpen, setDiceConfigOpen] = useState(false);
+  const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
   const [inlineNotice, setInlineNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null
   );
@@ -66,6 +84,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     () => sanitizeTackRoomSettings(tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS),
     [tackRoom]
   );
+  const diceCfg = useMemo(() => getActiveDiceRollConfig(normalized), [normalized]);
 
   const scanModules = useCallback(async (showFeedback = false) => {
     setScanning(true);
@@ -293,69 +312,476 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     return 'Imported';
   };
 
+  const updateDiceConfig = (patch: Partial<DiceRollConfig>) => {
+    const nextCfg = sanitizeDiceRollConfig({ ...diceCfg, ...patch });
+    commit({ ...normalized, diceRoll: nextCfg });
+  };
+
+  const handleApplyDicePreset = (presetId: Exclude<DiceRollPresetId, 'custom'>) => {
+    const spec = DICE_ROLL_PRESETS[presetId];
+    if (!spec) return;
+    setFormulaDraft(null);
+    updateDiceConfig({
+      presetId,
+      ...spec.patch,
+    });
+    onNotify(`Dice Roll preset: ${spec.label}`);
+  };
+
+  const renderDiceConfigDrawer = () => {
+    const activeFormulaValue = formulaDraft ?? diceCfg.defaultExpression;
+    const formulaValid = Boolean(parseDiceExpression(activeFormulaValue));
+    const effectiveCue = buildDicePromptInstruction(diceCfg);
+    const cueTokens = estimateTokens(effectiveCue);
+
+    return (
+      <div
+        data-testid="dice-roll-config-drawer"
+        className="mt-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-input)] p-3.5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Dices className="w-4 h-4 text-[var(--accent)]" />
+            <span className="text-xs font-semibold text-[var(--text-primary)]">
+              Dice Roll Settings
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {onTestDiceRoll && (
+              <button
+                type="button"
+                onClick={onTestDiceRoll}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/60 bg-[var(--bg-active)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] transition-colors"
+              >
+                <Dices className="w-3 h-3" />
+                Open Tray
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFormulaDraft(null);
+                commit({ ...normalized, diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG } });
+                onNotify('Reset Dice Roll settings');
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+          </div>
+        </div>
+
+        {/* Presets */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[var(--text-secondary)]">Rules Preset</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {(Object.keys(DICE_ROLL_PRESETS) as Array<Exclude<DiceRollPresetId, 'custom'>>).map(
+              (pid) => {
+                const spec = DICE_ROLL_PRESETS[pid];
+                const active = diceCfg.presetId === pid;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => handleApplyDicePreset(pid)}
+                    title={spec.summary}
+                    className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold truncate">{spec.label}</div>
+                    <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">
+                      {spec.patch.defaultExpression}
+                    </div>
+                  </button>
+                );
+              }
+            )}
+          </div>
+        </div>
+
+        {/* Trigger Mode & Delay */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">Trigger Behavior</div>
+            <div className="grid grid-cols-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+              {(
+                [
+                  { id: 'side-tray', label: 'Side Tray' },
+                  { id: 'auto', label: 'Auto-Roll' },
+                  { id: 'manual', label: 'Dock Prompt' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateDiceConfig({ mode: opt.id })}
+                  className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                    diceCfg.mode === opt.id
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Tray Edge &amp; Pace
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+                {(['right', 'left'] as const).map((side) => (
+                  <button
+                    key={side}
+                    type="button"
+                    onClick={() => updateDiceConfig({ traySide: side })}
+                    className={`rounded-md px-2 py-1 capitalize font-medium ${
+                      diceCfg.traySide === side
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {side}
+                  </button>
+                ))}
+              </div>
+              <div className="inline-flex flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+                {(
+                  [
+                    { id: 'instant', label: 'Instant' },
+                    { id: 'snappy', label: 'Snappy' },
+                    { id: 'dramatic', label: 'Slow' },
+                  ] as const
+                ).map((spd) => (
+                  <button
+                    key={spd.id}
+                    type="button"
+                    onClick={() => updateDiceConfig({ animationSpeed: spd.id })}
+                    className={`flex-1 rounded-md px-1.5 py-1 font-medium ${
+                      diceCfg.animationSpeed === spd.id
+                        ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {spd.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {diceCfg.mode === 'auto' && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+              <span>Auto-Roll Delay</span>
+              <span className="font-mono-tabular text-[var(--text-muted)]">
+                {diceCfg.autoRollDelayMs} ms
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1500}
+              step={150}
+              value={diceCfg.autoRollDelayMs}
+              onChange={(e) =>
+                updateDiceConfig({ autoRollDelayMs: Number.parseInt(e.target.value, 10) })
+              }
+              className="w-full accent-[var(--accent)]"
+            />
+          </div>
+        )}
+
+        {/* Default Formula, Modifier, Crit/Fumble */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Default Formula
+            </label>
+            <input
+              type="text"
+              value={activeFormulaValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                setFormulaDraft(val);
+                const parsed = parseDiceExpression(val);
+                if (parsed) {
+                  updateDiceConfig({
+                    presetId: 'custom',
+                    defaultExpression: parsed.normalized,
+                  });
+                }
+              }}
+              onBlur={() => setFormulaDraft(null)}
+              placeholder="1d20"
+              className={`w-full rounded-lg border px-2.5 py-1.5 font-mono text-xs bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none ${
+                formulaValid
+                  ? 'border-[var(--border-subtle)] focus:border-[var(--accent)]'
+                  : 'border-[var(--danger)]'
+              }`}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Default Modifier
+            </label>
+            <div className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <button
+                type="button"
+                onClick={() =>
+                  updateDiceConfig({ defaultModifier: Math.max(-20, diceCfg.defaultModifier - 1) })
+                }
+                className="px-2.5 py-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                -
+              </button>
+              <span className="flex-1 text-center font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                {diceCfg.defaultModifier >= 0
+                  ? `+${diceCfg.defaultModifier}`
+                  : diceCfg.defaultModifier}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateDiceConfig({ defaultModifier: Math.min(20, diceCfg.defaultModifier + 1) })
+                }
+                className="px-2.5 py-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
+              Crit &amp; Fumble
+            </label>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={diceCfg.critThreshold}
+                onChange={(e) =>
+                  updateDiceConfig({
+                    presetId: 'custom',
+                    critThreshold: e.target.value as DiceRollConfig['critThreshold'],
+                  })
+                }
+                aria-label="Critical threshold"
+                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value="max">Crit: Max</option>
+                <option value="top2">Crit: Top 2</option>
+                <option value="off">Crit: Off</option>
+              </select>
+              <select
+                value={diceCfg.fumbleThreshold}
+                onChange={(e) =>
+                  updateDiceConfig({
+                    presetId: 'custom',
+                    fumbleThreshold: e.target.value as DiceRollConfig['fumbleThreshold'],
+                  })
+                }
+                aria-label="Fumble threshold"
+                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-[11px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value="min">Fumble: 1</option>
+                <option value="off">Fumble: Off</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Toggle grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+          {(
+            [
+              {
+                key: 'allowAdvantage',
+                label: 'Advantage / Disadvantage',
+                val: diceCfg.allowAdvantage,
+              },
+              {
+                key: 'allowExploding',
+                label: 'Exploding Dice (!)',
+                val: diceCfg.allowExploding,
+              },
+              {
+                key: 'allowReroll',
+                label: 'Preview & Reroll Before Continuing',
+                val: diceCfg.allowReroll,
+              },
+              {
+                key: 'soundFx',
+                label: 'Tactile Dice Audio (WebAudio)',
+                val: diceCfg.soundFx,
+              },
+              {
+                key: 'showRollBadges',
+                label: 'Show Settled Badges Under Messages',
+                val: diceCfg.showRollBadges,
+              },
+              {
+                key: 'showBreakdown',
+                label: 'Show Individual Die Breakdown',
+                val: diceCfg.showBreakdown,
+              },
+              {
+                key: 'showDiceButton',
+                label: 'Chat Header Dice Button',
+                val: diceCfg.showDiceButton,
+              },
+              {
+                key: 'showHeaderButton',
+                label: 'Chat Header Tack Room Button',
+                val: diceCfg.showHeaderButton,
+              },
+            ] as const
+          ).map((item) => (
+            <div
+              key={item.key}
+              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+            >
+              <span className="text-[var(--text-secondary)] truncate">{item.label}</span>
+              <SegmentedToggle
+                checked={item.val}
+                onChange={(checked) => updateDiceConfig({ [item.key]: checked })}
+                ariaLabel={item.label}
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Model Prompt Cue */}
+        <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Prompt Cue Injection
+              </span>
+              <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                {diceCfg.injectPromptHint ? `~${cueTokens} tok` : '0 tok'}
+              </span>
+            </div>
+            <SegmentedToggle
+              checked={diceCfg.injectPromptHint}
+              onChange={(checked) => updateDiceConfig({ injectPromptHint: checked })}
+              ariaLabel="Inject dice prompt cue"
+            />
+          </div>
+          {diceCfg.injectPromptHint && (
+            <>
+              <textarea
+                rows={2}
+                value={diceCfg.customPromptHint}
+                onChange={(e) => updateDiceConfig({ customPromptHint: e.target.value })}
+                placeholder={`Auto cue: ${buildDicePromptInstruction({ ...diceCfg, customPromptHint: '' })}`}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+              {diceCfg.customPromptHint.trim() && (
+                <button
+                  type="button"
+                  onClick={() => updateDiceConfig({ customPromptHint: '' })}
+                  className="text-[10px] text-[var(--accent)] hover:underline"
+                >
+                  Use automatic cue from preset
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderModuleRow = (item: ResolvedModuleItem) => {
     const isCompact = normalized.viewLayout === 'compact';
+    const isDiceRoll = item.id === 'dice-roll' || item.kind === 'dice-roll';
 
     if (isCompact) {
       return (
         <div
           key={item.id}
           data-testid={`tack-module-${item.id}`}
-          className="flex items-center justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
+          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2"
         >
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-              {item.name}
-            </span>
-            <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">
-              {item.id}
-            </span>
-            <span className="hidden sm:inline text-[10px] text-[var(--text-muted)] truncate">
-              · {item.author}
-            </span>
-            {item.engine?.triggerTag && (
-              <span className="hidden md:inline font-mono text-[10px] rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)] shrink-0">
-                &lt;{item.engine.triggerTag}&gt;
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                {item.name}
               </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {item.installed ? (
-              <>
-                <SegmentedToggle
-                  checked={item.enabled}
-                  disabled={!normalized.enabled}
-                  onChange={(checked) => handleToggleModuleEnabled(item, checked)}
-                  ariaLabel={`Toggle ${item.name}`}
-                />
+              <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">
+                {item.id}
+              </span>
+              <span className="hidden sm:inline text-[10px] text-[var(--text-muted)] truncate">
+                · {item.author}
+              </span>
+              {item.engine?.triggerTag && (
+                <span className="hidden md:inline font-mono text-[10px] rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)] shrink-0">
+                  &lt;{item.engine.triggerTag}&gt;
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isDiceRoll && item.installed && (
                 <button
                   type="button"
-                  title="Export JSON"
-                  onClick={() => handleExportModule(item)}
-                  className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                  title="Configure Dice Roll"
+                  onClick={() => setDiceConfigOpen((v) => !v)}
+                  className={`p-1.5 rounded-md transition-colors ${
+                    diceConfigOpen
+                      ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
+              )}
+              {item.installed ? (
+                <>
+                  <SegmentedToggle
+                    checked={item.enabled}
+                    disabled={!normalized.enabled}
+                    onChange={(checked) => handleToggleModuleEnabled(item, checked)}
+                    ariaLabel={`Toggle ${item.name}`}
+                  />
+                  <button
+                    type="button"
+                    title="Export JSON"
+                    onClick={() => handleExportModule(item)}
+                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={item.origin === 'imported' ? 'Remove module' : 'Uninstall module'}
+                    onClick={() => handleUninstallModule(item)}
+                    className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  title={item.origin === 'imported' ? 'Remove module' : 'Uninstall module'}
-                  onClick={() => handleUninstallModule(item)}
-                  className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] transition-colors"
+                  onClick={() => handleInstallModule(item)}
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
+                  Install
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleInstallModule(item)}
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
-              >
-                <Plus className="w-3 h-3" />
-                Install
-              </button>
-            )}
+              )}
+            </div>
           </div>
+          {isDiceRoll && item.installed && diceConfigOpen && renderDiceConfigDrawer()}
         </div>
       );
     }
@@ -431,6 +857,21 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {isDiceRoll && item.installed && (
+              <button
+                type="button"
+                data-testid="configure-dice-roll-btn"
+                onClick={() => setDiceConfigOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  diceConfigOpen
+                    ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                Configure
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleExportModule(item)}
@@ -451,6 +892,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
             )}
           </div>
         </div>
+        {isDiceRoll && item.installed && diceConfigOpen && renderDiceConfigDrawer()}
       </div>
     );
   };
@@ -469,7 +911,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-app)] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <div className="flex items-center gap-2.5 min-w-0">

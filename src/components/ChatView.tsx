@@ -17,6 +17,7 @@ import {
   Columns2,
   Command,
   Copy,
+  Dices,
   Download,
   Edit3,
   EyeOff,
@@ -88,6 +89,8 @@ import {
   normalizeChatLorebookMode,
 } from '../core/lorebook';
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
+import { getActiveDiceRollConfig, isTackRoomModuleActive } from '../core/tackRoom';
+import type { PendingDiceRoll } from '../core/diceEngine';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
 import { resolveAssetToDataUrl, storeBlobAsAsset } from '../services/assetStore';
@@ -261,6 +264,13 @@ interface ChatViewProps {
   onAiDraftLore?: (text: string) => Promise<{ name: string; keys: string[]; content: string }>;
   onSaveDraftLore?: (target: { kind: 'character' | 'book'; bookId?: string }, entry: LoreEntry) => void;
   onEnsureThreadsHydrated?: (ids: string[]) => void;
+  pendingDiceRoll?: PendingDiceRoll | null;
+  diceTrayOpen?: boolean;
+  onOpenTackRoom?: () => void;
+  onOpenDiceTray?: () => void;
+  onRollCommand?: (expr: string) => void;
+  onResumePendingDiceRoll?: () => void;
+  onDismissPendingDiceRoll?: () => void;
   zenMode?: boolean;
   ultraZenMode?: boolean;
   onSetZenMode?: (next: boolean) => void;
@@ -347,6 +357,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   onAiDraftLore,
   onSaveDraftLore,
   onEnsureThreadsHydrated,
+  pendingDiceRoll = null,
+  diceTrayOpen = false,
+  onOpenTackRoom,
+  onOpenDiceTray,
+  onRollCommand,
+  onResumePendingDiceRoll,
+  onDismissPendingDiceRoll,
   zenMode: controlledZenMode,
   ultraZenMode = false,
   onSetZenMode,
@@ -1248,6 +1265,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           }
         },
       },
+      {
+        trigger: '*\\roll',
+        label: 'Roll Dice',
+        description: 'Roll RPG dice (e.g. *\\roll 1d20 or *\\roll 2d20kh1+4)',
+        needsArg: true,
+        run: (arg) => {
+          onRollCommand?.(arg);
+        },
+      },
     ];
 
     const customItems: StarCommandDef[] = (settings.quickReplies ?? []).map((qr) => {
@@ -1296,6 +1322,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     onSendOocMessage,
     oocPersistNext,
     onUpdateThread,
+    onRollCommand,
     onNotify,
   ]);
 
@@ -1969,182 +1996,269 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           )}
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {ultraZenMode || activeLayoutId === 'bubbles' ? (
-              <div ref={headerSkewerRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setHeaderSkewerOpen((v) => !v)}
-                  aria-label="Chat actions skewer menu"
-                  aria-expanded={headerSkewerOpen}
-                  aria-haspopup="menu"
-                  title="Chat actions"
-                  className={`inline-flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[40px] min-h-[40px] p-1.5 text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer ${
-                    activeLayoutId === 'bubbles' ? 'rounded-full shadow-sm' : 'rounded-lg'
-                  }`}
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
-                <PortalMenu
-                  open={headerSkewerOpen}
-                  anchorEl={headerSkewerRef.current}
-                  align="end"
-                  widthHint={196}
-                  ariaLabel="Chat header skewer menu"
-                  className="w-48 p-1 text-xs space-y-0.5"
-                  onClose={() => setHeaderSkewerOpen(false)}
-                >
-                    {settings.showFindButton !== false && (
+            {(() => {
+              const tackEnabled = Boolean(settings.tackRoom?.enabled);
+              const diceActive = isTackRoomModuleActive(settings.tackRoom, 'dice-roll');
+              const diceCfg = diceActive ? getActiveDiceRollConfig(settings.tackRoom) : null;
+              const pendingForThread =
+                pendingDiceRoll && pendingDiceRoll.threadId === thread.id ? pendingDiceRoll : null;
+              const showDiceHeaderBtn = Boolean(
+                diceActive && diceCfg?.showDiceButton !== false && onOpenDiceTray
+              );
+              const showTackHeaderBtn = Boolean(
+                tackEnabled && (diceCfg ? diceCfg.showHeaderButton !== false : true) && onOpenTackRoom
+              );
+
+              if (ultraZenMode || activeLayoutId === 'bubbles') {
+                return (
+                  <div ref={headerSkewerRef} className="relative flex items-center gap-1.5">
+                    {pendingForThread && onOpenDiceTray && (
                       <button
                         type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderSkewerOpen(false);
-                          setSearchBarOpen((v) => !v);
-                          if (searchBarOpen) {
-                            setSearchQuery('');
-                            setSearchFilter('all');
-                          }
-                        }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        onClick={onOpenDiceTray}
+                        aria-label="Open pending dice roll"
+                        title="Roll check waiting"
+                        className="inline-flex items-center justify-center rounded-full border border-[var(--accent)] bg-[var(--bg-active)] min-w-[40px] min-h-[40px] p-1.5 text-[var(--accent)] shadow-sm"
                       >
-                        <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>{searchBarOpen ? 'Hide Find' : 'Find'}</span>
+                        <Dices className="w-4 h-4" />
                       </button>
                     )}
-                    {settings.showOocButton !== false && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderSkewerOpen(false);
-                          const shouldScrollBottom = isNearBottomRef.current;
-                          setOocMode((prev) => !prev);
-                          if (shouldScrollBottom) {
-                            window.setTimeout(() => {
-                              messagesEndRef.current?.scrollIntoView({ block: 'end' });
-                            }, 0);
-                          }
-                        }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                      >
-                        <EyeOff className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>{oocMode ? 'Exit OOC Mode' : 'OOC Mode'}</span>
-                      </button>
-                    )}
-                    {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderSkewerOpen(false);
-                          onOpenCommandPalette();
-                        }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                      >
-                        <Command className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Command Palette</span>
-                      </button>
-                    )}
-                    {settings.showSidebarButton === false && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setHeaderSkewerOpen(false);
-                          setSidebarOpen(true);
-                        }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                      >
-                        <PanelRight className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Open Sidebar</span>
-                      </button>
-                    )}
-                </PortalMenu>
-              </div>
-            ) : (
-              <>
-                {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
-                  <button
-                    type="button"
-                    onClick={onOpenCommandPalette}
-                    aria-label="Open command palette"
-                    title="Command Palette (Ctrl+K)"
-                    className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-                  >
-                    <Command className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                {settings.showOocButton !== false && (
-                  <button
-                    type="button"
-                    data-testid="ooc-mode-toggle"
-                    onClick={() => {
-                      const shouldScrollBottom = isNearBottomRef.current;
-                      setOocMode((prev) => !prev);
-                      if (shouldScrollBottom) {
-                        window.setTimeout(() => {
-                          messagesEndRef.current?.scrollIntoView({ block: 'end' });
-                        }, 0);
+                    <button
+                      type="button"
+                      onClick={() => setHeaderSkewerOpen((v) => !v)}
+                      aria-label="Chat actions skewer menu"
+                      aria-expanded={headerSkewerOpen}
+                      aria-haspopup="menu"
+                      title="Chat actions"
+                      className={`inline-flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[40px] min-h-[40px] p-1.5 text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer ${
+                        activeLayoutId === 'bubbles' ? 'rounded-full shadow-sm' : 'rounded-lg'
+                      }`}
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                    <PortalMenu
+                      open={headerSkewerOpen}
+                      anchorEl={headerSkewerRef.current}
+                      align="end"
+                      widthHint={196}
+                      ariaLabel="Chat header skewer menu"
+                      className="w-48 p-1 text-xs space-y-0.5"
+                      onClose={() => setHeaderSkewerOpen(false)}
+                    >
+                      {showDiceHeaderBtn && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            onOpenDiceTray?.();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Dices className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>{pendingForThread ? 'Roll Check' : 'Dice Tray'}</span>
+                        </button>
+                      )}
+                      {showTackHeaderBtn && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            onOpenTackRoom?.();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Package className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Tack Room</span>
+                        </button>
+                      )}
+                      {settings.showFindButton !== false && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            setSearchBarOpen((v) => !v);
+                            if (searchBarOpen) {
+                              setSearchQuery('');
+                              setSearchFilter('all');
+                            }
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>{searchBarOpen ? 'Hide Find' : 'Find'}</span>
+                        </button>
+                      )}
+                      {settings.showOocButton !== false && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            const shouldScrollBottom = isNearBottomRef.current;
+                            setOocMode((prev) => !prev);
+                            if (shouldScrollBottom) {
+                              window.setTimeout(() => {
+                                messagesEndRef.current?.scrollIntoView({ block: 'end' });
+                              }, 0);
+                            }
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <EyeOff className="w-3.5 h-3.5 text-indigo-400" />
+                          <span>{oocMode ? 'Exit OOC Mode' : 'OOC Mode'}</span>
+                        </button>
+                      )}
+                      {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            onOpenCommandPalette();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Command className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Command Palette</span>
+                        </button>
+                      )}
+                      {settings.showSidebarButton === false && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            setSidebarOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <PanelRight className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Open Sidebar</span>
+                        </button>
+                      )}
+                    </PortalMenu>
+                  </div>
+                );
+              }
+
+              return (
+                <>
+                  {showDiceHeaderBtn && (
+                    <button
+                      type="button"
+                      data-testid="chat-header-dice-btn"
+                      onClick={onOpenDiceTray}
+                      aria-label={pendingForThread ? 'Open pending dice roll' : 'Open dice tray'}
+                      aria-pressed={diceTrayOpen}
+                      title={pendingForThread ? 'Roll waiting check' : 'Dice Tray (*\\roll)'}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border min-w-[34px] min-h-[34px] px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        pendingForThread || diceTrayOpen
+                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <Dices className="w-3.5 h-3.5 shrink-0" />
+                      {pendingForThread && <span className="hidden sm:inline">Roll</span>}
+                    </button>
+                  )}
+                  {showTackHeaderBtn && (
+                    <button
+                      type="button"
+                      data-testid="chat-header-tack-room-btn"
+                      onClick={onOpenTackRoom}
+                      aria-label="Manage Tack Room modules"
+                      title="Tack Room Modules"
+                      className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
+                    <button
+                      type="button"
+                      onClick={onOpenCommandPalette}
+                      aria-label="Open command palette"
+                      title="Command Palette (Ctrl+K)"
+                      className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                    >
+                      <Command className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {settings.showOocButton !== false && (
+                    <button
+                      type="button"
+                      data-testid="ooc-mode-toggle"
+                      onClick={() => {
+                        const shouldScrollBottom = isNearBottomRef.current;
+                        setOocMode((prev) => !prev);
+                        if (shouldScrollBottom) {
+                          window.setTimeout(() => {
+                            messagesEndRef.current?.scrollIntoView({ block: 'end' });
+                          }, 0);
+                        }
+                      }}
+                      aria-label={oocMode ? 'Exit OOC mode' : 'Enter OOC mode'}
+                      aria-pressed={oocMode}
+                      title={
+                        oocMode
+                          ? 'Exit OOC Mode (hide inline OOC blocks)'
+                          : oocPersistCount > 0
+                            ? `OOC Mode (${oocPersistCount} persistent note${oocPersistCount === 1 ? '' : 's'} active)`
+                            : 'OOC Mode (show & send inline OOC notes)'
                       }
-                    }}
-                    aria-label={oocMode ? 'Exit OOC mode' : 'Enter OOC mode'}
-                    aria-pressed={oocMode}
-                    title={
-                      oocMode
-                        ? 'Exit OOC Mode (hide inline OOC blocks)'
-                        : oocPersistCount > 0
-                          ? `OOC Mode (${oocPersistCount} persistent note${oocPersistCount === 1 ? '' : 's'} active)`
-                          : 'OOC Mode (show & send inline OOC notes)'
-                    }
-                    className={`relative inline-flex items-center justify-center gap-1 rounded-lg border min-w-[34px] min-h-[34px] px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                      oocMode
-                        ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-300 shadow-[0_0_14px_rgba(99,102,241,0.3)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-indigo-300 hover:border-indigo-400/40'
-                    }`}
-                  >
-                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">OOC</span>
-                    {!oocMode && oocPersistCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-400 ring-2 ring-[var(--bg-header)]"
-                      />
-                    )}
-                  </button>
-                )}
-                {settings.showFindButton !== false && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchBarOpen((v) => !v);
-                      if (searchBarOpen) {
-                        setSearchQuery('');
-                        setSearchFilter('all');
-                      }
-                    }}
-                    aria-label="Search messages in chat"
-                    aria-pressed={searchBarOpen}
-                    className={`inline-flex items-center justify-center rounded-lg border min-w-[34px] min-h-[34px] p-1.5 transition-colors ${
-                      searchBarOpen
-                        ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                    }`}
-                  >
-                    <Search className="w-4 h-4" />
-                  </button>
-                )}
-                {settings.showSidebarButton !== false && (
-                  <button
-                    type="button"
-                    onClick={() => setSidebarOpen(true)}
-                    aria-label="Open character, prompt, memory, and chat tree sidebar"
-                    className="inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
-                  >
-                    <PanelRight className="w-4 h-4 text-[var(--accent)]" />
-                  </button>
-                )}
-              </>
-            )}
+                      className={`relative inline-flex items-center justify-center gap-1 rounded-lg border min-w-[34px] min-h-[34px] px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        oocMode
+                          ? 'border-indigo-400/70 bg-indigo-500/20 text-indigo-300 shadow-[0_0_14px_rgba(99,102,241,0.3)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-indigo-300 hover:border-indigo-400/40'
+                      }`}
+                    >
+                      <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">OOC</span>
+                      {!oocMode && oocPersistCount > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-indigo-400 ring-2 ring-[var(--bg-header)]"
+                        />
+                      )}
+                    </button>
+                  )}
+                  {settings.showFindButton !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchBarOpen((v) => !v);
+                        if (searchBarOpen) {
+                          setSearchQuery('');
+                          setSearchFilter('all');
+                        }
+                      }}
+                      aria-label="Search messages in chat"
+                      aria-pressed={searchBarOpen}
+                      className={`inline-flex items-center justify-center rounded-lg border min-w-[34px] min-h-[34px] p-1.5 transition-colors ${
+                        searchBarOpen
+                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <Search className="w-4 h-4" />
+                    </button>
+                  )}
+                  {settings.showSidebarButton !== false && (
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(true)}
+                      aria-label="Open character, prompt, memory, and chat tree sidebar"
+                      className="inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+                    >
+                      <PanelRight className="w-4 h-4 text-[var(--accent)]" />
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
         )}
@@ -2543,6 +2657,45 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     Manual · tap a character to reply
                   </span>
                 )}
+              </div>
+            )}
+
+            {pendingDiceRoll && pendingDiceRoll.threadId === thread.id && (
+              <div
+                data-testid="pending-dice-roll-banner"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--accent)]/50 bg-[var(--bg-active)] px-2.5 py-1.5 text-[11px]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Dices className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="truncate font-medium text-[var(--text-primary)]">
+                    {pendingDiceRoll.label ? `${pendingDiceRoll.label} · ` : 'Check waiting · '}
+                    <span className="font-mono text-[var(--accent)]">
+                      {pendingDiceRoll.expression}
+                    </span>
+                    {pendingDiceRoll.dc !== undefined ? ` vs DC ${pendingDiceRoll.dc}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onResumePendingDiceRoll && (
+                    <button
+                      type="button"
+                      onClick={onResumePendingDiceRoll}
+                      className="rounded-md bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+                    >
+                      Open Tray
+                    </button>
+                  )}
+                  {onDismissPendingDiceRoll && (
+                    <button
+                      type="button"
+                      onClick={onDismissPendingDiceRoll}
+                      aria-label="Dismiss pending dice check"
+                      className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

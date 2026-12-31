@@ -219,6 +219,8 @@ export interface ChatMessage {
   swipesStats?: Array<MessageGenStats | null>;
   /** Optional multimodal image attachment descriptors parallel to swipes */
   swipesAttachments?: Array<MessageAttachment[] | null>;
+  /** Optional resolved Tack Room dice rolls parallel to swipes */
+  swipesDiceRolls?: Array<import('../core/diceEngine').DiceRollRecord[] | null>;
   /** Indices of favorite/starred swipes */
   starredSwipes?: number[];
   /** Optional user bookmark / pin flag for quick navigation */

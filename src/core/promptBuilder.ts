@@ -368,6 +368,10 @@ export function assemblePrompt(params: {
   calibrationMultiplier?: number;
   /** Optional pre-resolved multimodal image attachments keyed by ChatMessage.id */
   attachmentsByMessageId?: Record<string, PromptImageAttachment[]>;
+  /** Optional prompt instructions injected by enabled Tack Room modules */
+  tackRoomHints?: string;
+  /** Optional transient trailing user turn (e.g. resolved dice roll continuation cue) */
+  trailingUserCue?: string;
 }): AssembledPrompt {
   const {
     character,
@@ -404,6 +408,8 @@ export function assemblePrompt(params: {
     modelKey,
     calibrationMultiplier,
     attachmentsByMessageId,
+    tackRoomHints,
+    trailingUserCue,
   } = params;
 
   const calFactor =
@@ -970,7 +976,8 @@ export function assemblePrompt(params: {
       : '';
   const resolvedGuide = pendingGuide ? resolveMacros(pendingGuide, macroCtx).trim() : '';
   const guideRule = resolvedGuide ? `[Direction for next reply only: ${resolvedGuide}]` : '';
-  const postHistoryText = [basePostHistoryText, antiPrefixRule, guideRule]
+  const cleanTackRoomHints = tackRoomHints?.trim() ?? '';
+  const postHistoryText = [basePostHistoryText, cleanTackRoomHints, antiPrefixRule, guideRule]
     .filter(Boolean)
     .join('\n');
 
@@ -1607,7 +1614,13 @@ export function assemblePrompt(params: {
       .filter((s) => s.role === 'system')
       .map((s) => s.content)
       .join('\n\n');
-    const pmMessages = [...preHistoryTurns, ...injectedHistory, ...postHistoryTurns];
+    const cleanTrailingCue = trailingUserCue?.trim() ?? '';
+    const pmMessages = [
+      ...preHistoryTurns,
+      ...injectedHistory,
+      ...postHistoryTurns,
+      ...(cleanTrailingCue ? [{ role: 'user' as const, content: cleanTrailingCue }] : []),
+    ];
     const pmHistoryTokens = pmMessages.reduce((sum, m) => sum + estimateTokens(m.content), 0);
 
     const cacheExtra: CacheMetricsExtra = {
@@ -1721,6 +1734,9 @@ export function assemblePrompt(params: {
     ...(m.attachments ? { attachments: m.attachments } : {}),
   }));
   const chatMessagesForModel = injectInChatItems(baseMessages, sections);
+  if (trailingUserCue?.trim()) {
+    chatMessagesForModel.push({ role: 'user', content: trailingUserCue.trim() });
+  }
 
   if (postHistoryText) {
     sections.push({

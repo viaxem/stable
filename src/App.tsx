@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BookOpen, Plug, Settings, SlidersHorizontal, Sparkles, User, Users } from 'lucide-react';
 import {
+  appendDiceRollToActiveSwipe,
   appendSwipeAndSelect,
   cleanupEmptyGenerationMessage,
   createCheckpointFromMessage,
@@ -21,6 +22,26 @@ import {
   updateActiveSwipeStats,
   updateActiveSwipeText,
 } from './core/chatTree';
+import {
+  DEFAULT_TACK_ROOM_SETTINGS,
+  getActiveDiceRollConfig,
+  getActiveDiceTriggerTag,
+  getActiveTackRoomPromptHints,
+  isTackRoomModuleActive,
+  type TackRoomSettings,
+} from './core/tackRoom';
+import {
+  formatDiceRollForModel,
+  formatDiceRollOutcomeText,
+  parseDiceExpression,
+  rollDiceExpression,
+  scanStreamForDiceTrigger,
+  type DiceAdvantageMode,
+  type DiceRollConfig,
+  type DiceRollRecord,
+  type DiceTriggerMatch,
+  type PendingDiceRoll,
+} from './core/diceEngine';
 import {
   cloneSafeStringRecord,
   fnv1a32,
@@ -182,6 +203,12 @@ const ExtrasView = lazy(() =>
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
 );
+const TackRoomModal = lazy(() =>
+  import('./components/TackRoomModal').then((m) => ({ default: m.TackRoomModal }))
+);
+const DiceSideTray = lazy(() =>
+  import('./components/DiceSideTray').then((m) => ({ default: m.DiceSideTray }))
+);
 
 const LazyViewFallback: React.FC = () => (
   <div className="flex-1 min-h-0 flex items-center justify-center text-xs text-[var(--text-muted)]">
@@ -263,6 +290,13 @@ export default function App() {
   const [isSummarizing, setIsSummarizing] = useState(false);
   const summarizingRef = useRef(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
+  const [diceTrayOpen, setDiceTrayOpen] = useState(false);
+  const [pendingDiceRoll, setPendingDiceRoll] = useState<PendingDiceRoll | null>(null);
+  const [pendingDiceDraft, setPendingDiceDraft] = useState<DiceRollRecord | null>(null);
+  const [lastManualDiceRoll, setLastManualDiceRoll] = useState<DiceRollRecord | null>(null);
+  const [recentDiceRollsByThread, setRecentDiceRollsByThread] = useState<Record<string, DiceRollRecord[]>>({});
+  const continuingDiceRef = useRef(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTokenDraft, setAuthTokenDraft] = useState('');
   const [tabStandbyReason, setTabStandbyReason] = useState<null | 'duplicate' | 'taken-over'>(null);
@@ -1048,6 +1082,11 @@ export default function App() {
     [activeModelKey, calibrationVersion]
   );
 
+  const activeTackRoomHints = useMemo(
+    () => getActiveTackRoomPromptHints(store.settings.tackRoom),
+    [store.settings.tackRoom]
+  );
+
   const promptBuildParams = useMemo(() => {
     if (!effectiveActiveCharacter || (!chatOpen && activeTab !== 'lorebooks')) return null;
     const previousCacheMetrics =
@@ -1075,6 +1114,7 @@ export default function App() {
       memoryRecallTopK: store.settings.memoryRecallTopK ?? 4,
       memoryRecallBudget: store.settings.memoryRecallBudget ?? 320,
       pendingGuide: threadForInspector?.pendingGuide,
+      tackRoomHints: activeTackRoomHints || undefined,
       groupMembers: activeGroupMembers,
       preferCharPrompt: store.settings.preferCharPrompt,
       preferCharInstructions: store.settings.preferCharInstructions,
@@ -1105,6 +1145,7 @@ export default function App() {
     threadForInspector?.sceneDigests,
     threadForInspector?.pendingGuide,
     threadForInspector?.chatVariables,
+    activeTackRoomHints,
     activeGroupMembers,
     store.backendConfig.reasoning,
     store.backendConfig.promptManager,
@@ -1557,15 +1598,86 @@ export default function App() {
     return true;
   };
 
+  const joinDiceContinuation = (prefix: string, suffix: string): string => {
+    if (!prefix) return suffix;
+    if (!suffix) return prefix;
+    const needsSpace = !/[\s\n]$/.test(prefix) && !/^[\s.,!?;:'"’”)\]—\n]/.test(suffix);
+    return needsSpace ? `${prefix} ${suffix}` : `${prefix}${suffix}`;
+  };
+
+  const recordRecentDiceRoll = useCallback((threadId: string, record: DiceRollRecord) => {
+    setRecentDiceRollsByThread((prev) => {
+      const existing = prev[threadId] ?? [];
+      return {
+        ...prev,
+        [threadId]: [record, ...existing.filter((r) => r.id !== record.id)].slice(0, 15),
+      };
+    });
+  }, []);
+
+  const handleModelDiceTrigger = useCallback(
+    (
+      threadId: string,
+      messageId: string,
+      partialText: string,
+      partialReasoning: string,
+      match: DiceTriggerMatch,
+      cfg: DiceRollConfig
+    ) => {
+      const threadNow = latestStoreRef.current.threads.find((t) => t.id === threadId);
+      const targetMsg = threadNow?.messages.find((m) => m.id === messageId);
+      const swipeIndex = targetMsg?.activeSwipeIndex ?? 0;
+      const pending: PendingDiceRoll = {
+        id: makeId('roll'),
+        threadId,
+        messageId,
+        swipeIndex,
+        expression: match.expression || cfg.defaultExpression || '1d20',
+        dc: match.dc,
+        label: match.label,
+        advantage: cfg.allowAdvantage ? (match.advantage ?? 'normal') : 'normal',
+        extraModifier: match.modifier !== undefined ? match.modifier : cfg.defaultModifier,
+        partialText,
+        source: 'model',
+        createdAt: Date.now(),
+      };
+      if (partialReasoning) {
+        updateThread(threadId, (t) => updateActiveSwipeReasoning(t, messageId, partialReasoning));
+      }
+      setPendingDiceDraft(null);
+      setPendingDiceRoll(pending);
+      if (cfg.mode === 'side-tray') {
+        setDiceTrayOpen(true);
+      } else if (cfg.mode === 'manual') {
+        notify(
+          pending.label
+            ? `Roll check queued: ${pending.label} (${pending.expression})`
+            : `Roll check queued (${pending.expression})`
+        );
+      }
+    },
+    [notify, updateThread]
+  );
+
   const runGeneration = async (
     targetThreadId: string,
     targetAssistantMsgId: string,
     messagesSnapshot: ChatMessage[],
     speakerOverride?: CharacterCard,
     backendOverride?: Partial<BackendConfig>,
-    options?: { isRegen?: boolean }
+    options?: {
+      isRegen?: boolean;
+      continueDice?: {
+        prefixText: string;
+        prefixReasoning: string;
+        rollRecord: DiceRollRecord;
+      };
+    }
   ) => {
     const isRegen = Boolean(options?.isRegen);
+    const continueDice = options?.continueDice;
+    const prefixText = continueDice?.prefixText ?? '';
+    const prefixReasoning = continueDice?.prefixReasoning ?? '';
     const currentStore = latestStoreRef.current;
     const threadObj = currentStore.threads.find((t) => t.id === targetThreadId);
     const rawPrimaryChar =
@@ -1579,9 +1691,11 @@ export default function App() {
       ? { ...currentStore.backendConfig, ...backendOverride }
       : currentStore.backendConfig;
     if (!ensureSecretVaultUnlocked(backendOverride)) {
-      updateThread(targetThreadId, (t) =>
-        cleanupEmptyGenerationMessage(t, targetAssistantMsgId, isRegen)
-      );
+      if (!continueDice) {
+        updateThread(targetThreadId, (t) =>
+          cleanupEmptyGenerationMessage(t, targetAssistantMsgId, isRegen)
+        );
+      }
       return;
     }
     if (oocAbortRef.current) {
@@ -1630,7 +1744,20 @@ export default function App() {
       rawPrimaryChar
     );
 
-    const historyForPrompt = messagesSnapshot.slice(0, -1);
+    const baseHistory = messagesSnapshot.slice(0, -1);
+    const draftTargetMsg = messagesSnapshot[messagesSnapshot.length - 1];
+    const historyForPrompt =
+      continueDice && draftTargetMsg && prefixText.trim()
+        ? [
+            ...baseHistory,
+            {
+              ...draftTargetMsg,
+              swipes: [prefixText],
+              activeSwipeIndex: 0,
+            },
+          ]
+        : baseHistory;
+
     const recallMode = currentStore.settings.memoryRecallMode ?? 'hybrid';
     const recallTopK = currentStore.settings.memoryRecallTopK ?? 4;
     const recallBudget = currentStore.settings.memoryRecallBudget ?? 320;
@@ -1730,6 +1857,12 @@ export default function App() {
       notify('Instruct formatting is active — image attachments are omitted in raw text mode.');
     }
 
+    const tackRoomSettings = currentStore.settings.tackRoom;
+    const diceRollActive = isTackRoomModuleActive(tackRoomSettings, 'dice-roll');
+    const diceCfg = diceRollActive ? getActiveDiceRollConfig(tackRoomSettings) : null;
+    const diceTriggerTag = diceRollActive ? getActiveDiceTriggerTag(tackRoomSettings) : 'roll_dice';
+    const tackRoomHints = getActiveTackRoomPromptHints(tackRoomSettings);
+
     const prevCalibrationFactor = getModelCalibrationMultiplier(activeModelName);
     const assembled = assemblePrompt({
       character: primaryChar,
@@ -1753,6 +1886,8 @@ export default function App() {
       memoryRecallBudget: recallBudget,
       precomputedRecall,
       pendingGuide: oneShotGuide,
+      tackRoomHints: tackRoomHints || undefined,
+      trailingUserCue: continueDice ? formatDiceRollForModel(continueDice.rollRecord) : undefined,
       groupMembers,
       preferCharPrompt: currentStore.settings.preferCharPrompt,
       preferCharInstructions: currentStore.settings.preferCharInstructions,
@@ -1779,6 +1914,30 @@ export default function App() {
     const startedAt = performance.now();
     let firstTokenAt: number | null = null;
     let settled = false;
+    let diceTriggerPause: DiceTriggerMatch | null = null;
+
+    const commitPausedForDice = () => {
+      if (!settled) settled = true;
+      const latestSettings = latestStoreRef.current.settings;
+      const cleanedDelta =
+        latestSettings.stripSpeakerPrefix !== false
+          ? stripLeadingSpeakerPrefix(accumulated, speakerAliases)
+          : accumulated;
+      const pausedText = joinDiceContinuation(prefixText, cleanedDelta).trimEnd();
+      const pausedReasoning =
+        prefixReasoning && accumulatedReasoning
+          ? `${prefixReasoning}\n\n${accumulatedReasoning}`
+          : accumulatedReasoning || prefixReasoning;
+      updateThread(targetThreadId, (thread) => {
+        let next = thread;
+        if (pausedReasoning) {
+          next = updateActiveSwipeReasoning(next, targetAssistantMsgId, pausedReasoning);
+        }
+        next = updateActiveSwipeText(next, targetAssistantMsgId, pausedText, false);
+        return next;
+      });
+      return { pausedText, pausedReasoning };
+    };
 
     const commitSettlement = (
       reason: 'completed' | 'aborted' | 'error',
@@ -1787,11 +1946,20 @@ export default function App() {
       if (settled) return;
       settled = true;
       const latestSettings = latestStoreRef.current.settings;
+      const shouldStrip = latestSettings.stripSpeakerPrefix !== false;
+      const cleanedDelta = shouldStrip
+        ? stripLeadingSpeakerPrefix(accumulated, speakerAliases)
+        : accumulated;
+      const combinedAccumulated = joinDiceContinuation(prefixText, cleanedDelta);
+      const combinedReasoning =
+        prefixReasoning && accumulatedReasoning
+          ? `${prefixReasoning}\n\n${accumulatedReasoning}`
+          : accumulatedReasoning || prefixReasoning;
       const outcome = resolveGenerationOutcome({
         reason,
-        accumulated,
-        accumulatedReasoning,
-        stripSpeakerPrefix: latestSettings.stripSpeakerPrefix !== false,
+        accumulated: combinedAccumulated,
+        accumulatedReasoning: combinedReasoning,
+        stripSpeakerPrefix: shouldStrip,
         speakerAliases,
         regexRules: latestSettings.regexRules,
         startedAt,
@@ -1802,11 +1970,11 @@ export default function App() {
         actualCompletionTokens: observedUsage?.completionTokens,
       });
 
-      if (outcome.action === 'cleanup-empty') {
+      if (outcome.action === 'cleanup-empty' && !continueDice) {
         updateThread(targetThreadId, (thread) =>
           cleanupEmptyGenerationMessage(thread, targetAssistantMsgId, isRegen)
         );
-      } else {
+      } else if (outcome.action === 'commit') {
         updateThread(targetThreadId, (thread) => {
           let next = thread;
           if (outcome.reasoning) {
@@ -1825,8 +1993,19 @@ export default function App() {
     };
 
     const session = openStreamSession(targetThreadId, targetAssistantMsgId, runId, () => {
-      commitSettlement('aborted');
+      if (diceTriggerPause) {
+        commitPausedForDice();
+      } else {
+        commitSettlement('aborted');
+      }
     });
+
+    if (continueDice) {
+      session.update({
+        ...(prefixText ? { text: prefixText } : {}),
+        ...(prefixReasoning ? { reasoning: prefixReasoning } : {}),
+      });
+    }
 
     try {
       await streamCompletion({
@@ -1851,20 +2030,55 @@ export default function App() {
             consumePendingGuide();
             if (firstTokenAt === null) firstTokenAt = performance.now();
             accumulatedReasoning += chunk;
-            session.update({ reasoning: accumulatedReasoning });
+            const displayReasoning =
+              prefixReasoning && accumulatedReasoning
+                ? `${prefixReasoning}\n\n${accumulatedReasoning}`
+                : accumulatedReasoning || prefixReasoning;
+            session.update({ reasoning: displayReasoning });
           },
           onDelta: (delta) => {
-            if (activeRunIdRef.current !== runId) return;
+            if (activeRunIdRef.current !== runId || diceTriggerPause) return;
             consumePendingGuide();
             if (firstTokenAt === null) firstTokenAt = performance.now();
             accumulated += delta;
             const shouldStrip = latestStoreRef.current.settings.stripSpeakerPrefix !== false;
+            let rawDisplay = shouldStrip
+              ? stripLeadingSpeakerPrefix(accumulated, speakerAliases)
+              : accumulated;
+            if (diceRollActive && diceCfg) {
+              const scan = scanStreamForDiceTrigger(rawDisplay, diceTriggerTag);
+              if (scan.status === 'pending-partial') {
+                rawDisplay = rawDisplay.slice(0, scan.safeEndIndex);
+              } else if (scan.status === 'triggered') {
+                diceTriggerPause = scan.match;
+                accumulated = scan.textBefore;
+                session.update({
+                  text: joinDiceContinuation(prefixText, scan.textBefore),
+                });
+                controller.abort();
+                return;
+              }
+            }
             session.update({
-              text: shouldStrip ? stripLeadingSpeakerPrefix(accumulated, speakerAliases) : accumulated,
+              text: joinDiceContinuation(prefixText, rawDisplay),
             });
           },
         },
       });
+      if (diceTriggerPause && diceCfg && activeRunIdRef.current === runId) {
+        const match = diceTriggerPause;
+        const { pausedText, pausedReasoning } = commitPausedForDice();
+        session.finish();
+        handleModelDiceTrigger(
+          targetThreadId,
+          targetAssistantMsgId,
+          pausedText,
+          pausedReasoning,
+          match,
+          diceCfg
+        );
+        return;
+      }
       if (activeRunIdRef.current !== runId) {
         commitSettlement('aborted');
         return;
@@ -1903,6 +2117,20 @@ export default function App() {
       }
     } catch (err) {
       const isAbort = (err as Error)?.name === 'AbortError';
+      if (isAbort && diceTriggerPause && diceCfg) {
+        const match = diceTriggerPause;
+        const { pausedText, pausedReasoning } = commitPausedForDice();
+        session.finish();
+        handleModelDiceTrigger(
+          targetThreadId,
+          targetAssistantMsgId,
+          pausedText,
+          pausedReasoning,
+          match,
+          diceCfg
+        );
+        return;
+      }
       commitSettlement(
         isAbort ? 'aborted' : 'error',
         err instanceof Error ? err.message : 'Generation failed.'
@@ -1912,6 +2140,231 @@ export default function App() {
       endRun(runId, targetAssistantMsgId);
     }
   };
+
+  const continuePendingDiceRoll = useCallback(
+    async (pending: PendingDiceRoll, record: DiceRollRecord, closeTray = true) => {
+      if (continuingDiceRef.current || isStreamingRef.current) return;
+      continuingDiceRef.current = true;
+      try {
+        const hydrated = await requireHydratedThread(pending.threadId, 'continue after dice roll');
+        if (!hydrated) return;
+        const targetMsg = hydrated.messages.find((m) => m.id === pending.messageId);
+        if (!targetMsg) {
+          setPendingDiceRoll(null);
+          setPendingDiceDraft(null);
+          return;
+        }
+        const targetSwipeIdx =
+          pending.swipeIndex >= 0 && pending.swipeIndex < targetMsg.swipes.length
+            ? pending.swipeIndex
+            : targetMsg.activeSwipeIndex;
+        const prefixText = targetMsg.swipes[targetSwipeIdx] ?? pending.partialText ?? '';
+        const prefixReasoning = targetMsg.swipesReasoning?.[targetSwipeIdx] ?? '';
+        const updatedThread = appendDiceRollToActiveSwipe(
+          hydrated,
+          pending.messageId,
+          record,
+          targetSwipeIdx
+        );
+        updateThread(pending.threadId, () => updatedThread);
+        recordRecentDiceRoll(pending.threadId, record);
+        setPendingDiceRoll(null);
+        setPendingDiceDraft(null);
+        if (closeTray) setDiceTrayOpen(false);
+        const speaker = targetMsg.speakerId
+          ? latestStoreRef.current.characters.find((c) => c.id === targetMsg.speakerId)
+          : undefined;
+        await runGeneration(
+          pending.threadId,
+          pending.messageId,
+          updatedThread.messages,
+          speaker,
+          undefined,
+          {
+            continueDice: {
+              prefixText,
+              prefixReasoning,
+              rollRecord: record,
+            },
+          }
+        );
+      } finally {
+        continuingDiceRef.current = false;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [requireHydratedThread, updateThread, recordRecentDiceRoll]
+  );
+
+  // Auto-roll mode execution when a <roll_dice> check pauses generation
+  useEffect(() => {
+    if (!pendingDiceRoll) return;
+    const cfg = getActiveDiceRollConfig(store.settings.tackRoom);
+    if (cfg.mode !== 'auto') return;
+    const delayMs = Math.max(0, Math.min(2000, cfg.autoRollDelayMs));
+    const snapshot = pendingDiceRoll;
+    const timer = window.setTimeout(() => {
+      const rolled = rollDiceExpression({
+        expression: snapshot.expression,
+        config: cfg,
+        advantage: cfg.allowAdvantage ? snapshot.advantage : 'normal',
+        extraModifier: snapshot.extraModifier,
+        dc: snapshot.dc,
+        label: snapshot.label,
+        source: 'model',
+      });
+      if (!rolled) return;
+      notify(formatDiceRollOutcomeText(rolled));
+      void continuePendingDiceRoll(snapshot, rolled, false);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [pendingDiceRoll, store.settings.tackRoom, continuePendingDiceRoll, notify]);
+
+  const handleDismissPendingDiceRoll = useCallback(() => {
+    setPendingDiceRoll(null);
+    setPendingDiceDraft(null);
+    setDiceTrayOpen(false);
+  }, []);
+
+  const handleExecuteDiceRoll = useCallback(
+    (params: {
+      expression: string;
+      advantage: DiceAdvantageMode;
+      extraModifier: number;
+      dc?: number;
+      label?: string;
+      source?: 'model' | 'manual' | 'command';
+      autoContinue?: boolean;
+      sendToStory?: boolean;
+    }): DiceRollRecord | null => {
+      const currentStore = latestStoreRef.current;
+      const cfg = getActiveDiceRollConfig(currentStore.settings.tackRoom);
+      const threadId = pendingDiceRoll?.threadId ?? activeThreadIdRef.current;
+      const parsed = parseDiceExpression(params.expression.trim() || cfg.defaultExpression);
+      if (!parsed) {
+        notify('Invalid dice formula (try 1d20, 2d20kh1+4, or 4d6dl1).');
+        return null;
+      }
+      const rolled = rollDiceExpression({
+        expression: parsed.normalized,
+        config: cfg,
+        advantage: cfg.allowAdvantage ? params.advantage : 'normal',
+        extraModifier: params.extraModifier,
+        dc: params.dc,
+        label: params.label,
+        source: params.source ?? (pendingDiceRoll ? 'model' : 'manual'),
+      });
+      if (!rolled) return null;
+
+      if (threadId) recordRecentDiceRoll(threadId, rolled);
+
+      if (pendingDiceRoll && (!threadId || pendingDiceRoll.threadId === threadId)) {
+        if (cfg.allowReroll && !params.autoContinue) {
+          setPendingDiceDraft(rolled);
+          return rolled;
+        }
+        void continuePendingDiceRoll(pendingDiceRoll, rolled, true);
+        return rolled;
+      }
+
+      setLastManualDiceRoll(rolled);
+
+      if (params.sendToStory && activeThread && !isStreamingRef.current) {
+        const msgSummary = `*[${formatDiceRollOutcomeText(rolled)}]*`;
+        const userMsg: ChatMessage = {
+          ...createMessage('user', msgSummary),
+          swipesDiceRolls: [[rolled]],
+        };
+        const { speaker, nextPooledUsedIds, clearForcedSpeaker } =
+          resolveSpeakerForThread(activeThread);
+        const assistantMeta =
+          activeThread.isGroup && speaker
+            ? { speakerId: speaker.id, speakerName: speaker.name }
+            : undefined;
+        const assistantStub = createMessage('assistant', '', [], assistantMeta);
+        const nextMessages = [...activeThread.messages, userMsg, assistantStub];
+        const updatedThread: ChatThread = {
+          ...activeThread,
+          ...(nextPooledUsedIds !== undefined ? { groupPooledUsedIds: nextPooledUsedIds } : {}),
+          ...(clearForcedSpeaker ? { groupForcedNextSpeakerId: undefined } : {}),
+          messages: nextMessages,
+          updatedAt: Date.now(),
+        };
+        setStore((prev) => ({
+          ...prev,
+          threads: prev.threads.map((t) => (t.id === updatedThread.id ? updatedThread : t)),
+        }));
+        setDiceTrayOpen(false);
+        void runGeneration(updatedThread.id, assistantStub.id, nextMessages, speaker);
+      }
+      return rolled;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pendingDiceRoll, activeThread, continuePendingDiceRoll, recordRecentDiceRoll, notify, setStore]
+  );
+
+  const handleContinueWithDraftDiceRoll = useCallback(() => {
+    if (!pendingDiceRoll || !pendingDiceDraft) return;
+    void continuePendingDiceRoll(pendingDiceRoll, pendingDiceDraft, true);
+  }, [pendingDiceRoll, pendingDiceDraft, continuePendingDiceRoll]);
+
+  const handleSendManualDiceToAi = useCallback(
+    (record: DiceRollRecord) => {
+      if (!activeThread || isStreamingRef.current) return;
+      const msgSummary = `*[${formatDiceRollOutcomeText(record)}]*`;
+      const userMsg: ChatMessage = {
+        ...createMessage('user', msgSummary),
+        swipesDiceRolls: [[record]],
+      };
+      const { speaker, nextPooledUsedIds, clearForcedSpeaker } =
+        resolveSpeakerForThread(activeThread);
+      const assistantMeta =
+        activeThread.isGroup && speaker
+          ? { speakerId: speaker.id, speakerName: speaker.name }
+          : undefined;
+      const assistantStub = createMessage('assistant', '', [], assistantMeta);
+      const nextMessages = [...activeThread.messages, userMsg, assistantStub];
+      const updatedThread: ChatThread = {
+        ...activeThread,
+        ...(nextPooledUsedIds !== undefined ? { groupPooledUsedIds: nextPooledUsedIds } : {}),
+        ...(clearForcedSpeaker ? { groupForcedNextSpeakerId: undefined } : {}),
+        messages: nextMessages,
+        updatedAt: Date.now(),
+      };
+      setStore((prev) => ({
+        ...prev,
+        threads: prev.threads.map((t) => (t.id === updatedThread.id ? updatedThread : t)),
+      }));
+      setDiceTrayOpen(false);
+      void runGeneration(updatedThread.id, assistantStub.id, nextMessages, speaker);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeThread, setStore]
+  );
+
+  const handleRollCommand = useCallback(
+    (rawExpr: string) => {
+      const cfg = getActiveDiceRollConfig(latestStoreRef.current.settings.tackRoom);
+      const expr = rawExpr.trim() || cfg.defaultExpression || '1d20';
+      if (!parseDiceExpression(expr)) {
+        notify('Invalid dice formula (try *\\roll 1d20 or *\\roll 2d20kh1+4).');
+        return;
+      }
+      const rolled = handleExecuteDiceRoll({
+        expression: expr,
+        advantage: pendingDiceRoll?.advantage ?? 'normal',
+        extraModifier: pendingDiceRoll?.extraModifier ?? cfg.defaultModifier,
+        dc: pendingDiceRoll?.dc,
+        label: pendingDiceRoll?.label,
+        source: 'command',
+      });
+      if (rolled) {
+        setDiceTrayOpen(true);
+        notify(formatDiceRollOutcomeText(rolled));
+      }
+    },
+    [handleExecuteDiceRoll, pendingDiceRoll, notify]
+  );
 
   const resolveSpeakerForThread = (
     thread: ChatThread,
@@ -4064,6 +4517,13 @@ export default function App() {
                 onOpenApiProfile={handleOpenApiProfile}
                 onSwitchToFlashLite={handleChatSwitchToFlashLite}
                 onOpenLorebooks={handleOpenLorebooks}
+                pendingDiceRoll={pendingDiceRoll}
+                diceTrayOpen={diceTrayOpen}
+                onOpenTackRoom={() => setTackRoomModalOpen(true)}
+                onOpenDiceTray={() => setDiceTrayOpen((v) => !v)}
+                onRollCommand={handleRollCommand}
+                onResumePendingDiceRoll={() => setDiceTrayOpen(true)}
+                onDismissPendingDiceRoll={handleDismissPendingDiceRoll}
                 zenMode={effectiveZenMode}
                 ultraZenMode={isUltraZen}
                 onSetZenMode={setZenMode}
@@ -4318,11 +4778,59 @@ export default function App() {
               onResetWorkspace={handleResetWorkspace}
               onNotify={notify}
               onHorseTap={handleHorseTap}
+              onOpenTackRoom={() => setTackRoomModalOpen(true)}
             />
           </Suspense>
           </ErrorBoundary>
         )}
       </div>
+
+      {/* Shared Tack Room Manager Modal (accessible from Settings or Chat Header) */}
+      {tackRoomModalOpen && (
+        <ErrorBoundary scope="Tack Room" compact onReset={() => setTackRoomModalOpen(false)}>
+          <Suspense fallback={null}>
+            <TackRoomModal
+              open={tackRoomModalOpen}
+              tackRoom={store.settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS}
+              onChangeTackRoom={(nextTackRoom: TackRoomSettings) =>
+                handleUpdateSettingsPatch({ tackRoom: nextTackRoom })
+              }
+              onClose={() => setTackRoomModalOpen(false)}
+              onNotify={notify}
+              onTestDiceRoll={() => {
+                setTackRoomModalOpen(false);
+                setDiceTrayOpen(true);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+
+      {/* Lazy-Loaded Slide-Out Dice Side Tray */}
+      {diceTrayOpen && (
+        <ErrorBoundary scope="Dice Tray" compact onReset={() => setDiceTrayOpen(false)}>
+          <Suspense fallback={null}>
+            <DiceSideTray
+              open={diceTrayOpen}
+              config={getActiveDiceRollConfig(store.settings.tackRoom)}
+              pendingRoll={pendingDiceRoll}
+              pendingDraft={pendingDiceDraft}
+              lastManualRoll={lastManualDiceRoll}
+              recentRolls={activeThread ? (recentDiceRollsByThread[activeThread.id] ?? []) : []}
+              canSendToStory={Boolean(activeThread && chatOpen && !isStreaming)}
+              onClose={() => setDiceTrayOpen(false)}
+              onRoll={(params) => handleExecuteDiceRoll(params)}
+              onContinueWithDraft={handleContinueWithDraftDiceRoll}
+              onSendRecordToStory={handleSendManualDiceToAi}
+              onDismissPending={handleDismissPendingDiceRoll}
+              onOpenTackRoom={() => {
+                setDiceTrayOpen(false);
+                setTackRoomModalOpen(true);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )}
 
       <HorseQuickstartModal
         open={quickstartOpen}

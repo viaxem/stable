@@ -47,6 +47,7 @@ import {
 } from '../core/recallLite';
 import { DEFAULT_CHAT_WINDOW_SIZE, normalizeChatWindowSize } from '../core/chatWindow';
 import { DEFAULT_TACK_ROOM_SETTINGS, sanitizeTackRoomSettings } from '../core/tackRoom';
+import { sanitizeDiceRollRecord, type DiceRollRecord } from '../core/diceEngine';
 import {
   isGeminiNoSamplingOverride,
   normalizeDiscoveredModelsPayload,
@@ -1329,10 +1330,21 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
                   ? Math.floor(m.activeSwipeIndex)
                   : 0;
               const activeSwipeIndex = Math.max(0, Math.min(swipes.length - 1, rawIdx));
+              const swipesDiceRolls = Array.isArray(m?.swipesDiceRolls)
+                ? swipes.map((_, sIdx) => {
+                    const entry = m.swipesDiceRolls?.[sIdx];
+                    if (!Array.isArray(entry)) return null;
+                    const clean = entry
+                      .map((r) => sanitizeDiceRollRecord(r))
+                      .filter((r): r is DiceRollRecord => Boolean(r));
+                    return clean.length > 0 ? clean.slice(-20) : null;
+                  })
+                : undefined;
               return {
                 ...m,
                 swipes,
                 activeSwipeIndex,
+                ...(swipesDiceRolls ? { swipesDiceRolls } : {}),
               };
             }),
             ...(t.chatVariables && typeof t.chatVariables === 'object'

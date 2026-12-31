@@ -6,6 +6,12 @@
  * or arbitrary DOM scripts) so Tack Room stays fast, safe, and zero-bloat when off.
  */
 import { stripPrototypeKeys } from './coreUtils';
+import {
+  buildDicePromptInstruction,
+  DEFAULT_DICE_ROLL_CONFIG,
+  sanitizeDiceRollConfig,
+  type DiceRollConfig,
+} from './diceEngine';
 
 export type TackRoomModuleSource = 'stable' | 'custom';
 export type TackRoomViewLayout = 'default' | 'compact';
@@ -55,6 +61,8 @@ export interface TackRoomSettings {
   enabledIds: string[];
   /** User-imported or folder-installed custom module snapshots. */
   customModules: TackRoomModuleManifest[];
+  /** Hyper-customizable settings for the built-in Dice Roll module. */
+  diceRoll?: DiceRollConfig;
 }
 
 export const TACK_ROOM_MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
@@ -74,6 +82,7 @@ export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
   installedIds: ['dice-roll'],
   enabledIds: [],
   customModules: [],
+  diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG },
 };
 
 /**
@@ -83,20 +92,20 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
   {
     id: 'dice-roll',
     name: 'Dice Roll',
-    version: '0.1.0',
+    version: '0.2.0',
     description:
-      'Lets the model request checks via <roll_dice=20> and pops a side tray so you roll before the reply continues.',
+      'Model-triggered <roll_dice=...> checks with slide-out dice tray, formulas (2d20kh1, 4d6dl1, !), DC targets, and seamless continuation.',
     author: 'Stable',
     source: 'stable',
     kind: 'dice-roll',
     engine: {
       triggerTag: 'roll_dice',
       promptHint:
-        'When an action has an uncertain outcome, emit <roll_dice=20> (replacing 20 with the desired die sides) and stop immediately so the user can roll.',
-      commands: [{ trigger: '*\\roll <sides>', description: 'Trigger a manual dice roll.' }],
+        'When an action has a risky or uncertain outcome, emit <roll_dice=20> (or <roll_dice=2d6+2 dc=10 label="Check">) and stop immediately so the user can roll.',
+      commands: [{ trigger: '*\\roll <expr>', description: 'Open tray or roll dice (e.g. *\\roll 2d20kh1+4)' }],
       config: {
         defaultSides: 20,
-        mode: 'manual',
+        mode: 'side-tray',
       },
     },
   },
@@ -227,6 +236,7 @@ export function sanitizeTackRoomSettings(raw: unknown): TackRoomSettings {
       installedIds: [...DEFAULT_TACK_ROOM_SETTINGS.installedIds],
       enabledIds: [...DEFAULT_TACK_ROOM_SETTINGS.enabledIds],
       customModules: [],
+      diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG },
     };
   }
   const obj = stripPrototypeKeys(raw) as Record<string, unknown>;
@@ -277,7 +287,61 @@ export function sanitizeTackRoomSettings(raw: unknown): TackRoomSettings {
     installedIds,
     enabledIds,
     customModules,
+    diceRoll: sanitizeDiceRollConfig(obj.diceRoll),
   };
+}
+
+export function isTackRoomModuleActive(
+  tackRoom: TackRoomSettings | undefined,
+  moduleId: string
+): boolean {
+  if (!tackRoom?.enabled) return false;
+  return tackRoom.installedIds.includes(moduleId) && tackRoom.enabledIds.includes(moduleId);
+}
+
+export function getActiveDiceRollConfig(tackRoom?: TackRoomSettings): DiceRollConfig {
+  return sanitizeDiceRollConfig(tackRoom?.diceRoll);
+}
+
+export function getActiveDiceTriggerTag(tackRoom?: TackRoomSettings): string {
+  const builtin = BUILTIN_STABLE_MODULES.find((m) => m.id === 'dice-roll');
+  const tag = builtin?.engine?.triggerTag?.trim();
+  if (tag && TRIGGER_TAG_RE.test(tag)) return tag;
+  void tackRoom;
+  return 'roll_dice';
+}
+
+/**
+ * Builds compact system prompt cue text from currently enabled Tack Room modules.
+ * Returns empty string immediately (zero cost) when Tack Room is off.
+ */
+export function getActiveTackRoomPromptHints(tackRoom?: TackRoomSettings): string {
+  if (!tackRoom?.enabled) return '';
+  const installed = new Set(tackRoom.installedIds);
+  const enabled = new Set(tackRoom.enabledIds);
+  const byId = new Map<string, TackRoomModuleManifest>();
+  for (const m of BUILTIN_STABLE_MODULES) byId.set(m.id, m);
+  for (const m of tackRoom.customModules) byId.set(m.id, m);
+
+  const hints: string[] = [];
+  for (const id of enabled) {
+    if (!installed.has(id)) continue;
+    const mod = byId.get(id);
+    if (!mod) continue;
+    if (mod.id === 'dice-roll' || mod.kind === 'dice-roll') {
+      const cfg = getActiveDiceRollConfig(tackRoom);
+      const cue = buildDicePromptInstruction(
+        cfg,
+        mod.engine?.promptHint,
+        mod.engine?.triggerTag || 'roll_dice'
+      );
+      if (cue) hints.push(cue);
+      continue;
+    }
+    const hint = mod.engine?.promptHint?.trim();
+    if (hint) hints.push(`[${mod.name}] ${hint}`);
+  }
+  return hints.join('\n');
 }
 
 export function exportTackRoomModuleJson(mod: TackRoomModuleManifest): string {

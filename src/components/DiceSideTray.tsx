@@ -44,7 +44,9 @@ interface DiceSideTrayProps {
 
 let sharedAudioCtx: AudioContext | null = null;
 
-function playDiceSound(kind: 'roll' | 'crit' | 'fumble' | 'settle') {
+type DiceSoundKind = 'clatter' | 'thud' | 'slam' | 'crit' | 'success' | 'fail' | 'fumble' | 'settle';
+
+function playDiceSound(kind: DiceSoundKind) {
   if (typeof window === 'undefined') return;
   try {
     const AudioCtx =
@@ -58,30 +60,54 @@ function playDiceSound(kind: 'roll' | 'crit' | 'fumble' | 'settle') {
     }
     const now = ctx.currentTime;
 
-    const ping = (freq: number, start: number, dur: number, gainVal: number, type: OscillatorType) => {
+    const ping = (
+      freq: number,
+      start: number,
+      dur: number,
+      gainVal: number,
+      type: OscillatorType,
+      endFreq?: number
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, start);
+      if (endFreq !== undefined) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + dur);
+      }
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(gainVal, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(gainVal, start + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + dur + 0.01);
+      osc.stop(start + dur + 0.015);
     };
 
-    if (kind === 'roll') {
-      ping(220, now, 0.045, 0.06, 'triangle');
-      ping(310, now + 0.055, 0.045, 0.05, 'triangle');
-      ping(260, now + 0.11, 0.05, 0.04, 'triangle');
+    if (kind === 'clatter') {
+      const jitter = 0.9 + Math.random() * 0.25;
+      ping(260 * jitter, now, 0.032, 0.045, 'triangle', 140 * jitter);
+      ping(410 * jitter, now + 0.012, 0.024, 0.025, 'sine', 240);
+    } else if (kind === 'thud') {
+      ping(135, now, 0.09, 0.09, 'triangle', 58);
+      ping(320, now, 0.035, 0.04, 'sine', 190);
+    } else if (kind === 'slam') {
+      ping(180, now, 0.08, 0.085, 'triangle', 72);
+      ping(587.33, now + 0.01, 0.14, 0.06, 'sine', 659.25);
     } else if (kind === 'crit') {
-      ping(523.25, now, 0.14, 0.07, 'sine');
-      ping(783.99, now + 0.08, 0.22, 0.08, 'sine');
+      ping(523.25, now, 0.16, 0.065, 'sine');
+      ping(659.25, now + 0.06, 0.2, 0.07, 'sine');
+      ping(783.99, now + 0.12, 0.24, 0.075, 'sine');
+      ping(1046.5, now + 0.2, 0.36, 0.085, 'sine');
+    } else if (kind === 'success') {
+      ping(440, now, 0.14, 0.055, 'sine');
+      ping(659.25, now + 0.08, 0.24, 0.065, 'sine');
+    } else if (kind === 'fail') {
+      ping(261.63, now, 0.15, 0.05, 'triangle');
+      ping(220, now + 0.09, 0.22, 0.045, 'triangle');
     } else if (kind === 'fumble') {
-      ping(146.83, now, 0.18, 0.07, 'sawtooth');
-      ping(110, now + 0.09, 0.24, 0.06, 'triangle');
+      ping(146.83, now, 0.2, 0.075, 'sawtooth', 98);
+      ping(110, now + 0.1, 0.3, 0.07, 'triangle', 62);
     } else {
       ping(440, now, 0.11, 0.045, 'sine');
     }
@@ -90,10 +116,13 @@ function playDiceSound(kind: 'roll' | 'crit' | 'fumble' | 'settle') {
   }
 }
 
+type RollPhase = 'idle' | 'tumble' | 'natural' | 'slam' | 'settled';
+
 function getOutcomePresentation(outcome: DiceOutcomeBand): {
   label: string;
   badgeClass: string;
   textClass: string;
+  ringColor: string;
 } {
   switch (outcome) {
     case 'crit':
@@ -101,32 +130,108 @@ function getOutcomePresentation(outcome: DiceOutcomeBand): {
         label: 'Critical!',
         badgeClass: 'border-emerald-500/60 bg-emerald-500/15 text-[var(--text-primary)]',
         textClass: 'text-emerald-500',
+        ringColor: '#10b981',
       };
     case 'success':
       return {
         label: 'Success',
         badgeClass: 'border-emerald-500/45 bg-emerald-500/10 text-[var(--text-primary)]',
         textClass: 'text-emerald-500',
+        ringColor: '#22c55e',
       };
     case 'fumble':
       return {
         label: 'Fumble!',
         badgeClass: 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]',
         textClass: 'text-[var(--danger)]',
+        ringColor: 'var(--danger)',
       };
     case 'fail':
       return {
         label: 'Failed',
         badgeClass: 'border-amber-500/55 bg-amber-500/12 text-[var(--text-primary)]',
         textClass: 'text-amber-500',
+        ringColor: '#f59e0b',
       };
     default:
       return {
         label: 'Rolled',
         badgeClass: 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--accent)]',
         textClass: 'text-[var(--accent)]',
+        ringColor: 'var(--accent)',
       };
   }
+}
+
+function getPolyhedronPaths(sides: number): { outer: string; inner: string; spokes: Array<[number, number, number, number]> } {
+  if (sides === 4) {
+    return {
+      outer: '32,5 58,53 6,53',
+      inner: '32,5 32,37 58,53',
+      spokes: [[6, 53, 32, 37]],
+    };
+  }
+  if (sides === 6) {
+    return {
+      outer: '11,11 53,11 53,53 11,53',
+      inner: '18,18 46,18 46,46 18,46',
+      spokes: [
+        [11, 11, 18, 18],
+        [53, 11, 46, 18],
+        [53, 53, 46, 46],
+        [11, 53, 18, 46],
+      ],
+    };
+  }
+  if (sides === 8) {
+    return {
+      outer: '32,4 58,32 32,60 6,32',
+      inner: '32,4 44,32 32,60 20,32',
+      spokes: [[6, 32, 58, 32]],
+    };
+  }
+  if (sides === 10 || sides === 100) {
+    return {
+      outer: '32,4 57,26 51,46 32,60 13,46 7,26',
+      inner: '32,4 45,28 32,43 19,28',
+      spokes: [
+        [7, 26, 19, 28],
+        [57, 26, 45, 28],
+        [32, 43, 32, 60],
+      ],
+    };
+  }
+  if (sides === 12) {
+    return {
+      outer: '32,4 56,16 58,41 39,59 25,59 6,41 8,16',
+      inner: '32,16 46,27 41,44 23,44 18,27',
+      spokes: [
+        [32, 4, 32, 16],
+        [56, 16, 46, 27],
+        [58, 41, 41, 44],
+        [6, 41, 23, 44],
+        [8, 16, 18, 27],
+      ],
+    };
+  }
+  // Classic icosahedral d20 projection
+  return {
+    outer: '32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5',
+    inner: '32,13 49,40 15,40',
+    spokes: [
+      [32, 3, 32, 13],
+      [32, 3, 15, 40],
+      [32, 3, 49, 40],
+      [7, 17.5, 32, 13],
+      [57, 17.5, 32, 13],
+      [7, 17.5, 15, 40],
+      [57, 17.5, 49, 40],
+      [7, 46.5, 15, 40],
+      [57, 46.5, 49, 40],
+      [32, 61, 15, 40],
+      [32, 61, 49, 40],
+    ],
+  };
 }
 
 export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
@@ -157,10 +262,26 @@ export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
     pendingRoll?.dc !== undefined ? String(pendingRoll.dc) : ''
   );
   const [labelDraft, setLabelDraft] = useState<string>(pendingRoll?.label ?? '');
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [rollPhase, setRollPhase] = useState<RollPhase>('idle');
   const [scrambleValue, setScrambleValue] = useState<number | null>(null);
-  const animTimerRef = useRef<number | null>(null);
+  const [stagedRecord, setStagedRecord] = useState<DiceRollRecord | null>(null);
+  const [tumbleKey, setTumbleKey] = useState(0);
+  const timersRef = useRef<number[]>([]);
   const scrambleIntervalRef = useRef<number | null>(null);
+  const clatterIntervalRef = useRef<number | null>(null);
+
+  const clearAllTimers = () => {
+    for (const id of timersRef.current) window.clearTimeout(id);
+    timersRef.current = [];
+    if (scrambleIntervalRef.current !== null) {
+      window.clearInterval(scrambleIntervalRef.current);
+      scrambleIntervalRef.current = null;
+    }
+    if (clatterIntervalRef.current !== null) {
+      window.clearInterval(clatterIntervalRef.current);
+      clatterIntervalRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (pendingRoll) {
@@ -178,10 +299,7 @@ export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
   }, [pendingRoll, config.defaultExpression, config.defaultModifier, config.allowAdvantage]);
 
   useEffect(() => {
-    return () => {
-      if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
-      if (scrambleIntervalRef.current !== null) window.clearInterval(scrambleIntervalRef.current);
-    };
+    return () => clearAllTimers();
   }, []);
 
   useEffect(() => {
@@ -194,8 +312,18 @@ export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
   }, [open, onClose]);
 
   const parsedExpr = useMemo(() => parseDiceExpression(expression), [expression]);
-  const displayedRecord = pendingRoll ? pendingDraft : lastManualRoll;
+  const isAnimating = rollPhase === 'tumble' || rollPhase === 'natural' || rollPhase === 'slam';
+  const displayedRecord =
+    isAnimating && stagedRecord
+      ? stagedRecord
+      : pendingRoll
+        ? pendingDraft
+        : lastManualRoll;
   const outcomeUi = displayedRecord ? getOutcomePresentation(displayedRecord.outcome) : null;
+  const dieGeometry = useMemo(
+    () => getPolyhedronPaths(parsedExpr?.sides ?? 20),
+    [parsedExpr?.sides]
+  );
 
   if (!open) return null;
 
@@ -203,60 +331,169 @@ export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-  const animDurationMs =
+  const isDramatic = config.animationSpeed === 'dramatic';
+  const tumbleMs =
     prefersReducedMotion || config.animationSpeed === 'instant'
       ? 0
-      : config.animationSpeed === 'dramatic'
-        ? 620
-        : 240;
+      : isDramatic
+        ? 1320
+        : 700;
+  const naturalBeatMs = tumbleMs === 0 ? 0 : isDramatic ? 500 : 280;
+  const slamBeatMs = tumbleMs === 0 ? 0 : isDramatic ? 440 : 320;
+
+  const playOutcomeAudio = (outcome: DiceOutcomeBand) => {
+    if (!config.soundFx) return;
+    if (outcome === 'crit') playDiceSound('crit');
+    else if (outcome === 'success') playDiceSound('success');
+    else if (outcome === 'fumble') playDiceSound('fumble');
+    else if (outcome === 'fail') playDiceSound('fail');
+    else playDiceSound('settle');
+  };
 
   const triggerAnimatedRoll = (sendToStory = false) => {
     if (isAnimating || !parsedExpr) return;
-    if (config.soundFx) playDiceSound('roll');
+    clearAllTimers();
 
     const numericDc =
       dcDraft.trim() !== '' && /^\d+$/.test(dcDraft.trim())
         ? Number.parseInt(dcDraft.trim(), 10)
         : undefined;
 
-    const executeNow = () => {
-      if (scrambleIntervalRef.current !== null) {
-        window.clearInterval(scrambleIntervalRef.current);
-        scrambleIntervalRef.current = null;
-      }
-      setIsAnimating(false);
-      setScrambleValue(null);
-      const rolled = onRoll({
+    const performRealRoll = (sendNow: boolean) =>
+      onRoll({
         expression: parsedExpr.normalized,
         advantage: config.allowAdvantage ? advantage : 'normal',
         extraModifier: extraMod,
         dc: pendingRoll ? pendingRoll.dc : numericDc,
         label: pendingRoll ? pendingRoll.label : labelDraft.trim() || undefined,
         source: pendingRoll ? 'model' : 'manual',
-        sendToStory,
+        sendToStory: sendNow,
       });
-      if (rolled && config.soundFx) {
-        if (rolled.outcome === 'crit') playDiceSound('crit');
-        else if (rolled.outcome === 'fumble') playDiceSound('fumble');
-        else playDiceSound('settle');
-      }
-    };
 
-    if (animDurationMs <= 0) {
-      executeNow();
+    if (tumbleMs <= 0) {
+      const rolled = performRealRoll(sendToStory);
+      setStagedRecord(rolled);
+      setRollPhase('settled');
+      if (rolled) playOutcomeAudio(rolled.outcome);
       return;
     }
 
-    setIsAnimating(true);
+    setStagedRecord(null);
+    setRollPhase('tumble');
+    setTumbleKey((k) => k + 1);
     const maxFace = Math.max(2, parsedExpr.sides);
     setScrambleValue(Math.floor(Math.random() * maxFace) + 1);
+
+    if (config.soundFx) {
+      playDiceSound('clatter');
+      const clatterMs = isDramatic ? 145 : 105;
+      clatterIntervalRef.current = window.setInterval(() => {
+        playDiceSound('clatter');
+      }, clatterMs);
+    }
+
     scrambleIntervalRef.current = window.setInterval(() => {
       setScrambleValue(Math.floor(Math.random() * maxFace) + 1);
-    }, 55);
-    animTimerRef.current = window.setTimeout(executeNow, animDurationMs);
+    }, 62);
+
+    const endTumbleId = window.setTimeout(() => {
+      if (scrambleIntervalRef.current !== null) {
+        window.clearInterval(scrambleIntervalRef.current);
+        scrambleIntervalRef.current = null;
+      }
+      if (clatterIntervalRef.current !== null) {
+        window.clearInterval(clatterIntervalRef.current);
+        clatterIntervalRef.current = null;
+      }
+      setScrambleValue(null);
+
+      // Commit the real unbiased WebCrypto roll at the exact moment the die lands
+      const rolled = performRealRoll(false);
+      if (!rolled) {
+        setRollPhase('idle');
+        return;
+      }
+      setStagedRecord(rolled);
+      setRollPhase('natural');
+      if (config.soundFx) playDiceSound('thud');
+
+      const hasMod = rolled.modifier !== 0;
+
+      const afterNaturalId = window.setTimeout(() => {
+        if (hasMod) {
+          setRollPhase('slam');
+          if (config.soundFx) playDiceSound('slam');
+
+          const afterSlamId = window.setTimeout(() => {
+            setRollPhase('settled');
+            playOutcomeAudio(rolled.outcome);
+            if (sendToStory) onSendRecordToStory(rolled);
+          }, slamBeatMs);
+          timersRef.current.push(afterSlamId);
+        } else {
+          setRollPhase('settled');
+          playOutcomeAudio(rolled.outcome);
+          if (sendToStory) onSendRecordToStory(rolled);
+        }
+      }, naturalBeatMs);
+
+      timersRef.current.push(afterNaturalId);
+    }, tumbleMs);
+
+    timersRef.current.push(endTumbleId);
   };
 
   const isLeft = config.traySide === 'left';
+  const naturalTotal = displayedRecord ? displayedRecord.total - displayedRecord.modifier : null;
+  const activeDc =
+    displayedRecord?.dc !== undefined
+      ? displayedRecord.dc
+      : pendingRoll?.dc !== undefined
+        ? pendingRoll.dc
+        : dcDraft.trim() !== '' && /^\d+$/.test(dcDraft.trim())
+          ? Number.parseInt(dcDraft.trim(), 10)
+          : undefined;
+  const dieAnimClass =
+    rollPhase === 'tumble' && !prefersReducedMotion
+      ? isDramatic
+        ? 'stable-dice-tumble-dramatic'
+        : 'stable-dice-tumble-snappy'
+      : rollPhase === 'natural' && !prefersReducedMotion
+        ? 'stable-dice-land'
+        : rollPhase === 'slam' && !prefersReducedMotion
+          ? 'stable-dice-slam'
+          : '';
+  const showFlareRing =
+    !prefersReducedMotion &&
+    (rollPhase === 'slam' ||
+      (rollPhase === 'settled' &&
+        (displayedRecord?.outcome === 'crit' || displayedRecord?.outcome === 'fumble')));
+  const stageNumberText =
+    rollPhase === 'tumble'
+      ? scrambleValue ?? '…'
+      : rollPhase === 'natural' && naturalTotal !== null
+        ? naturalTotal
+        : displayedRecord
+          ? displayedRecord.total
+          : parsedExpr
+            ? `d${parsedExpr.sides}`
+            : '—';
+  const stageNumberTone =
+    rollPhase === 'tumble'
+      ? 'text-[var(--text-primary)]'
+      : rollPhase === 'natural' && displayedRecord
+        ? displayedRecord.outcome === 'crit'
+          ? 'text-emerald-400'
+          : displayedRecord.outcome === 'fumble'
+            ? 'text-[var(--danger)]'
+            : 'text-[var(--text-primary)]'
+        : outcomeUi
+          ? outcomeUi.textClass
+          : 'text-[var(--text-primary)]';
+  const ringStrokeColor =
+    rollPhase === 'settled' || rollPhase === 'slam'
+      ? outcomeUi?.ringColor ?? 'var(--accent)'
+      : 'var(--accent)';
 
   return (
     <div
@@ -317,50 +554,154 @@ export const DiceSideTray: React.FC<DiceSideTrayProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 space-y-4">
-          {/* Animated Die Stage */}
+          {/* BG3-Style 3D Polyhedron Die Stage */}
           <div
-            className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 flex flex-col items-center text-center space-y-2.5"
+            className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 py-5 flex flex-col items-center text-center space-y-3 overflow-hidden relative"
             aria-live="polite"
+            data-phase={rollPhase}
           >
-            <div className="relative flex items-center justify-center w-20 h-20">
+            {/* Subtle DC Target Label */}
+            {activeDc !== undefined && (
+              <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                <span>Difficulty Class</span>
+                <span className="font-mono-tabular font-bold text-[var(--text-primary)]">
+                  DC {activeDc}
+                </span>
+              </div>
+            )}
+
+            <div className="stable-dice-stage-3d relative flex items-center justify-center w-32 h-32">
+              {/* Outer DC Target Ring */}
               <svg
-                viewBox="0 0 64 64"
+                viewBox="0 0 128 128"
                 aria-hidden="true"
-                className={`w-20 h-20 text-[var(--accent)]/25 stroke-[var(--accent)] transition-transform ${
-                  isAnimating && !prefersReducedMotion ? 'animate-spin' : ''
-                }`}
-                fill="currentColor"
-                strokeWidth="2"
+                className="pointer-events-none absolute inset-0 w-32 h-32"
               >
-                <polygon points="32,4 58,19 58,45 32,60 6,45 6,19" />
-                <polyline points="32,4 50,24 32,42 14,24 32,4" fill="none" strokeOpacity="0.45" />
-                <line x1="6" y1="19" x2="14" y2="24" strokeOpacity="0.45" />
-                <line x1="58" y1="19" x2="50" y2="24" strokeOpacity="0.45" />
-                <line x1="6" y1="45" x2="32" y2="42" strokeOpacity="0.45" />
-                <line x1="58" y1="45" x2="32" y2="42" strokeOpacity="0.45" />
-                <line x1="32" y1="42" x2="32" y2="60" strokeOpacity="0.45" />
+                <circle
+                  cx="64"
+                  cy="64"
+                  r="58"
+                  fill="none"
+                  stroke="var(--border-subtle)"
+                  strokeWidth="1.5"
+                  strokeDasharray={activeDc !== undefined ? '5 4' : '2 6'}
+                />
+                <circle
+                  cx="64"
+                  cy="64"
+                  r="51"
+                  fill="none"
+                  stroke={ringStrokeColor}
+                  strokeWidth="2"
+                  strokeOpacity={rollPhase === 'tumble' ? 0.55 : rollPhase === 'settled' ? 0.72 : 0.25}
+                />
               </svg>
-              <span
-                data-testid="dice-stage-total"
-                className={`absolute font-mono-tabular text-2xl font-bold tracking-tight ${
-                  isAnimating
-                    ? 'text-[var(--text-primary)]'
-                    : outcomeUi
-                      ? outcomeUi.textClass
-                      : 'text-[var(--text-primary)]'
-                }`}
+
+              {/* Radial Impact Flare Ring */}
+              {showFlareRing && (
+                <span
+                  key={`flare-${tumbleKey}-${rollPhase}`}
+                  aria-hidden="true"
+                  className="stable-dc-ring-flare pointer-events-none absolute w-24 h-24 rounded-full border-2"
+                  style={{ borderColor: ringStrokeColor }}
+                />
+              )}
+
+              {/* 3D Layered Faceted Polyhedron */}
+              <div
+                key={`die-${tumbleKey}-${rollPhase === 'tumble' ? 'spin' : rollPhase === 'natural' ? 'land' : rollPhase === 'slam' ? 'slam' : 'rest'}`}
+                className={`stable-dice-cube-3d relative flex items-center justify-center w-24 h-24 ${dieAnimClass}`}
               >
-                {isAnimating
-                  ? scrambleValue ?? '…'
-                  : displayedRecord
-                    ? displayedRecord.total
-                    : parsedExpr
-                      ? `d${parsedExpr.sides}`
-                      : '—'}
-              </span>
+                {/* Back shadow facet layer for genuine 3D depth */}
+                <svg
+                  viewBox="0 0 64 64"
+                  aria-hidden="true"
+                  className="absolute inset-0 w-24 h-24 text-[var(--accent)]/12 stroke-[var(--border-strong)]"
+                  fill="currentColor"
+                  strokeWidth="1.2"
+                  style={{ transform: 'translate3d(0, 2px, -10px) rotateZ(18deg)' }}
+                >
+                  <polygon points={dieGeometry.outer} />
+                </svg>
+
+                {/* Main sculptural die face */}
+                <svg
+                  viewBox="0 0 64 64"
+                  aria-hidden="true"
+                  className="relative w-24 h-24 drop-shadow-[0_8px_16px_rgba(0,0,0,0.42)]"
+                  fill="color-mix(in srgb, var(--bg-surface-2) 86%, var(--accent) 14%)"
+                  stroke={ringStrokeColor}
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                  style={{ transform: 'translateZ(8px)' }}
+                >
+                  <polygon points={dieGeometry.outer} />
+                  <polygon
+                    points={dieGeometry.inner}
+                    fill="color-mix(in srgb, var(--accent) 10%, transparent)"
+                    strokeOpacity="0.45"
+                    strokeWidth="1.1"
+                  />
+                  {dieGeometry.spokes.map(([x1, y1, x2, y2], idx) => (
+                    <line
+                      key={idx}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      strokeOpacity="0.4"
+                      strokeWidth="1"
+                    />
+                  ))}
+                </svg>
+
+                {/* Die Number Readout */}
+                <span
+                  key={`num-${rollPhase}-${stageNumberText}`}
+                  data-testid="dice-stage-total"
+                  className={`absolute font-mono-tabular text-[1.75rem] leading-none font-bold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)] ${
+                    rollPhase === 'natural' || rollPhase === 'slam' ? 'stable-dice-num-pop' : ''
+                  } ${stageNumberTone}`}
+                  style={{ transform: 'translateZ(14px)' }}
+                >
+                  {stageNumberText}
+                </span>
+              </div>
+
+              {/* Modifier Slam Chip */}
+              {rollPhase === 'slam' && displayedRecord && displayedRecord.modifier !== 0 && !prefersReducedMotion && (
+                <span
+                  aria-hidden="true"
+                  className="stable-mod-chip-slam pointer-events-none absolute bottom-1 z-10 rounded-md border border-[var(--accent)] bg-[var(--bg-active)] px-2 py-0.5 font-mono-tabular text-xs font-bold text-[var(--accent)] shadow-lg"
+                >
+                  {displayedRecord.modifier > 0
+                    ? `+${displayedRecord.modifier}`
+                    : displayedRecord.modifier}
+                </span>
+              )}
             </div>
 
-            {displayedRecord && !isAnimating ? (
+            {/* Phase / Result Readout */}
+            {rollPhase === 'tumble' ? (
+              <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                Casting {parsedExpr?.normalized || expression}…
+              </p>
+            ) : rollPhase === 'natural' && displayedRecord ? (
+              <div className="space-y-0.5">
+                <p className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
+                  Natural {naturalTotal}
+                </p>
+                {displayedRecord.modifier !== 0 && (
+                  <p className="text-[10px] font-mono text-[var(--accent)]">
+                    Adding modifier {displayedRecord.modifier > 0 ? `+${displayedRecord.modifier}` : displayedRecord.modifier}…
+                  </p>
+                )}
+              </div>
+            ) : rollPhase === 'slam' && displayedRecord ? (
+              <p className="font-mono-tabular text-xs font-semibold text-[var(--accent)]">
+                {naturalTotal} {displayedRecord.modifier > 0 ? `+ ${displayedRecord.modifier}` : `- ${Math.abs(displayedRecord.modifier)}`} = {displayedRecord.total}
+              </p>
+            ) : displayedRecord ? (
               <div className="space-y-1.5 w-full">
                 <div className="flex items-center justify-center gap-2 flex-wrap">
                   <span

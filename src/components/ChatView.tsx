@@ -102,10 +102,13 @@ import {
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
 import { NeuralRecallPanel } from './chat/NeuralRecallPanel';
 import {
+  DEFAULT_TACK_ROOM_SETTINGS,
   getActiveDiceRollConfig,
+  getActiveStatusHudConfig,
   isTackRoomModuleActive,
   type TackRoomIconName,
 } from '../core/tackRoom';
+import type { StatusHudConfig } from '../core/statusHud';
 import {
   compileTackRoomRuntime,
   resolveActiveThemeTokens,
@@ -197,6 +200,9 @@ const ExtrasWhiteboard = lazy(() =>
 );
 const StatusHudBar = lazy(() =>
   import('./StatusHudBar').then((m) => ({ default: m.StatusHudBar }))
+);
+const StatusHudOverlay = lazy(() =>
+  import('./StatusHudOverlay').then((m) => ({ default: m.StatusHudOverlay }))
 );
 
 function renderTackRoomIcon(name: TackRoomIconName | undefined, className = 'w-3.5 h-3.5') {
@@ -479,9 +485,76 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [hudTopOpen, setHudTopOpen] = useState(false);
   const [hudSideOpen, setHudSideOpen] = useState(false);
   const [hudSideTab, setHudSideTab] = useState<string>('');
+  const [statusHudBarOpen, setStatusHudBarOpen] = useState(false);
+  const [statusHudDrawerOpen, setStatusHudDrawerOpen] = useState(false);
+  const [statusHudTab, setStatusHudTab] = useState<
+    import('./StatusHudOverlay').StatusHudDrawerTab
+  >('vitals');
   const effectiveTackRoom = useMemo(
     () => resolveEffectiveTackRoomSettings(settings.tackRoom, character.tackRoomPin),
     [settings.tackRoom, character.tackRoomPin]
+  );
+  const statusHudActive = useMemo(
+    () => isTackRoomModuleActive(effectiveTackRoom, 'status-hud'),
+    [effectiveTackRoom]
+  );
+  const statusHudCfg = useMemo(
+    () => getActiveStatusHudConfig(effectiveTackRoom),
+    [effectiveTackRoom]
+  );
+  const handleToggleStatusHud = useCallback(() => {
+    const mode = statusHudCfg.placement;
+    if (mode === 'drawer') {
+      setStatusHudDrawerOpen((v) => !v);
+    } else if (mode === 'bar') {
+      setStatusHudBarOpen((v) => !v);
+    } else {
+      const anyOpen = statusHudBarOpen || statusHudDrawerOpen;
+      if (anyOpen) {
+        setStatusHudBarOpen(false);
+        setStatusHudDrawerOpen(false);
+      } else {
+        setStatusHudBarOpen(true);
+      }
+    }
+  }, [statusHudCfg.placement, statusHudBarOpen, statusHudDrawerOpen]);
+  const handleOpenStatusHudConfigure = useCallback(() => {
+    setStatusHudTab('configure');
+    setStatusHudDrawerOpen(true);
+  }, []);
+  const handleUpdateStatusHudVars = useCallback(
+    (patch: Record<string, string>) => {
+      onUpdateThread(thread.id, (t) => ({
+        ...t,
+        chatVariables: {
+          ...(t.chatVariables ?? {}),
+          ...patch,
+        },
+      }));
+    },
+    [onUpdateThread, thread.id]
+  );
+  const handleClearStatusHudThreadState = useCallback(() => {
+    onUpdateThread(thread.id, (t) => {
+      const nextVars: Record<string, string> = {};
+      for (const [k, v] of Object.entries(t.chatVariables ?? {})) {
+        if (!k.startsWith('sh_')) nextVars[k] = v;
+      }
+      return { ...t, chatVariables: nextVars };
+    });
+    onNotify?.('Cleared Status HUD values for this chat.');
+  }, [onUpdateThread, thread.id, onNotify]);
+  const handleUpdateStatusHudConfig = useCallback(
+    (nextCfg: StatusHudConfig) => {
+      const base = settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS;
+      onUpdateSettings?.({
+        tackRoom: {
+          ...base,
+          statusHud: nextCfg,
+        },
+      });
+    },
+    [settings.tackRoom, onUpdateSettings]
   );
   const tackRoomRuntime = useMemo(
     () => compileTackRoomRuntime(effectiveTackRoom),
@@ -1459,6 +1532,22 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           onRollCommand?.(arg);
         },
       },
+      ...(statusHudActive
+        ? [
+            {
+              trigger: '*\\status',
+              label: 'Status HUD',
+              description: 'Toggle Status HUD panel or pass "config" to configure',
+              run: (arg: string) => {
+                if (/^config/i.test(arg.trim())) {
+                  handleOpenStatusHudConfigure();
+                } else {
+                  handleToggleStatusHud();
+                }
+              },
+            },
+          ]
+        : []),
     ];
 
     const customItems: StarCommandDef[] = (settings.quickReplies ?? []).map((qr) => {
@@ -1983,12 +2072,37 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               setZenExitVisible(true);
             }}
             onMouseLeave={() => revealZenExit()}
-            className={`fixed top-3 left-1/2 -translate-x-1/2 z-40 transition-all duration-200 ${
+            className={`fixed top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 transition-all duration-200 ${
               zenExitVisible
                 ? 'translate-y-0 opacity-100'
                 : '-translate-y-12 opacity-0 pointer-events-none'
             }`}
           >
+            {statusHudActive && statusHudCfg.showInZenMode && (
+              <button
+                type="button"
+                data-testid="zen-status-hud-button"
+                onClick={handleToggleStatusHud}
+                onFocus={() => {
+                  if (zenHideTimerRef.current !== null) {
+                    window.clearTimeout(zenHideTimerRef.current);
+                    zenHideTimerRef.current = null;
+                  }
+                  setZenExitVisible(true);
+                }}
+                onBlur={() => revealZenExit()}
+                aria-label="Toggle Status HUD"
+                aria-pressed={statusHudBarOpen || statusHudDrawerOpen}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-medium backdrop-blur-md shadow-xl transition-colors ${
+                  statusHudBarOpen || statusHudDrawerOpen
+                    ? 'border-[var(--accent)] bg-[var(--bg-active)]/95 text-[var(--accent)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface)]/92 text-[var(--text-primary)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                HUD
+              </button>
+            )}
             <button
               type="button"
               data-testid="exit-zen-button"
@@ -2277,6 +2391,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                           <span>{pendingForThread ? 'Roll Check' : 'Dice Tray'}</span>
                         </button>
                       )}
+                      {statusHudActive && statusHudCfg.showHeaderButton && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            handleToggleStatusHud();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <Sliders className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Status HUD</span>
+                        </button>
+                      )}
                       {showTackHeaderBtn && (
                         <button
                           type="button"
@@ -2397,6 +2525,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     >
                       <Dices className="w-3.5 h-3.5 shrink-0" />
                       {pendingForThread && <span className="hidden sm:inline">Roll</span>}
+                    </button>
+                  )}
+                  {statusHudActive && statusHudCfg.showHeaderButton && (
+                    <button
+                      type="button"
+                      data-testid="chat-header-status-hud-btn"
+                      onClick={handleToggleStatusHud}
+                      aria-label="Toggle Status HUD"
+                      aria-pressed={statusHudBarOpen || statusHudDrawerOpen}
+                      title="Status HUD (*\\status)"
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border min-w-[34px] min-h-[34px] px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        statusHudBarOpen || statusHudDrawerOpen
+                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      }`}
+                    >
+                      <Sliders className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden sm:inline">HUD</span>
                     </button>
                   )}
                   {tackRoomRuntime.headerActions.map((ha) => (
@@ -2625,6 +2771,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               </button>
             </div>
           </div>
+        )}
+
+        {statusHudActive && (
+          <Suspense fallback={null}>
+            <StatusHudOverlay
+              config={statusHudCfg}
+              chatVariables={thread.chatVariables}
+              barOpen={statusHudBarOpen}
+              drawerOpen={statusHudDrawerOpen}
+              activeTab={statusHudTab}
+              onSelectTab={setStatusHudTab}
+              onToggleBar={() => setStatusHudBarOpen((v) => !v)}
+              onToggleDrawer={() => setStatusHudDrawerOpen((v) => !v)}
+              onOpenConfigure={handleOpenStatusHudConfigure}
+              onUpdateVars={handleUpdateStatusHudVars}
+              onChangeConfig={handleUpdateStatusHudConfig}
+              onClearThreadState={handleClearStatusHudThreadState}
+            />
+          </Suspense>
         )}
 
         {tackRoomRuntime.hudWidgets.length > 0 && (

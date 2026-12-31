@@ -205,7 +205,7 @@ export const DEFAULT_DICE_ROLL_CONFIG: DiceRollConfig = {
   showBreakdown: true,
   showRollBadges: true,
   showOutcomeText: true,
-  markerPlacement: 'both',
+  markerPlacement: 'inline',
   dividerStyle: 'hairline',
   traySide: 'right',
   animationSpeed: 'snappy',

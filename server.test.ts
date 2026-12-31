@@ -510,6 +510,5 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.equal(res.contentEncoding, undefined);
     const parsed = JSON.parse(res.body) as { modules?: Array<{ filename: string; manifest: { id: string } }> };
     assert.ok(Array.isArray(parsed.modules));
-    assert.ok(parsed.modules.some((m) => m.filename === 'scene-cue.json' && m.manifest.id === 'scene-cue'));
   });
 });

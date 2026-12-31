@@ -232,7 +232,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
       () => (activeDiceRolls && activeDiceRolls.length > 0 ? getActiveDiceRollConfig(settings.tackRoom) : null),
       [activeDiceRolls, settings.tackRoom]
     );
-    const dicePlacement = activeDiceCfg?.markerPlacement ?? 'both';
+    const dicePlacement = activeDiceCfg?.markerPlacement ?? 'inline';
     const showDiceMarkers = Boolean(
       activeDiceCfg && activeDiceCfg.showRollBadges && dicePlacement !== 'off' && activeDiceRolls && activeDiceRolls.length > 0
     );

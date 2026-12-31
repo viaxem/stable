@@ -84,10 +84,10 @@ test('sanitizeScopedThemeTokens enforces allowlist and rejects unsafe CSS values
   });
 });
 
-test('BUILTIN_STABLE_MODULES stays minimal with Dice Roll only', () => {
+test('BUILTIN_STABLE_MODULES stays minimal with Dice Roll and Status HUD', () => {
   assert.deepEqual(
     BUILTIN_STABLE_MODULES.map((m) => m.id),
-    ['dice-roll']
+    ['dice-roll', 'status-hud']
   );
 });
 

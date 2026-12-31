@@ -26,10 +26,19 @@ import {
   DEFAULT_TACK_ROOM_SETTINGS,
   getActiveDiceRollConfig,
   getActiveDiceTriggerTag,
+  getActiveStatusHudConfig,
   getActiveTackRoomPromptHints,
   isTackRoomModuleActive,
   type TackRoomSettings,
 } from './core/tackRoom';
+import {
+  applyStatusHudTags,
+  buildStatusHudPromptInstruction,
+  getConditionsVarKey,
+  hasAnyEnabledStatusHudField,
+  scanStreamForPartialStatusTag,
+  tickConditionDurations,
+} from './core/statusHud';
 import {
   applyTackRoomTagRules,
   compileTackRoomRuntime,
@@ -1919,6 +1928,12 @@ export default function App() {
     const diceRollActive = isTackRoomModuleActive(tackRoomSettings, 'dice-roll');
     const diceCfg = diceRollActive ? getActiveDiceRollConfig(tackRoomSettings) : null;
     const diceTriggerTag = diceRollActive ? getActiveDiceTriggerTag(tackRoomSettings) : 'roll_dice';
+    const statusHudActive = isTackRoomModuleActive(tackRoomSettings, 'status-hud');
+    const statusHudCfg = statusHudActive ? getActiveStatusHudConfig(tackRoomSettings) : null;
+    const statusHudCue =
+      statusHudCfg && hasAnyEnabledStatusHudField(statusHudCfg)
+        ? buildStatusHudPromptInstruction(statusHudCfg, threadObj?.chatVariables)
+        : '';
     const baseTackRoomHints = getActiveTackRoomPromptHints(tackRoomSettings);
     const genEffectiveRegex = activeRuntime.active
       ? mergeRegexRules(currentStore.settings.regexRules, tackRoomSettings)
@@ -1941,6 +1956,7 @@ export default function App() {
       : null;
     const tackRoomHints = [
       baseTackRoomHints,
+      statusHudCue,
       hookEval?.systemAppend ?? '',
       hookEval?.scenarioAppend ?? '',
       hookEval?.personalityAppend ?? '',
@@ -2147,6 +2163,12 @@ export default function App() {
                 return;
               }
             }
+            if (statusHudActive && statusHudCfg) {
+              const safeIdx = scanStreamForPartialStatusTag(rawDisplay, statusHudCfg.customTag);
+              if (safeIdx !== null && safeIdx < rawDisplay.length) {
+                rawDisplay = rawDisplay.slice(0, safeIdx);
+              }
+            }
             session.update({
               text: joinDiceContinuation(prefixText, rawDisplay),
             });
@@ -2188,29 +2210,61 @@ export default function App() {
           hookEval &&
             (Object.keys(hookEval.variablePatch).length > 0 || hookEval.deletedVars.length > 0)
         );
+        const splitOffset = continueDice ? Math.min(prefixText.length, outcome.text.length) : 0;
+        const liveBaseVars =
+          assembled.nextChatVariables ??
+          latestStoreRef.current.threads.find((t) => t.id === targetThreadId)?.chatVariables;
         const tagResult =
           activeRuntime.active && activeRuntime.tagRules.length > 0 && outcome.text
             ? (() => {
                 // Keep pre-roll anchored prose untouched so anchorCharOffset stays exact.
-                const splitOffset = continueDice ? Math.min(prefixText.length, outcome.text.length) : 0;
                 const frozenHead = outcome.text.slice(0, splitOffset);
                 const tail = outcome.text.slice(splitOffset);
-                const liveVars =
-                  assembled.nextChatVariables ??
-                  latestStoreRef.current.threads.find((t) => t.id === targetThreadId)?.chatVariables;
-                const res = applyTackRoomTagRules(tail, activeRuntime, liveVars);
+                const res = applyTackRoomTagRules(tail, activeRuntime, liveBaseVars);
                 return {
                   ...res,
                   cleanedText: splitOffset > 0 ? `${frozenHead}${res.cleanedText}` : res.cleanedText,
                 };
               })()
             : null;
-        const turnEndBaseVars: Record<string, string> = {
-          ...(assembled.nextChatVariables ??
-            latestStoreRef.current.threads.find((t) => t.id === targetThreadId)?.chatVariables ??
-            {}),
+        const statusBaseText = tagResult ? tagResult.cleanedText : outcome.text;
+        const statusBaseVars: Record<string, string> = {
+          ...(liveBaseVars ?? {}),
           ...(hookEval?.variablePatch ?? {}),
           ...(tagResult?.variablePatch ?? {}),
+        };
+        const statusHudResult =
+          statusHudActive && statusHudCfg && statusBaseText
+            ? (() => {
+                const statusSplit = continueDice ? Math.min(prefixText.length, statusBaseText.length) : 0;
+                const frozenHead = statusBaseText.slice(0, statusSplit);
+                const tail = statusBaseText.slice(statusSplit);
+                const parsed = applyStatusHudTags(tail, statusHudCfg, statusBaseVars);
+                let nextPatch = parsed.variablePatch;
+                let tickedChanged = false;
+                if (statusHudCfg.conditions.enabled && statusHudCfg.conditions.autoTickDown) {
+                  const afterParsed = { ...statusBaseVars, ...nextPatch };
+                  const ticked = tickConditionDurations(afterParsed);
+                  if (ticked.changed) {
+                    nextPatch = {
+                      ...nextPatch,
+                      [getConditionsVarKey()]: ticked.nextValue,
+                    };
+                    tickedChanged = true;
+                  }
+                }
+                return {
+                  ...parsed,
+                  variablePatch: nextPatch,
+                  hasVarChange: Object.keys(nextPatch).length > 0 || tickedChanged,
+                  cleanedText:
+                    statusSplit > 0 ? `${frozenHead}${parsed.cleanedText}` : parsed.cleanedText,
+                };
+              })()
+            : null;
+        const turnEndBaseVars: Record<string, string> = {
+          ...statusBaseVars,
+          ...(statusHudResult?.variablePatch ?? {}),
         };
         const turnEndHook =
           activeRuntime.active && activeRuntime.lifecycleHooks.onTurnEnd.length > 0
@@ -2229,7 +2283,7 @@ export default function App() {
                 chatVariables: turnEndBaseVars,
                 hookEvent: 'onTurnEnd',
                 eventPayload: {
-                  captured: String(tagResult?.capturedCount ?? 0),
+                  captured: String((tagResult?.capturedCount ?? 0) + (statusHudResult?.capturedCount ?? 0)),
                 },
               })
             : null;
@@ -2242,18 +2296,19 @@ export default function App() {
           }
         }
         const hasTagVars = Boolean(tagResult && Object.keys(tagResult.variablePatch).length > 0);
+        const hasStatusHudVars = Boolean(statusHudResult?.hasVarChange);
         const hasTurnEndVars = Boolean(
           turnEndHook &&
             (Object.keys(turnEndHook.variablePatch).length > 0 || turnEndHook.deletedVars.length > 0)
         );
-        const textChangedByTags = Boolean(
-          tagResult && tagResult.capturedCount > 0 && tagResult.cleanedText !== outcome.text
-        );
+        const finalCleanedText = statusHudResult ? statusHudResult.cleanedText : statusBaseText;
+        const textChangedByTags = Boolean(finalCleanedText !== outcome.text);
         if (
           assembled.nextLoreLastFired ||
           assembled.nextChatVariables ||
           hasHookVars ||
           hasTagVars ||
+          hasStatusHudVars ||
           hasTurnEndVars ||
           textChangedByTags
         ) {
@@ -2261,8 +2316,8 @@ export default function App() {
           const baseVars = assembled.nextChatVariables;
           updateThread(targetThreadId, (t) => {
             let next = t;
-            if (textChangedByTags && tagResult) {
-              next = updateActiveSwipeText(next, targetAssistantMsgId, tagResult.cleanedText, false);
+            if (textChangedByTags) {
+              next = updateActiveSwipeText(next, targetAssistantMsgId, finalCleanedText, false);
             }
             const mergedVars: Record<string, string> = {
               ...(baseVars ?? next.chatVariables ?? {}),
@@ -2278,6 +2333,11 @@ export default function App() {
                 mergedVars[k] = v;
               }
             }
+            if (statusHudResult) {
+              for (const [k, v] of Object.entries(statusHudResult.variablePatch)) {
+                mergedVars[k] = v;
+              }
+            }
             if (turnEndHook) {
               for (const dk of turnEndHook.deletedVars) delete mergedVars[dk];
               for (const [k, v] of Object.entries(turnEndHook.variablePatch)) {
@@ -2287,7 +2347,7 @@ export default function App() {
             return {
               ...next,
               ...(nextMap ? { loreLastFired: nextMap } : {}),
-              ...(baseVars || hasHookVars || hasTagVars || hasTurnEndVars
+              ...(baseVars || hasHookVars || hasTagVars || hasStatusHudVars || hasTurnEndVars
                 ? { chatVariables: mergedVars }
                 : {}),
             };

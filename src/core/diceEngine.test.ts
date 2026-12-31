@@ -221,7 +221,7 @@ test('v0.1.1-alpha dice customization: anchorCharOffset, customTag, dividerStyle
     dividerStyle: 'bogus',
     customTag: 'Fate Check!!',
   });
-  assert.equal(fallbackCfg.markerPlacement, 'both');
+  assert.equal(fallbackCfg.markerPlacement, 'inline');
   assert.equal(fallbackCfg.dividerStyle, 'hairline');
   assert.equal(fallbackCfg.customTag, 'roll_dice');
 

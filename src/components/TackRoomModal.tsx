@@ -23,6 +23,7 @@ import {
   exportExperiencePackJson,
   exportTackRoomModuleJson,
   getActiveDiceRollConfig,
+  getActiveStatusHudConfig,
   sanitizeTackRoomSettings,
   validateModuleOrExperiencePack,
   type DiscoveredTackRoomModule,
@@ -44,6 +45,7 @@ import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimat
 import { deferredDownload } from '../core/media';
 import { getAccessToken } from '../services/storage';
 import { SegmentedToggle } from './SegmentedToggle';
+import { StatusHudConfigPanel } from './StatusHudConfigPanel';
 
 const TackRoomStudioModal = lazy(() =>
   import('./TackRoomStudioModal').then((m) => ({ default: m.TackRoomStudioModal }))
@@ -80,6 +82,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   const [scanning, setScanning] = useState(false);
   const [search, setSearch] = useState('');
   const [diceConfigOpen, setDiceConfigOpen] = useState(false);
+  const [statusHudConfigOpen, setStatusHudConfigOpen] = useState(false);
   const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioTarget, setStudioTarget] = useState<TackRoomModuleManifest | null>(null);
@@ -93,6 +96,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     [tackRoom]
   );
   const diceCfg = useMemo(() => getActiveDiceRollConfig(normalized), [normalized]);
+  const statusHudCfg = useMemo(() => getActiveStatusHudConfig(normalized), [normalized]);
 
   const scanModules = useCallback(async (showFeedback = false) => {
     setScanning(true);
@@ -810,6 +814,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
   const renderModuleRow = (item: ResolvedModuleItem) => {
     const isCompact = normalized.viewLayout === 'compact';
     const isDiceRoll = item.id === 'dice-roll' || item.kind === 'dice-roll';
+    const isStatusHud = item.id === 'status-hud';
 
     if (isCompact) {
       return (
@@ -863,6 +868,20 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
               )}
+              {isStatusHud && item.installed && (
+                <button
+                  type="button"
+                  title="Configure Status HUD"
+                  onClick={() => setStatusHudConfigOpen((v) => !v)}
+                  className={`p-1.5 rounded-md transition-colors ${
+                    statusHudConfigOpen
+                      ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              )}
               {item.installed ? (
                 <>
                   <SegmentedToggle
@@ -901,6 +920,17 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
             </div>
           </div>
           {isDiceRoll && item.installed && diceConfigOpen && renderDiceConfigDrawer()}
+          {isStatusHud && item.installed && statusHudConfigOpen && (
+            <div
+              data-testid="status-hud-config-drawer"
+              className="mt-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-app)] p-3.5"
+            >
+              <StatusHudConfigPanel
+                config={statusHudCfg}
+                onChange={(nextCfg) => commit({ ...normalized, statusHud: nextCfg })}
+              />
+            </div>
+          )}
         </div>
       );
     }
@@ -1030,6 +1060,21 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                 Configure
               </button>
             )}
+            {isStatusHud && item.installed && (
+              <button
+                type="button"
+                data-testid="configure-status-hud-btn"
+                onClick={() => setStatusHudConfigOpen((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  statusHudConfigOpen
+                    ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                Configure
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleExportPack(item)}
@@ -1060,6 +1105,17 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
           </div>
         </div>
         {isDiceRoll && item.installed && diceConfigOpen && renderDiceConfigDrawer()}
+        {isStatusHud && item.installed && statusHudConfigOpen && (
+          <div
+            data-testid="status-hud-config-drawer"
+            className="mt-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-app)] p-3.5"
+          >
+            <StatusHudConfigPanel
+              config={statusHudCfg}
+              onChange={(nextCfg) => commit({ ...normalized, statusHud: nextCfg })}
+            />
+          </div>
+        )}
       </div>
     );
   };

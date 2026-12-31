@@ -23,7 +23,13 @@ import {
   type ScopedThemeTokens,
 } from './tackRoomVars';
 
-export type { CharacterTackRoomPin, ScopedThemeTokens };
+import {
+  DEFAULT_STATUS_HUD_CONFIG,
+  sanitizeStatusHudConfig,
+  type StatusHudConfig,
+} from './statusHud';
+
+export type { CharacterTackRoomPin, ScopedThemeTokens, StatusHudConfig };
 
 export type TackRoomModuleSource = 'stable' | 'custom';
 export type TackRoomViewLayout = 'default' | 'compact';
@@ -259,6 +265,8 @@ export interface TackRoomSettings {
   customModules: TackRoomModuleManifest[];
   /** Hyper-customizable settings for the built-in Dice Roll module. */
   diceRoll?: DiceRollConfig;
+  /** Hyper-customizable blank-first settings for the built-in Status HUD module. */
+  statusHud?: StatusHudConfig;
 }
 
 export const TACK_ROOM_MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
@@ -287,6 +295,7 @@ export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
   themeOptInIds: [],
   customModules: [],
   diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG },
+  statusHud: sanitizeStatusHudConfig(DEFAULT_STATUS_HUD_CONFIG),
 };
 
 /**
@@ -312,6 +321,25 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
       config: {
         defaultSides: 20,
         mode: 'side-tray',
+      },
+    },
+  },
+  {
+    id: 'status-hud',
+    name: 'Status HUD',
+    version: '1.0.0',
+    description:
+      'Blank-first dynamic tracker with configurable HP, Mana, Stamina, Shield, Money, Inventory, Equipped Gear, Buffs/Debuffs, and custom stats. AI fills only what you toggle on via stream-hidden tags.',
+    author: 'Stable',
+    source: 'stable',
+    kind: 'status-hud',
+    engine: {
+      category: 'rpg',
+      tagline: 'Blank-first vitals · gear & effects · custom fields · Zen toggle',
+      triggerTag: 'status',
+      commands: [{ trigger: '*\\status', description: 'Toggle the dynamic Status HUD' }],
+      config: {
+        placement: 'both',
       },
     },
   },
@@ -990,6 +1018,7 @@ export function sanitizeTackRoomSettings(raw: unknown): TackRoomSettings {
       enabledIds: [...DEFAULT_TACK_ROOM_SETTINGS.enabledIds],
       customModules: [],
       diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG },
+      statusHud: sanitizeStatusHudConfig(DEFAULT_STATUS_HUD_CONFIG),
     };
   }
   const obj = stripPrototypeKeys(raw) as Record<string, unknown>;
@@ -1053,6 +1082,7 @@ export function sanitizeTackRoomSettings(raw: unknown): TackRoomSettings {
     themeOptInIds,
     customModules,
     diceRoll: sanitizeDiceRollConfig(obj.diceRoll),
+    statusHud: sanitizeStatusHudConfig(obj.statusHud),
   };
 }
 
@@ -1066,6 +1096,10 @@ export function isTackRoomModuleActive(
 
 export function getActiveDiceRollConfig(tackRoom?: TackRoomSettings): DiceRollConfig {
   return sanitizeDiceRollConfig(tackRoom?.diceRoll);
+}
+
+export function getActiveStatusHudConfig(tackRoom?: TackRoomSettings): StatusHudConfig {
+  return sanitizeStatusHudConfig(tackRoom?.statusHud);
 }
 
 export function getActiveDiceTriggerTag(tackRoom?: TackRoomSettings): string {

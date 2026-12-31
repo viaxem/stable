@@ -10,6 +10,8 @@ import {
 import type { UserSettings } from '../types/sable';
 import { SafeMedia } from './SafeMedia';
 import { HudBlock } from './HudBlock';
+import { hasTackRoomBlocks, splitTackRoomMessageBlocks } from '../core/tackRoomBlocks';
+import { TackRoomBlockView, type TackRoomBlocksCallbacks } from './TackRoomBlocks';
 
 export interface FindHighlightOptions {
   query: string;
@@ -23,6 +25,8 @@ interface ProseTextProps {
   variables?: Record<string, string>;
   onImageClick?: (src: string, alt: string) => void;
   findHighlight?: FindHighlightOptions;
+  tackRoomCallbacks?: TackRoomBlocksCallbacks;
+  interactiveBlocks?: boolean;
   className?: string;
 }
 
@@ -124,7 +128,9 @@ function areProsePropsEqual(prev: ProseTextProps, next: ProseTextProps): boolean
     prev.className !== next.className ||
     prev.findHighlight?.query !== next.findHighlight?.query ||
     Boolean(prev.findHighlight?.caseSensitive) !== Boolean(next.findHighlight?.caseSensitive) ||
-    Boolean(prev.findHighlight?.wholeWord) !== Boolean(next.findHighlight?.wholeWord)
+    Boolean(prev.findHighlight?.wholeWord) !== Boolean(next.findHighlight?.wholeWord) ||
+    prev.interactiveBlocks !== next.interactiveBlocks ||
+    prev.tackRoomCallbacks !== next.tackRoomCallbacks
   ) {
     return false;
   }
@@ -276,6 +282,8 @@ export const ProseText: React.FC<ProseTextProps> = React.memo(({
   variables,
   onImageClick,
   findHighlight,
+  tackRoomCallbacks,
+  interactiveBlocks = true,
   className = '',
 }) => {
   const findRegex = useMemo(
@@ -438,34 +446,62 @@ export const ProseText: React.FC<ProseTextProps> = React.memo(({
           );
         }
 
-        const lines = block.content.split('\n');
-        return lines.map((line, lIdx) => {
-          if (line.trim().length === 0) {
-            return <div key={`sp-${bIdx}-${lIdx}`} className="h-0.5" aria-hidden="true" />;
-          }
-          if (isMarkdownHorizontalRule(line)) {
+        const renderPlainLines = (raw: string, prefix: string) => {
+          const lines = raw.split('\n');
+          return lines.map((line, lIdx) => {
+            if (line.trim().length === 0) {
+              return <div key={`${prefix}-sp-${lIdx}`} className="h-0.5" aria-hidden="true" />;
+            }
+            if (isMarkdownHorizontalRule(line)) {
+              return (
+                <hr
+                  key={`${prefix}-hr-${lIdx}`}
+                  className="my-2 border-0 border-t border-[var(--border-strong)] opacity-75"
+                />
+              );
+            }
+            const segments = getCachedProseLineSegments(line, formatInMonospace);
+            const hasMedia = segments.some((s) => s.kind === 'media');
+            if (hasMedia) {
+              return (
+                <div key={`${prefix}-p-${lIdx}`} className="whitespace-pre-wrap break-words">
+                  {renderSegments(segments, `${prefix}-${lIdx}`, false)}
+                </div>
+              );
+            }
             return (
-              <hr
-                key={`hr-${bIdx}-${lIdx}`}
-                className="my-2 border-0 border-t border-[var(--border-strong)] opacity-75"
-              />
+              <p key={`${prefix}-p-${lIdx}`} className="whitespace-pre-wrap break-words">
+                {renderSegments(segments, `${prefix}-${lIdx}`, false)}
+              </p>
             );
-          }
-          const segments = getCachedProseLineSegments(line, formatInMonospace);
-          const hasMedia = segments.some((s) => s.kind === 'media');
-          if (hasMedia) {
-            return (
-              <div key={`p-${bIdx}-${lIdx}`} className="whitespace-pre-wrap break-words">
-                {renderSegments(segments, `${bIdx}-${lIdx}`, false)}
-              </div>
-            );
-          }
+          });
+        };
+
+        if (hasTackRoomBlocks(block.content)) {
+          const chunks = splitTackRoomMessageBlocks(block.content);
           return (
-            <p key={`p-${bIdx}-${lIdx}`} className="whitespace-pre-wrap break-words">
-              {renderSegments(segments, `${bIdx}-${lIdx}`, false)}
-            </p>
+            <React.Fragment key={`trb-${bIdx}`}>
+              {chunks.map((ch, cIdx) =>
+                ch.kind === 'block' ? (
+                  <TackRoomBlockView
+                    key={`tr-blk-${bIdx}-${cIdx}`}
+                    block={ch.block}
+                    interactive={interactiveBlocks}
+                    onInsertChoice={tackRoomCallbacks?.onInsertChoice}
+                    onSendChoice={tackRoomCallbacks?.onSendChoice}
+                    onDiceCheckResult={tackRoomCallbacks?.onDiceCheckResult}
+                  />
+                ) : (
+                  <React.Fragment key={`tr-txt-${bIdx}-${cIdx}`}>
+                    {renderPlainLines(ch.text, `${bIdx}-${cIdx}`)}
+                  </React.Fragment>
+                )
+              )}
+            </React.Fragment>
           );
-        });
+        }
+
+        return renderPlainLines(block.content, `${bIdx}`);
       })}
     </div>
   );

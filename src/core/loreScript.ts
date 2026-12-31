@@ -1,6 +1,22 @@
 import { BoundedCache, cloneSafeStringRecord, findLastMessageByRole, isUnsafeObjectKey } from './coreUtils';
 import { isSafeRegexPattern } from './prose';
 
+import { formatDiceRollOutcomeText, rollDiceExpression } from './diceEngine';
+import { isValidAudioCue, type TackRoomAudioCueName } from './audioCues';
+import { ALLOWED_MODULE_THEME_TOKENS, sanitizeThemeTokenValue } from './tackRoomVars';
+
+export type LoreScriptHookEvent =
+  | 'onPrompt'
+  | 'onUserSend'
+  | 'onTagCaptured'
+  | 'onTurnEnd'
+  | 'onCommand';
+
+export interface LoreScriptToastEvent {
+  message: string;
+  tone: 'accent' | 'emerald' | 'amber' | 'danger' | 'indigo';
+}
+
 export interface LoreScriptInput {
   scriptCode: string;
   messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>;
@@ -9,6 +25,8 @@ export interface LoreScriptInput {
   characterPersonality?: string;
   characterScenario?: string;
   chatVariables?: Record<string, string>;
+  hookEvent?: LoreScriptHookEvent;
+  eventPayload?: Record<string, string>;
 }
 
 export interface LoreScriptResult {
@@ -18,6 +36,10 @@ export interface LoreScriptResult {
   deletedVars: string[];
   activatedLoreIds: string[];
   suppressedLoreIds: string[];
+  toasts?: LoreScriptToastEvent[];
+  audioCues?: TackRoomAudioCueName[];
+  openHudTab?: string;
+  themeTokenPatch?: Record<string, string>;
   logs: string[];
   error: string | null;
 }
@@ -1600,6 +1622,18 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
 
   const activatedLoreSet = new Set<string>();
   const suppressedLoreSet = new Set<string>();
+  const toasts: LoreScriptToastEvent[] = [];
+  const audioCues: TackRoomAudioCueName[] = [];
+  const themeTokenPatch: Record<string, string> = {};
+  let openHudTab: string | undefined;
+
+  const safeEventPayload: Record<string, string> = Object.create(null);
+  if (input.eventPayload) {
+    for (const [k, v] of Object.entries(input.eventPayload)) {
+      if (!isSafeKey(k) || isUnsafeObjectKey(k)) continue;
+      safeEventPayload[k] = String(v).slice(0, 400);
+    }
+  }
 
   const safeMessages = compiled.usesMessages
     ? input.messages.map((m) => ({
@@ -1618,6 +1652,14 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
         }))
       : [];
 
+  const validToastTones = new Set<LoreScriptToastEvent['tone']>([
+    'accent',
+    'emerald',
+    'amber',
+    'danger',
+    'indigo',
+  ]);
+
   const contextObj = {
     chat: {
       last_message: lastMsg,
@@ -1632,7 +1674,54 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
       personality: basePersonality,
       scenario: baseScenario,
     },
+    event: {
+      name: input.hookEvent ?? 'onPrompt',
+      payload: safeEventPayload,
+    },
     vars: varsObj,
+    ui: {
+      toast: (msg: unknown, tone?: unknown) => {
+        if (toasts.length >= 4) return;
+        const clean = String(msg ?? '').trim().slice(0, 140);
+        if (!clean) return;
+        const tRaw = String(tone ?? 'accent').trim().toLowerCase();
+        const safeTone = validToastTones.has(tRaw as LoreScriptToastEvent['tone'])
+          ? (tRaw as LoreScriptToastEvent['tone'])
+          : 'accent';
+        toasts.push({ message: clean, tone: safeTone });
+      },
+      openHudTab: (tab: unknown) => {
+        const clean = String(tab ?? '').trim().slice(0, 24);
+        if (clean) openHudTab = clean;
+      },
+    },
+    audio: {
+      cue: (name: unknown) => {
+        if (audioCues.length >= 3) return;
+        const clean = String(name ?? '').trim().toLowerCase();
+        if (isValidAudioCue(clean)) audioCues.push(clean);
+      },
+    },
+    theme: {
+      setToken: (name: unknown, val: unknown) => {
+        if (Object.keys(themeTokenPatch).length >= 12) return;
+        const key = String(name ?? '').trim();
+        if (!ALLOWED_MODULE_THEME_TOKENS.has(key)) return;
+        const safeVal = sanitizeThemeTokenValue(val);
+        if (safeVal) themeTokenPatch[key] = safeVal;
+      },
+    },
+    dice: {
+      roll: (expr: unknown) => {
+        const clean = String(expr ?? '1d20').trim().slice(0, 32) || '1d20';
+        const res = rollDiceExpression({ expression: clean, source: 'command' });
+        return {
+          total: res.total,
+          text: formatDiceRollOutcomeText(res),
+          ok: true,
+        };
+      },
+    },
     lore: {
       activate: (id: unknown) => {
         const s = String(id ?? '').trim().slice(0, 128);
@@ -1705,6 +1794,10 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
       deletedVars,
       activatedLoreIds: Array.from(activatedLoreSet),
       suppressedLoreIds: Array.from(suppressedLoreSet),
+      ...(toasts.length > 0 ? { toasts } : {}),
+      ...(audioCues.length > 0 ? { audioCues } : {}),
+      ...(openHudTab ? { openHudTab } : {}),
+      ...(Object.keys(themeTokenPatch).length > 0 ? { themeTokenPatch } : {}),
       logs,
       error: null,
     };

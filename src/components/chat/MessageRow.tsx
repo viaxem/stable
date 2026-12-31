@@ -85,6 +85,7 @@ export interface MemoizedMessageRowProps {
   onToggleSpeak?: (msgId: string, resolvedText: string) => void;
   onRegenerateLast: (backendOverride?: Partial<BackendConfig>) => void;
   onZoomImage: (img: { src: string; alt: string }) => void;
+  tackRoomCallbacks?: import('../TackRoomBlocks').TackRoomBlocksCallbacks;
 }
 
 export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
@@ -132,6 +133,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     onToggleSpeak,
     onRegenerateLast,
     onZoomImage,
+    tackRoomCallbacks,
   }) => {
     const [confirmDelete, setConfirmDelete] = useState(false);
     const deleteConfirmRef = useRef<HTMLDivElement>(null);
@@ -763,6 +765,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   diceConfig={showInlineDiceDividers && activeDiceCfg ? activeDiceCfg : undefined}
                   effectiveRegexRules={effectiveRegexRules}
                   findHighlight={findHighlight}
+                  tackRoomCallbacks={tackRoomCallbacks}
                   onZoomImage={onZoomImage}
                 />
 

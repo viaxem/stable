@@ -154,6 +154,7 @@ export interface StreamingMessageBodyProps {
   /** Optional pre-merged regex rules (user + Tack Room modules). */
   effectiveRegexRules?: RegexRule[];
   findHighlight?: FindHighlightOptions;
+  tackRoomCallbacks?: import('./TackRoomBlocks').TackRoomBlocksCallbacks;
   onZoomImage: (img: { src: string; alt: string }) => void;
 }
 
@@ -184,6 +185,7 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
     diceConfig,
     effectiveRegexRules,
     findHighlight,
+    tackRoomCallbacks,
     onZoomImage,
   }) => {
     const activeRegexRules = effectiveRegexRules ?? settings.regexRules;
@@ -465,6 +467,8 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
                   variables={macroCtx.variables}
                   onImageClick={handleImageClick}
                   findHighlight={findHighlight}
+                  tackRoomCallbacks={tackRoomCallbacks}
+                  interactiveBlocks={!isUser && !isStreamingRow}
                 />
               )
             )}
@@ -477,6 +481,8 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
               variables={macroCtx.variables}
               onImageClick={handleImageClick}
               findHighlight={findHighlight}
+              tackRoomCallbacks={tackRoomCallbacks}
+              interactiveBlocks={false}
             />
             <ProseText
               text={liveParsed.tailDisplayPart}
@@ -484,6 +490,8 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
               variables={macroCtx.variables}
               onImageClick={handleImageClick}
               findHighlight={findHighlight}
+              tackRoomCallbacks={tackRoomCallbacks}
+              interactiveBlocks={false}
             />
           </div>
         ) : singleDisplayBody ? (
@@ -493,6 +501,8 @@ export const StreamingMessageBody = React.memo<StreamingMessageBodyProps>(
             variables={macroCtx.variables}
             onImageClick={handleImageClick}
             findHighlight={findHighlight}
+            tackRoomCallbacks={tackRoomCallbacks}
+            interactiveBlocks={!isUser && !isStreamingRow}
           />
         ) : !isLiveThinking ? (
           <div className="text-sm text-[var(--text-muted)] italic">

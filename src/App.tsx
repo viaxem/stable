@@ -35,7 +35,9 @@ import {
   compileTackRoomRuntime,
   evaluateTackRoomHooks,
   mergeRegexRules,
+  resolveEffectiveTackRoomSettings,
 } from './core/tackRoomRuntime';
+import { playTackRoomAudioCue } from './core/audioCues';
 import {
   formatDiceRollForModel,
   formatDiceRollOutcomeText,
@@ -1088,13 +1090,22 @@ export default function App() {
     [activeModelKey, calibrationVersion]
   );
 
+  const effectiveTackRoom = useMemo(
+    () =>
+      resolveEffectiveTackRoomSettings(
+        store.settings.tackRoom,
+        effectiveActiveCharacter?.tackRoomPin
+      ),
+    [store.settings.tackRoom, effectiveActiveCharacter?.tackRoomPin]
+  );
+
   const tackRoomRuntime = useMemo(
-    () => compileTackRoomRuntime(store.settings.tackRoom),
-    [store.settings.tackRoom]
+    () => compileTackRoomRuntime(effectiveTackRoom),
+    [effectiveTackRoom]
   );
 
   const activeTackRoomHints = useMemo(() => {
-    const baseHints = getActiveTackRoomPromptHints(store.settings.tackRoom);
+    const baseHints = getActiveTackRoomPromptHints(effectiveTackRoom);
     if (!tackRoomRuntime.active || tackRoomRuntime.promptRules.length === 0) {
       return baseHints;
     }
@@ -1118,7 +1129,7 @@ export default function App() {
       .filter(Boolean)
       .join('\n\n');
   }, [
-    store.settings.tackRoom,
+    effectiveTackRoom,
     tackRoomRuntime,
     effectiveActiveCharacter,
     threadForInspector?.chatVariables,
@@ -1126,8 +1137,8 @@ export default function App() {
   ]);
 
   const effectiveRegexRules = useMemo(
-    () => mergeRegexRules(store.settings.regexRules, store.settings.tackRoom),
-    [store.settings.regexRules, store.settings.tackRoom]
+    () => mergeRegexRules(store.settings.regexRules, effectiveTackRoom),
+    [store.settings.regexRules, effectiveTackRoom]
   );
 
   const promptBuildParams = useMemo(() => {
@@ -1900,7 +1911,10 @@ export default function App() {
       notify('Instruct formatting is active — image attachments are omitted in raw text mode.');
     }
 
-    const tackRoomSettings = currentStore.settings.tackRoom;
+    const tackRoomSettings = resolveEffectiveTackRoomSettings(
+      currentStore.settings.tackRoom,
+      primaryChar.tackRoomPin
+    );
     const activeRuntime = compileTackRoomRuntime(tackRoomSettings);
     const diceRollActive = isTackRoomModuleActive(tackRoomSettings, 'dice-roll');
     const diceCfg = diceRollActive ? getActiveDiceRollConfig(tackRoomSettings) : null;
@@ -2181,14 +2195,57 @@ export default function App() {
                 const splitOffset = continueDice ? Math.min(prefixText.length, outcome.text.length) : 0;
                 const frozenHead = outcome.text.slice(0, splitOffset);
                 const tail = outcome.text.slice(splitOffset);
-                const res = applyTackRoomTagRules(tail, activeRuntime);
+                const liveVars =
+                  assembled.nextChatVariables ??
+                  latestStoreRef.current.threads.find((t) => t.id === targetThreadId)?.chatVariables;
+                const res = applyTackRoomTagRules(tail, activeRuntime, liveVars);
                 return {
                   ...res,
                   cleanedText: splitOffset > 0 ? `${frozenHead}${res.cleanedText}` : res.cleanedText,
                 };
               })()
             : null;
+        const turnEndBaseVars: Record<string, string> = {
+          ...(assembled.nextChatVariables ??
+            latestStoreRef.current.threads.find((t) => t.id === targetThreadId)?.chatVariables ??
+            {}),
+          ...(hookEval?.variablePatch ?? {}),
+          ...(tagResult?.variablePatch ?? {}),
+        };
+        const turnEndHook =
+          activeRuntime.active && activeRuntime.lifecycleHooks.onTurnEnd.length > 0
+            ? evaluateTackRoomHooks({
+                runtime: activeRuntime,
+                messages: messagesSnapshot
+                  .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'system')
+                  .map((m) => ({
+                    role: m.role as 'user' | 'assistant' | 'system',
+                    content: getActiveMessageText(m),
+                  })),
+                characterName: primaryChar.name,
+                characterDescription: primaryChar.description,
+                characterPersonality: primaryChar.personality,
+                characterScenario: primaryChar.scenario,
+                chatVariables: turnEndBaseVars,
+                hookEvent: 'onTurnEnd',
+                eventPayload: {
+                  captured: String(tagResult?.capturedCount ?? 0),
+                },
+              })
+            : null;
+        if (turnEndHook) {
+          for (const cue of turnEndHook.audioCues) {
+            playTackRoomAudioCue(cue);
+          }
+          for (const toast of turnEndHook.toasts) {
+            notify(toast.message);
+          }
+        }
         const hasTagVars = Boolean(tagResult && Object.keys(tagResult.variablePatch).length > 0);
+        const hasTurnEndVars = Boolean(
+          turnEndHook &&
+            (Object.keys(turnEndHook.variablePatch).length > 0 || turnEndHook.deletedVars.length > 0)
+        );
         const textChangedByTags = Boolean(
           tagResult && tagResult.capturedCount > 0 && tagResult.cleanedText !== outcome.text
         );
@@ -2197,6 +2254,7 @@ export default function App() {
           assembled.nextChatVariables ||
           hasHookVars ||
           hasTagVars ||
+          hasTurnEndVars ||
           textChangedByTags
         ) {
           const nextMap = assembled.nextLoreLastFired;
@@ -2220,10 +2278,18 @@ export default function App() {
                 mergedVars[k] = v;
               }
             }
+            if (turnEndHook) {
+              for (const dk of turnEndHook.deletedVars) delete mergedVars[dk];
+              for (const [k, v] of Object.entries(turnEndHook.variablePatch)) {
+                mergedVars[k] = v;
+              }
+            }
             return {
               ...next,
               ...(nextMap ? { loreLastFired: nextMap } : {}),
-              ...(baseVars || hasHookVars || hasTagVars ? { chatVariables: mergedVars } : {}),
+              ...(baseVars || hasHookVars || hasTagVars || hasTurnEndVars
+                ? { chatVariables: mergedVars }
+                : {}),
             };
           });
         }

@@ -1,0 +1,199 @@
+{
+  "id": "casefile-noir",
+  "name": "Casefile Noir",
+  "version": "1.0.0",
+  "description": "Mystery & detective board with a Heat meter, tucked Clue Checklist, Suspect roster, red-herring tracker, and dramatic Contradiction callout cards.",
+  "author": "Stable",
+  "source": "custom",
+  "kind": "status-hud",
+  "engine": {
+    "category": "mystery",
+    "tagline": "Clue checklist · suspect board · contradiction cards",
+    "showcase": true,
+    "promptHint": "Keep clues concrete, fair, and grounded in physical detail. When evidence surfaces, emit <clue=Short clue description>. When testimony breaks against facts, emit <contradiction=What clashed>. Track new persons of interest with <suspect=+Name> and suspicion changes with <heat=+10>.",
+    "defaultVars": {
+      "heat": "15",
+      "leads": "1",
+      "case_phase": "Opening Inquiry",
+      "evidence": "[ ] Torn coat button near the side door\n[ ] Rain-smudged receipt from 11:40 PM",
+      "suspects": "",
+      "red_herrings": ""
+    },
+    "themeTokens": {
+      "light": {
+        "--accent": "#b45309",
+        "--accent-hover": "#92400e",
+        "--tr-card-bg": "rgba(180, 83, 9, 0.06)",
+        "--tr-card-border": "rgba(180, 83, 9, 0.28)"
+      },
+      "dark": {
+        "--bg-app": "#0f1318",
+        "--bg-surface": "#161b22",
+        "--bg-surface-2": "#1c232d",
+        "--accent": "#d99a38",
+        "--accent-hover": "#e6ad54",
+        "--tr-card-bg": "rgba(217, 154, 56, 0.08)",
+        "--tr-card-border": "rgba(217, 154, 56, 0.30)"
+      }
+    },
+    "tagRules": [
+      {
+        "id": "cn-heat",
+        "tag": "heat",
+        "mode": "delta_var",
+        "varKey": "heat",
+        "op": "delta",
+        "min": 0,
+        "max": 100,
+        "label": "Heat",
+        "cardTone": "danger",
+        "enabled": true
+      },
+      {
+        "id": "cn-clue",
+        "tag": "clue",
+        "mode": "card",
+        "alsoVarKey": "evidence",
+        "alsoOp": "checklist",
+        "label": "Clue Found",
+        "cardTone": "amber",
+        "enabled": true
+      },
+      {
+        "id": "cn-contra",
+        "tag": "contradiction",
+        "mode": "card",
+        "label": "Contradiction",
+        "cardTone": "danger",
+        "enabled": true
+      },
+      {
+        "id": "cn-suspect",
+        "tag": "suspect",
+        "mode": "list_diff",
+        "varKey": "suspects",
+        "op": "list_diff",
+        "enabled": true
+      },
+      {
+        "id": "cn-herring",
+        "tag": "herring",
+        "mode": "list_diff",
+        "varKey": "red_herrings",
+        "op": "list_diff",
+        "enabled": true
+      },
+      {
+        "id": "cn-phase",
+        "tag": "phase",
+        "mode": "capture_var",
+        "varKey": "case_phase",
+        "enabled": true
+      }
+    ],
+    "promptRules": [
+      {
+        "id": "cn-state",
+        "label": "Case Status",
+        "position": "after_char",
+        "content": "[Casefile: Phase \"{{var:case_phase|Opening Inquiry}}\" · Heat {{var:heat|15}}/100{{if var:suspects}} · Suspects: {{var:suspects}}{{/if}}{{if var:evidence}} · Known Clues:\n{{var:evidence}}{{/if}}]",
+        "enabled": true
+      }
+    ],
+    "hudWidgets": [
+      {
+        "id": "cn-hud-heat",
+        "label": "Heat",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "heat",
+        "max": 100,
+        "tone": "danger",
+        "defaultValue": "15"
+      },
+      {
+        "id": "cn-hud-leads",
+        "label": "Leads",
+        "slot": "top-meter",
+        "format": "counter",
+        "varKey": "leads",
+        "tone": "amber",
+        "defaultValue": "1"
+      },
+      {
+        "id": "cn-hud-phase",
+        "label": "Phase",
+        "slot": "top-meter",
+        "format": "text",
+        "varKey": "case_phase",
+        "tone": "accent",
+        "defaultValue": "Opening Inquiry"
+      },
+      {
+        "id": "cn-tab-ev",
+        "label": "Evidence",
+        "slot": "side-drawer",
+        "tab": "Clues",
+        "format": "checklist",
+        "varKey": "evidence",
+        "defaultValue": "[ ] Torn coat button near the side door\n[ ] Rain-smudged receipt from 11:40 PM"
+      },
+      {
+        "id": "cn-tab-sus",
+        "label": "Suspects",
+        "slot": "side-drawer",
+        "tab": "Suspects",
+        "format": "list",
+        "varKey": "suspects",
+        "defaultValue": ""
+      },
+      {
+        "id": "cn-tab-rh",
+        "label": "Red Herrings",
+        "slot": "side-drawer",
+        "tab": "Board",
+        "format": "list",
+        "varKey": "red_herrings",
+        "defaultValue": ""
+      },
+      {
+        "id": "cn-btn-deduce",
+        "label": "Press Contradiction",
+        "slot": "side-drawer",
+        "tab": "Board",
+        "format": "button",
+        "varKey": "case_phase",
+        "action": "insert",
+        "actionValue": "(Examine the collected clues together and press the strongest contradiction.)",
+        "tone": "amber"
+      }
+    ],
+    "commands": [
+      {
+        "trigger": "*\\deduce",
+        "description": "Insert a structured deduction beat",
+        "action": "insert",
+        "template": "(Compare our confirmed clues against every suspect alibi and reveal one contradiction or loose end.)"
+      },
+      {
+        "trigger": "*\\cooloff",
+        "description": "Lower suspicion / heat by 10",
+        "action": "inc_var",
+        "varKey": "heat",
+        "value": "-10"
+      }
+    ],
+    "headerActions": [
+      {
+        "id": "cn-act-file",
+        "label": "Casefile",
+        "icon": "eye",
+        "action": "toggle_hud"
+      }
+    ],
+    "script": "var ev = context.vars.evidence || \"\";\nvar lines = ev.split(\"\\n\").filter(function (l) { return l.trim().length > 0; });\ncontext.vars.leads = String(lines.length);\nif (lines.length >= 6) {\n  context.vars.case_phase = \"Final Reckoning\";\n  context.character.scenario += \"\\n[Mystery Pacing: Enough evidence is on the table for the central lie to fracture.]\";\n} else if (lines.length >= 3) {\n  context.vars.case_phase = \"Tightening Net\";\n}",
+    "hooks": {
+      "onTurnEnd": "if (context.event && context.event.payload && parseInt(context.event.payload.captured || \"0\", 10) > 0) {\n  if (context.audio) context.audio.cue(\"page\");\n}"
+    }
+  }
+}

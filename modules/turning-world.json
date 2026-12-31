@@ -1,0 +1,211 @@
+{
+  "id": "turning-world",
+  "name": "Turning World",
+  "version": "1.0.0",
+  "description": "Living world clock with Day, Time Phase, Weather, and Location controls plus LoreScript lighting, soundscape, and crowd atmosphere injection.",
+  "author": "Stable",
+  "source": "custom",
+  "kind": "status-hud",
+  "engine": {
+    "category": "world",
+    "tagline": "Day & weather clock · lighting cues · scene shifts",
+    "showcase": true,
+    "promptHint": "Only when time, weather, or location actually shifts, emit a compact tag like <time=Dusk>, <weather=Heavy Rain>, <loc=Harbor Pier>, or <day=+1>. Keep atmosphere woven naturally into action rather than pausing to announce it.",
+    "defaultVars": {
+      "day": "1",
+      "time_phase": "Morning",
+      "weather": "Clear",
+      "location": "Town Square",
+      "crowded": "true",
+      "indoors": "false",
+      "visited": "Town Square"
+    },
+    "themeTokens": {
+      "light": {
+        "--accent": "#435599",
+        "--accent-hover": "#354580"
+      },
+      "dark": {
+        "--accent": "#8aa0f0",
+        "--accent-hover": "#a2b4f5"
+      }
+    },
+    "tagRules": [
+      {
+        "id": "tw-day",
+        "tag": "day",
+        "mode": "delta_var",
+        "varKey": "day",
+        "op": "delta",
+        "min": 1,
+        "max": 9999,
+        "label": "Day",
+        "cardTone": "indigo",
+        "enabled": true
+      },
+      {
+        "id": "tw-time",
+        "tag": "time",
+        "mode": "capture_var",
+        "varKey": "time_phase",
+        "enabled": true
+      },
+      {
+        "id": "tw-weather",
+        "tag": "weather",
+        "mode": "capture_var",
+        "varKey": "weather",
+        "enabled": true
+      },
+      {
+        "id": "tw-loc",
+        "tag": "loc",
+        "mode": "card",
+        "alsoVarKey": "location",
+        "alsoOp": "set",
+        "label": "Location",
+        "cardTone": "indigo",
+        "enabled": true
+      }
+    ],
+    "promptRules": [
+      {
+        "id": "tw-env",
+        "label": "World Atmosphere",
+        "position": "post_history",
+        "content": "[World: Day {{var:day|1}} · {{var:time_phase|Morning}} · {{var:weather|Clear}} · Location: {{var:location|Town Square}}.{{if var:indoors}} Indoors.{{/if}}{{if var:crowded}} Busy surroundings with background movement.{{/if}}]",
+        "enabled": true
+      }
+    ],
+    "hudWidgets": [
+      {
+        "id": "tw-hud-day",
+        "label": "Day",
+        "slot": "top-meter",
+        "format": "counter",
+        "varKey": "day",
+        "min": 1,
+        "tone": "indigo",
+        "defaultValue": "1"
+      },
+      {
+        "id": "tw-hud-time",
+        "label": "Time",
+        "slot": "top-meter",
+        "format": "text",
+        "varKey": "time_phase",
+        "tone": "amber",
+        "defaultValue": "Morning"
+      },
+      {
+        "id": "tw-hud-weather",
+        "label": "Weather",
+        "slot": "top-meter",
+        "format": "text",
+        "varKey": "weather",
+        "tone": "accent",
+        "defaultValue": "Clear"
+      },
+      {
+        "id": "tw-hud-loc",
+        "label": "Location",
+        "slot": "top-meter",
+        "format": "text",
+        "varKey": "location",
+        "tone": "emerald",
+        "defaultValue": "Town Square"
+      },
+      {
+        "id": "tw-tab-time",
+        "label": "Time Phase",
+        "slot": "side-drawer",
+        "tab": "Scene",
+        "format": "select",
+        "varKey": "time_phase",
+        "options": [
+          "Dawn",
+          "Morning",
+          "Afternoon",
+          "Dusk",
+          "Night",
+          "Late Night"
+        ],
+        "defaultValue": "Morning"
+      },
+      {
+        "id": "tw-tab-weather",
+        "label": "Weather",
+        "slot": "side-drawer",
+        "tab": "Scene",
+        "format": "select",
+        "varKey": "weather",
+        "options": [
+          "Clear",
+          "Overcast",
+          "Light Rain",
+          "Storm",
+          "Fog",
+          "Snow",
+          "Windy"
+        ],
+        "defaultValue": "Clear"
+      },
+      {
+        "id": "tw-tab-crowd",
+        "label": "Crowded Area",
+        "slot": "side-drawer",
+        "tab": "Scene",
+        "format": "toggle",
+        "varKey": "crowded",
+        "defaultValue": "true"
+      },
+      {
+        "id": "tw-tab-indoor",
+        "label": "Indoors",
+        "slot": "side-drawer",
+        "tab": "Scene",
+        "format": "toggle",
+        "varKey": "indoors",
+        "defaultValue": "false"
+      },
+      {
+        "id": "tw-tab-vis",
+        "label": "Visited Places",
+        "slot": "side-drawer",
+        "tab": "World",
+        "format": "list",
+        "varKey": "visited",
+        "defaultValue": "Town Square"
+      },
+      {
+        "id": "tw-btn-day",
+        "label": "Next Day (+1)",
+        "slot": "side-drawer",
+        "tab": "World",
+        "format": "button",
+        "varKey": "day",
+        "action": "inc_var",
+        "actionValue": "1",
+        "tone": "indigo"
+      }
+    ],
+    "commands": [
+      {
+        "trigger": "*\\nextday",
+        "description": "Advance world clock by 1 day",
+        "action": "inc_var",
+        "varKey": "day",
+        "value": "1"
+      }
+    ],
+    "headerActions": [
+      {
+        "id": "tw-act-world",
+        "label": "World",
+        "icon": "compass",
+        "action": "toggle_hud"
+      }
+    ],
+    "script": "var phase = (context.vars.time_phase || \"Morning\").toLowerCase();\nvar weather = (context.vars.weather || \"Clear\").toLowerCase();\nvar indoors = context.vars.indoors === \"true\";\nif (phase === \"night\" || phase === \"late night\") {\n  context.character.scenario += indoors\n    ? \"\\n[Lighting: Low interior light; shadows stretch past the doorway and outside feels quiet.]\"\n    : \"\\n[Lighting: Dim night air, sparse pools of lamplight, sharper distant sounds.]\";\n} else if (phase === \"dusk\") {\n  context.character.scenario += \"\\n[Lighting: Amber dusk cooling toward twilight; people hurry to finish errands.]\";\n}\nif (weather.indexOf(\"rain\") !== -1 || weather.indexOf(\"storm\") !== -1) {\n  context.character.scenario += indoors\n    ? \"\\n[Weather: Rain taps steadily against glass and roof while air feels damp and muffled.]\"\n    : \"\\n[Weather: Slick surfaces, damp clothes, and steady rain reshape visibility and pacing.]\";\n} else if (weather.indexOf(\"fog\") !== -1) {\n  context.character.scenario += \"\\n[Weather: Fog shortens sightlines and softens footsteps.]\";\n}"
+  }
+}

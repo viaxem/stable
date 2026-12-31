@@ -1,0 +1,236 @@
+{
+  "id": "hearts-and-choices",
+  "name": "Hearts & Choices",
+  "version": "1.0.0",
+  "description": "Romance & visual-novel engine with drop-down Affinity/Trust/Tension meters, clickable dialogue choices, milestone banners, and mood-synced portraits.",
+  "author": "Stable",
+  "source": "custom",
+  "kind": "status-hud",
+  "engine": {
+    "category": "romance",
+    "tagline": "Affinity meters · clickable choices · mood portraits",
+    "showcase": true,
+    "promptHint": "Keep prose warm, natural, and character-driven. Only when feelings noticeably shift, emit compact tags like <affinity=+4>, <trust=+2>, <tension=-5>, <mood=warm>, or <bond=Shared a quiet truth>. At genuine turning points, offer 2–3 concise <choice>reply</choice> options at the very end.",
+    "defaultVars": {
+      "affinity": "35",
+      "trust": "40",
+      "tension": "25",
+      "char_mood": "guarded",
+      "relationship_tier": "Acquaintance",
+      "bond_milestones": "[ ] First honest laugh\n[ ] Shared a private fear\n[ ] Kept a hard promise\n[ ] Lowered their guard",
+      "promises": ""
+    },
+    "themeTokens": {
+      "light": {
+        "--accent": "#be4b68",
+        "--accent-hover": "#a33b56",
+        "--tr-card-bg": "rgba(190, 75, 104, 0.06)",
+        "--tr-card-border": "rgba(190, 75, 104, 0.28)",
+        "--tr-choice-bg": "rgba(190, 75, 104, 0.07)",
+        "--tr-choice-border": "rgba(190, 75, 104, 0.28)",
+        "--tr-choice-hover": "rgba(190, 75, 104, 0.14)"
+      },
+      "dark": {
+        "--accent": "#e57b96",
+        "--accent-hover": "#f094ab",
+        "--tr-card-bg": "rgba(229, 123, 150, 0.08)",
+        "--tr-card-border": "rgba(229, 123, 150, 0.28)",
+        "--tr-choice-bg": "rgba(229, 123, 150, 0.08)",
+        "--tr-choice-border": "rgba(229, 123, 150, 0.28)",
+        "--tr-choice-hover": "rgba(229, 123, 150, 0.16)"
+      }
+    },
+    "tagRules": [
+      {
+        "id": "hc-aff",
+        "tag": "affinity",
+        "mode": "delta_var",
+        "varKey": "affinity",
+        "op": "delta",
+        "min": 0,
+        "max": 100,
+        "label": "Affinity",
+        "cardTone": "accent",
+        "enabled": true
+      },
+      {
+        "id": "hc-trust",
+        "tag": "trust",
+        "mode": "delta_var",
+        "varKey": "trust",
+        "op": "delta",
+        "min": 0,
+        "max": 100,
+        "label": "Trust",
+        "cardTone": "emerald",
+        "enabled": true
+      },
+      {
+        "id": "hc-tension",
+        "tag": "tension",
+        "mode": "delta_var",
+        "varKey": "tension",
+        "op": "delta",
+        "min": 0,
+        "max": 100,
+        "label": "Tension",
+        "cardTone": "amber",
+        "enabled": true
+      },
+      {
+        "id": "hc-mood",
+        "tag": "mood",
+        "mode": "mood",
+        "varKey": "char_mood",
+        "enabled": true
+      },
+      {
+        "id": "hc-bond",
+        "tag": "bond",
+        "mode": "card",
+        "alsoVarKey": "promises",
+        "alsoOp": "list_diff",
+        "label": "Bond Moment",
+        "cardTone": "accent",
+        "enabled": true
+      },
+      {
+        "id": "hc-promise",
+        "tag": "promise",
+        "mode": "list_diff",
+        "varKey": "promises",
+        "op": "list_diff",
+        "enabled": true
+      },
+      {
+        "id": "hc-choice",
+        "tag": "choice",
+        "mode": "choice",
+        "choiceAction": "insert",
+        "enabled": true
+      }
+    ],
+    "promptRules": [
+      {
+        "id": "hc-state",
+        "label": "Emotional State",
+        "position": "after_char",
+        "content": "[Relationship: {{var:relationship_tier|Acquaintance}} · Affinity {{var:affinity|35}}/100 · Trust {{var:trust|40}}/100 · Tension {{var:tension|25}}/100 · Mood: {{var:char_mood|guarded}}.{{if var:promises}} Remembered moments: {{var:promises}}.{{/if}} Let emotion show subtly through body language and subtext.]",
+        "enabled": true
+      }
+    ],
+    "hudWidgets": [
+      {
+        "id": "hc-hud-aff",
+        "label": "Affinity",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "affinity",
+        "max": 100,
+        "tone": "accent",
+        "defaultValue": "35"
+      },
+      {
+        "id": "hc-hud-trust",
+        "label": "Trust",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "trust",
+        "max": 100,
+        "tone": "emerald",
+        "defaultValue": "40"
+      },
+      {
+        "id": "hc-hud-tension",
+        "label": "Tension",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "tension",
+        "max": 100,
+        "tone": "amber",
+        "defaultValue": "25"
+      },
+      {
+        "id": "hc-hud-mood",
+        "label": "Mood",
+        "slot": "top-meter",
+        "format": "text",
+        "varKey": "char_mood",
+        "tone": "accent",
+        "defaultValue": "guarded"
+      },
+      {
+        "id": "hc-tab-tier",
+        "label": "Relationship",
+        "slot": "side-drawer",
+        "tab": "Bond",
+        "format": "select",
+        "varKey": "relationship_tier",
+        "options": [
+          "Strangers",
+          "Acquaintance",
+          "Guarded Friends",
+          "Close",
+          "Devoted"
+        ],
+        "defaultValue": "Acquaintance"
+      },
+      {
+        "id": "hc-tab-milestones",
+        "label": "Milestones",
+        "slot": "side-drawer",
+        "tab": "Bond",
+        "format": "checklist",
+        "varKey": "bond_milestones",
+        "defaultValue": "[ ] First honest laugh\n[ ] Shared a private fear\n[ ] Kept a hard promise\n[ ] Lowered their guard"
+      },
+      {
+        "id": "hc-tab-promises",
+        "label": "Shared Moments",
+        "slot": "side-drawer",
+        "tab": "Memories",
+        "format": "list",
+        "varKey": "promises",
+        "defaultValue": ""
+      },
+      {
+        "id": "hc-btn-clear",
+        "label": "Ease Tension (-15)",
+        "slot": "side-drawer",
+        "tab": "Bond",
+        "format": "button",
+        "varKey": "tension",
+        "action": "inc_var",
+        "actionValue": "-15",
+        "tone": "emerald"
+      }
+    ],
+    "commands": [
+      {
+        "trigger": "*\\choices",
+        "description": "Ask for 3 concise branching reply choices",
+        "action": "insert",
+        "template": "(Offer 3 natural <choice>...</choice> directions at the end of this beat.)"
+      },
+      {
+        "trigger": "*\\clearair",
+        "description": "Lower scene tension by 15 points",
+        "action": "inc_var",
+        "varKey": "tension",
+        "value": "-15"
+      }
+    ],
+    "headerActions": [
+      {
+        "id": "hc-act-bond",
+        "label": "Bond",
+        "icon": "heart",
+        "action": "toggle_hud"
+      }
+    ],
+    "script": "var aff = parseInt(context.vars.affinity || \"35\", 10);\nvar trust = parseInt(context.vars.trust || \"40\", 10);\nvar tension = parseInt(context.vars.tension || \"25\", 10);\nif (isNaN(aff)) aff = 35;\nif (isNaN(trust)) trust = 40;\nif (isNaN(tension)) tension = 25;\nif (aff >= 80 && trust >= 75) {\n  context.vars.relationship_tier = \"Devoted\";\n  context.character.personality += \"\\n[Bond Cue: {{char}} speaks with unmistakable warmth and quiet devotion.]\";\n} else if (aff >= 60 && trust >= 55) {\n  context.vars.relationship_tier = \"Close\";\n  context.character.personality += \"\\n[Bond Cue: {{char}} drops formalities and reaches out instinctively.]\";\n} else if (trust < 25) {\n  context.character.personality += \"\\n[Bond Cue: {{char}} keeps emotional distance and weighs every word carefully.]\";\n}\nif (tension >= 70) {\n  context.character.scenario += \"\\n[Subtext: Emotional tension is taut; pauses and glances carry more weight than speeches.]\";\n}",
+    "hooks": {
+      "onTurnEnd": "if (context.event && context.event.payload && context.event.payload.captured) {\n  var cap = parseInt(context.event.payload.captured || \"0\", 10);\n  if (cap > 0 && context.audio) context.audio.cue(\"warm\");\n}"
+    }
+  }
+}

@@ -20,10 +20,11 @@ import {
   BUILTIN_STABLE_MODULES,
   DEFAULT_TACK_ROOM_SETTINGS,
   discoverServerModules,
+  exportExperiencePackJson,
   exportTackRoomModuleJson,
   getActiveDiceRollConfig,
   sanitizeTackRoomSettings,
-  validateTackRoomModuleJson,
+  validateModuleOrExperiencePack,
   type DiscoveredTackRoomModule,
   type TackRoomModuleManifest,
   type TackRoomModuleOrigin,
@@ -266,10 +267,28 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     onNotify(`Uninstalled module: ${item.name}`);
   };
 
+  const handleToggleThemeOptIn = (item: ResolvedModuleItem) => {
+    const curr = new Set(normalized.themeOptInIds ?? []);
+    if (curr.has(item.id)) curr.delete(item.id);
+    else curr.add(item.id);
+    commit({ ...normalized, themeOptInIds: Array.from(curr) });
+    onNotify(
+      curr.has(item.id)
+        ? `Applied theme tokens for ${item.name}`
+        : `Cleared theme tokens for ${item.name}`
+    );
+  };
+
   const handleExportModule = (item: ResolvedModuleItem) => {
     const payload = exportTackRoomModuleJson(item);
     deferredDownload(`${item.id}.json`, payload, 'application/json');
     onNotify(`Exported ${item.name} (${item.id}.json)`);
+  };
+
+  const handleExportPack = (item: ResolvedModuleItem) => {
+    const payload = exportExperiencePackJson(item);
+    deferredDownload(`${item.id}.pack.json`, payload, 'application/json');
+    onNotify(`Exported Experience Pack (${item.id}.pack.json)`);
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -283,15 +302,18 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as unknown;
-      const checked = validateTackRoomModuleJson(parsed, { forceSource: 'custom' });
+      const checked = validateModuleOrExperiencePack(parsed, { forceSource: 'custom' });
       if (!checked.ok) {
         setInlineNotice({ kind: 'error', text: checked.error });
         return;
       }
-      if (BUILTIN_STABLE_MODULES.some((b) => b.id === checked.module.id)) {
+      const matchedBuiltin = BUILTIN_STABLE_MODULES.find((b) => b.id === checked.module.id);
+      if (matchedBuiltin) {
         setInlineNotice({
-          kind: 'error',
-          text: `Module ID "${checked.module.id}" is reserved by a built-in Stable module.`,
+          kind: 'info',
+          text: matchedBuiltin.engine?.showcase
+            ? `"${matchedBuiltin.name}" is already built into Tack Room — install or enable it directly above.`
+            : `Module ID "${checked.module.id}" is reserved by a built-in Stable module.`,
         });
         return;
       }
@@ -303,11 +325,12 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
         installedIds: Array.from(new Set([...normalized.installedIds, mod.id])),
         enabledIds: Array.from(new Set([...normalized.enabledIds, mod.id])),
       });
+      const kindLabel = checked.isExperiencePack ? 'Experience Pack' : 'module';
       setInlineNotice({
         kind: 'info',
-        text: existed ? `Updated & enabled "${mod.name}".` : `Imported & installed "${mod.name}".`,
+        text: existed ? `Updated & enabled "${mod.name}".` : `Imported ${kindLabel} "${mod.name}".`,
       });
-      onNotify(`Imported module: ${mod.name}`);
+      onNotify(`Imported ${kindLabel}: ${mod.name}`);
     } catch {
       setInlineNotice({ kind: 'error', text: 'Could not parse module JSON file.' });
     }
@@ -906,6 +929,18 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                 <FolderOpen className="w-3 h-3" />
                 {renderOriginLabel(item)}
               </span>
+              {item.engine?.category && (
+                <>
+                  <span>·</span>
+                  <span className="capitalize">{item.engine.category}</span>
+                </>
+              )}
+              {item.engine?.tagline && (
+                <>
+                  <span>·</span>
+                  <span>{item.engine.tagline}</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -921,7 +956,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleInstallModule(item)}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Install
@@ -932,29 +967,43 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
 
         <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{item.description}</p>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]/70">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-subtle)]/70">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[11px] text-[var(--text-muted)]">
             {item.engine?.triggerTag && (
-              <span className="font-mono text-[10px] rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-secondary)]">
-                tag: &lt;{item.engine.triggerTag}&gt;
-              </span>
+              <span className="font-mono">&lt;{item.engine.triggerTag}&gt;</span>
+            )}
+            {item.engine?.hudWidgets && item.engine.hudWidgets.length > 0 && (
+              <span>{item.engine.hudWidgets.length} HUD widgets</span>
             )}
             {item.engine?.commands && item.engine.commands.length > 0 && (
-              <span className="font-mono text-[10px] rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-muted)]">
+              <span>
                 {item.engine.commands.length} command{item.engine.commands.length === 1 ? '' : 's'}
               </span>
             )}
-            {item.engine?.promptHint && (
-              <span className="text-[10px] rounded bg-[var(--bg-surface-2)] border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-muted)]">
-                prompt cue
-              </span>
+            {item.engine?.themeTokens && (
+              <span>Theme tokens</span>
             )}
             {!item.installed && (
-              <span className="text-[10px] font-medium text-[var(--accent)]">Not installed</span>
+              <span className="font-medium text-[var(--accent)]">Ready to install</span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {item.engine?.themeTokens && item.installed && (
+              <button
+                type="button"
+                data-testid={`theme-opt-in-${item.id}`}
+                aria-pressed={(normalized.themeOptInIds ?? []).includes(item.id)}
+                onClick={() => handleToggleThemeOptIn(item)}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  (normalized.themeOptInIds ?? []).includes(item.id)
+                    ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {(normalized.themeOptInIds ?? []).includes(item.id) ? 'Theme On' : 'Apply Theme'}
+              </button>
+            )}
             {item.source === 'custom' && (
               <button
                 type="button"
@@ -962,7 +1011,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                   setStudioTarget(item);
                   setStudioOpen(true);
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 <Edit3 className="w-3 h-3" />
                 Studio
@@ -973,7 +1022,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
                 type="button"
                 data-testid="configure-dice-roll-btn"
                 onClick={() => setDiceConfigOpen((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                   diceConfigOpen
                     ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
                     : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
@@ -985,8 +1034,17 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
             )}
             <button
               type="button"
+              onClick={() => handleExportPack(item)}
+              title="Export Experience Pack (.pack.json)"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+            >
+              <Package className="w-3 h-3" />
+              Pack
+            </button>
+            <button
+              type="button"
               onClick={() => handleExportModule(item)}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
             >
               <Download className="w-3 h-3" />
               Export
@@ -995,7 +1053,7 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleUninstallModule(item)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--danger)]/50 hover:text-[var(--danger)] transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-[var(--danger)]/50 hover:text-[var(--danger)] transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 {item.origin === 'imported' ? 'Remove' : 'Uninstall'}

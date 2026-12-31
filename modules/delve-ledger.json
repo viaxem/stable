@@ -1,0 +1,270 @@
+{
+  "id": "delve-ledger",
+  "name": "Delve Ledger",
+  "version": "1.0.0",
+  "description": "Tabletop RPG toolkit with HP/Stamina/Gold/Guard drop-down meters, interactive gear & condition drawer, delta inventory tags, and inline d20 skill checks.",
+  "author": "Stable",
+  "source": "custom",
+  "kind": "status-hud",
+  "engine": {
+    "category": "rpg",
+    "tagline": "HP & gear drawer · delta loot · inline d20 checks",
+    "showcase": true,
+    "promptHint": "Keep encounters brisk and tactical. When stats or gear change, emit compact delta tags like <hp=-8>, <stamina=-5>, <gold=+25>, <inv=+Brass Key/-Torch>, <condition=+Fatigued>, or <loot=Iron Signet>. For genuinely risky actions, emit a single <check skill=\"Stealth\" dc=\"14\" label=\"Slip past the watchman\"> and pause for the roll.",
+    "defaultVars": {
+      "hp": "100",
+      "hp_max": "100",
+      "stamina": "60",
+      "stamina_max": "60",
+      "gold": "45",
+      "guard": "12",
+      "stance": "Balanced",
+      "torch_lit": "true",
+      "shield_raised": "false",
+      "inventory": "Traveler Pack, Waterskin, Flint & Steel, Short Blade",
+      "conditions": ""
+    },
+    "themeTokens": {
+      "light": {
+        "--accent": "#9a6b24",
+        "--accent-hover": "#7e5519",
+        "--tr-card-bg": "rgba(154, 107, 36, 0.06)",
+        "--tr-card-border": "rgba(154, 107, 36, 0.28)"
+      },
+      "dark": {
+        "--accent": "#d9a44b",
+        "--accent-hover": "#e5b768",
+        "--tr-card-bg": "rgba(217, 164, 75, 0.08)",
+        "--tr-card-border": "rgba(217, 164, 75, 0.28)"
+      }
+    },
+    "tagRules": [
+      {
+        "id": "dl-hp",
+        "tag": "hp",
+        "mode": "delta_var",
+        "varKey": "hp",
+        "op": "delta",
+        "min": 0,
+        "max": 999,
+        "label": "HP",
+        "cardTone": "danger",
+        "enabled": true
+      },
+      {
+        "id": "dl-st",
+        "tag": "stamina",
+        "mode": "delta_var",
+        "varKey": "stamina",
+        "op": "delta",
+        "min": 0,
+        "max": 999,
+        "label": "Stamina",
+        "cardTone": "indigo",
+        "enabled": true
+      },
+      {
+        "id": "dl-gp",
+        "tag": "gold",
+        "mode": "delta_var",
+        "varKey": "gold",
+        "op": "delta",
+        "min": 0,
+        "max": 999999,
+        "label": "Gold",
+        "cardTone": "amber",
+        "enabled": true
+      },
+      {
+        "id": "dl-guard",
+        "tag": "guard",
+        "mode": "delta_var",
+        "varKey": "guard",
+        "op": "delta",
+        "min": 0,
+        "max": 40,
+        "label": "Guard",
+        "cardTone": "accent",
+        "enabled": true
+      },
+      {
+        "id": "dl-inv",
+        "tag": "inv",
+        "mode": "list_diff",
+        "varKey": "inventory",
+        "op": "list_diff",
+        "enabled": true
+      },
+      {
+        "id": "dl-cond",
+        "tag": "condition",
+        "mode": "list_diff",
+        "varKey": "conditions",
+        "op": "list_diff",
+        "enabled": true
+      },
+      {
+        "id": "dl-loot",
+        "tag": "loot",
+        "mode": "card",
+        "alsoVarKey": "inventory",
+        "alsoOp": "list_diff",
+        "label": "Loot Acquired",
+        "cardTone": "amber",
+        "enabled": true
+      },
+      {
+        "id": "dl-check",
+        "tag": "check",
+        "mode": "skill_check",
+        "cardTone": "indigo",
+        "enabled": true
+      }
+    ],
+    "promptRules": [
+      {
+        "id": "dl-state",
+        "label": "Party Vitals",
+        "position": "after_char",
+        "content": "[Ledger: HP {{var:hp|100}}/{{var:hp_max|100}} · Stamina {{var:stamina|60}}/{{var:stamina_max|60}} · Gold {{var:gold|45}}g · Guard {{var:guard|12}} · Stance: {{var:stance|Balanced}}{{if var:torch_lit}} · Torch lit{{/if}}{{if var:shield_raised}} · Shield raised{{/if}}{{if var:conditions}} · Conditions: {{var:conditions}}{{/if}}.]",
+        "enabled": true
+      }
+    ],
+    "hudWidgets": [
+      {
+        "id": "dl-hud-hp",
+        "label": "HP",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "hp",
+        "maxVarKey": "hp_max",
+        "max": 100,
+        "tone": "emerald",
+        "defaultValue": "100"
+      },
+      {
+        "id": "dl-hud-st",
+        "label": "Stamina",
+        "slot": "top-meter",
+        "format": "bar",
+        "varKey": "stamina",
+        "maxVarKey": "stamina_max",
+        "max": 60,
+        "tone": "indigo",
+        "defaultValue": "60"
+      },
+      {
+        "id": "dl-hud-gp",
+        "label": "Gold",
+        "slot": "top-meter",
+        "format": "counter",
+        "varKey": "gold",
+        "unit": "g",
+        "tone": "amber",
+        "defaultValue": "45"
+      },
+      {
+        "id": "dl-hud-ac",
+        "label": "Guard",
+        "slot": "top-meter",
+        "format": "counter",
+        "varKey": "guard",
+        "tone": "accent",
+        "defaultValue": "12"
+      },
+      {
+        "id": "dl-tab-inv",
+        "label": "Inventory",
+        "slot": "side-drawer",
+        "tab": "Gear",
+        "format": "list",
+        "varKey": "inventory",
+        "defaultValue": "Traveler Pack, Waterskin, Flint & Steel, Short Blade"
+      },
+      {
+        "id": "dl-tab-torch",
+        "label": "Torch Lit",
+        "slot": "side-drawer",
+        "tab": "Gear",
+        "format": "toggle",
+        "varKey": "torch_lit",
+        "defaultValue": "true"
+      },
+      {
+        "id": "dl-tab-shield",
+        "label": "Shield Raised",
+        "slot": "side-drawer",
+        "tab": "Gear",
+        "format": "toggle",
+        "varKey": "shield_raised",
+        "defaultValue": "false"
+      },
+      {
+        "id": "dl-tab-stance",
+        "label": "Stance",
+        "slot": "side-drawer",
+        "tab": "Status",
+        "format": "select",
+        "varKey": "stance",
+        "options": [
+          "Balanced",
+          "Defensive",
+          "Pressing",
+          "Stealth"
+        ],
+        "defaultValue": "Balanced"
+      },
+      {
+        "id": "dl-tab-cond",
+        "label": "Conditions",
+        "slot": "side-drawer",
+        "tab": "Status",
+        "format": "list",
+        "varKey": "conditions",
+        "defaultValue": ""
+      },
+      {
+        "id": "dl-btn-rest",
+        "label": "Short Rest (+20 HP)",
+        "slot": "side-drawer",
+        "tab": "Status",
+        "format": "button",
+        "varKey": "hp",
+        "action": "inc_var",
+        "actionValue": "20",
+        "tone": "emerald"
+      }
+    ],
+    "commands": [
+      {
+        "trigger": "*\\rest",
+        "description": "Restore 20 HP during a brief rest",
+        "action": "inc_var",
+        "varKey": "hp",
+        "value": "20"
+      },
+      {
+        "trigger": "*\\heal",
+        "description": "Restore 15 HP",
+        "action": "inc_var",
+        "varKey": "hp",
+        "value": "15"
+      },
+      {
+        "trigger": "*\\check",
+        "description": "Prompt a d20 skill check on the current beat",
+        "action": "insert",
+        "template": "(Resolve this risky action with a <check skill=\"Check\" dc=\"12\">.)"
+      }
+    ],
+    "headerActions": [
+      {
+        "id": "dl-act-hud",
+        "label": "Ledger",
+        "icon": "shield",
+        "action": "toggle_hud"
+      }
+    ],
+    "script": "var maxHp = parseInt(context.vars.hp_max || \"100\", 10);\nvar hp = parseInt(context.vars.hp || String(maxHp), 10);\nif (isNaN(maxHp) || maxHp < 1) maxHp = 100;\nif (isNaN(hp)) hp = maxHp;\nif (hp > maxHp) hp = maxHp;\nif (hp < 0) hp = 0;\ncontext.vars.hp = String(hp);\nif (hp <= 25) {\n  context.character.scenario += \"\\n[Wounded: The protagonist is badly hurt; exertion carries visible risk.]\";\n}\nif (context.vars.shield_raised === \"true\") {\n  context.character.scenario += \"\\n[Tactical: Guard is raised defensively.]\";\n}"
+  }
+}

@@ -23,6 +23,8 @@ import {
   stopAllSpeech,
 } from '../services/audioService';
 import { AvatarPortrait } from './AvatarPortrait';
+import { BUILTIN_STABLE_MODULES } from '../core/tackRoom';
+import { sanitizeCharacterTackRoomPin } from '../core/tackRoomVars';
 import { SegmentedToggle } from './SegmentedToggle';
 import {
   ImageLightboxModal,
@@ -1244,6 +1246,113 @@ export const CharacterEditorModal: React.FC<CharacterEditorModalProps> = ({
                       </div>
                     </div>
                   )}
+
+                    <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-semibold text-[var(--text-primary)]">
+                            Pinned Tack Room Modules
+                          </h4>
+                          <p className="text-[11px] text-[var(--text-muted)]">
+                            Auto-mount modules and optional theme tokens whenever you chat with this character.
+                          </p>
+                        </div>
+                        {draft.tackRoomPin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraft((prev) => ({ ...prev, tackRoomPin: undefined }))
+                            }
+                            className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {BUILTIN_STABLE_MODULES.map((mod) => {
+                          const pinned = Boolean(draft.tackRoomPin?.moduleIds?.includes(mod.id));
+                          const themeOn = Boolean(
+                            draft.tackRoomPin?.themeOptInIds?.includes(mod.id)
+                          );
+                          const updatePin = (
+                            nextModIds: string[],
+                            nextThemeIds: string[]
+                          ) => {
+                            const cleaned = sanitizeCharacterTackRoomPin({
+                              ...draft.tackRoomPin,
+                              moduleIds: nextModIds,
+                              themeOptInIds: nextThemeIds,
+                            });
+                            setDraft((prev) => ({ ...prev, tackRoomPin: cleaned }));
+                          };
+                          return (
+                            <div
+                              key={mod.id}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-2"
+                            >
+                              <button
+                                type="button"
+                                aria-pressed={pinned}
+                                onClick={() => {
+                                  const curr = new Set(draft.tackRoomPin?.moduleIds ?? []);
+                                  const currTheme = new Set(
+                                    draft.tackRoomPin?.themeOptInIds ?? []
+                                  );
+                                  if (curr.has(mod.id)) {
+                                    curr.delete(mod.id);
+                                    currTheme.delete(mod.id);
+                                  } else {
+                                    curr.add(mod.id);
+                                  }
+                                  updatePin(Array.from(curr), Array.from(currTheme));
+                                }}
+                                className="min-w-0 flex-1 text-left cursor-pointer"
+                              >
+                                <div
+                                  className={`text-xs font-medium truncate ${
+                                    pinned ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  {pinned ? 'Pinned · ' : ''}
+                                  {mod.name}
+                                </div>
+                                {mod.engine?.category && (
+                                  <div className="text-[10px] text-[var(--text-muted)] capitalize truncate">
+                                    {mod.engine.category}
+                                  </div>
+                                )}
+                              </button>
+                              {pinned && mod.engine?.themeTokens && (
+                                <button
+                                  type="button"
+                                  aria-pressed={themeOn}
+                                  onClick={() => {
+                                    const currTheme = new Set(
+                                      draft.tackRoomPin?.themeOptInIds ?? []
+                                    );
+                                    if (currTheme.has(mod.id)) currTheme.delete(mod.id);
+                                    else currTheme.add(mod.id);
+                                    updatePin(
+                                      draft.tackRoomPin?.moduleIds ?? [mod.id],
+                                      Array.from(currTheme)
+                                    );
+                                  }}
+                                  className={`px-2 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap cursor-pointer ${
+                                    themeOn
+                                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
+                                      : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                                  }`}
+                                >
+                                  {themeOn ? 'Theme On' : 'Theme'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                 </section>
               </div>
             )}

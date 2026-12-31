@@ -180,6 +180,8 @@ export interface CharacterCard {
   ttsRate?: number;
   /** Automatically speak new assistant replies for this character */
   autoSpeak?: boolean;
+  /** Optional pinned Tack Room modules and theme/layout overrides for this character */
+  tackRoomPin?: import('../core/tackRoomVars').CharacterTackRoomPin;
   character_book: CharacterBook;
   extensions: Record<string, unknown>;
   updatedAt: number;

@@ -108,10 +108,13 @@ import {
 } from '../core/tackRoom';
 import {
   compileTackRoomRuntime,
+  resolveActiveThemeTokens,
+  resolveCharacterMoodAvatar,
+  resolveEffectiveTackRoomSettings,
   type CompiledTackRoomCommand,
   type CompiledTackRoomHeaderAction,
 } from '../core/tackRoomRuntime';
-import type { PendingDiceRoll } from '../core/diceEngine';
+import { formatDiceRollOutcomeText, type PendingDiceRoll } from '../core/diceEngine';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
 import { resolveAssetToDataUrl, storeBlobAsAsset } from '../services/assetStore';
@@ -475,9 +478,42 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const headerSkewerRef = useRef<HTMLDivElement>(null);
   const [hudTopOpen, setHudTopOpen] = useState(false);
   const [hudSideOpen, setHudSideOpen] = useState(false);
+  const [hudSideTab, setHudSideTab] = useState<string>('');
+  const effectiveTackRoom = useMemo(
+    () => resolveEffectiveTackRoomSettings(settings.tackRoom, character.tackRoomPin),
+    [settings.tackRoom, character.tackRoomPin]
+  );
   const tackRoomRuntime = useMemo(
-    () => compileTackRoomRuntime(settings.tackRoom),
-    [settings.tackRoom]
+    () => compileTackRoomRuntime(effectiveTackRoom),
+    [effectiveTackRoom]
+  );
+  const isDarkSurface = useMemo(() => {
+    if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+      return true;
+    }
+    return Boolean(settings.theme && /dark|obsidian|midnight|noir|void/i.test(settings.theme));
+  }, [settings.theme]);
+  const scopedThemeStyle = useMemo(() => {
+    const tokens = resolveActiveThemeTokens(tackRoomRuntime, isDarkSurface);
+    return tokens ? (tokens as React.CSSProperties) : undefined;
+  }, [tackRoomRuntime, isDarkSurface]);
+  const tackRoomCallbacks = useMemo(
+    () => ({
+      onInsertChoice: (text: string) => {
+        composerHandleRef.current?.setText((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
+      },
+      onSendChoice: (text: string) => {
+        onSendMessage(text);
+      },
+      onDiceCheckResult: (rec: import('../core/diceEngine').DiceRollRecord, label: string, dc?: number) => {
+        const summary = formatDiceRollOutcomeText(rec);
+        const passed = dc !== undefined ? (rec.total >= dc ? ' (Success)' : ' (Failure)') : '';
+        const note = `[${label}: ${summary}${passed}]`;
+        composerHandleRef.current?.setText((prev) => (prev.trim() ? `${prev.trim()} ${note}` : note));
+        onNotify?.(`${label}: ${summary}${passed}`);
+      },
+    }),
+    [onSendMessage, onNotify]
   );
   const handleUpdateChatVar = useCallback(
     (varKey: string, value: string) => {
@@ -1932,7 +1968,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   return (
     <div className="stable-view stable-view-chat flex-1 min-h-0 min-w-0 flex flex-col relative overflow-x-hidden">
       {/* Main Chat Box */}
-      <main className="stable-chat-main flex-1 min-h-0 min-w-0 flex flex-col bg-[var(--bg-app)] relative overflow-x-hidden">
+      <main
+        className="stable-chat-main flex-1 min-h-0 min-w-0 flex flex-col bg-[var(--bg-app)] relative overflow-x-hidden"
+        style={scopedThemeStyle}
+      >
         {oocMode && (
           <div
             aria-hidden="true"
@@ -2602,9 +2641,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               chatVariables={thread.chatVariables}
               topOpen={hudTopOpen}
               sideOpen={hudSideOpen}
+              activeSideTab={hudSideTab || undefined}
+              onSelectSideTab={setHudSideTab}
               onToggleTop={() => setHudTopOpen((v) => !v)}
               onToggleSide={() => setHudSideOpen((v) => !v)}
               onUpdateVar={handleUpdateChatVar}
+              onTriggerWidgetAction={(widget, action, value) => {
+                if (action === 'send' && value) {
+                  onSendMessage(value);
+                } else if (action === 'insert' && value) {
+                  composerHandleRef.current?.setText((prev) => (prev.trim() ? `${prev.trim()} ${value}` : value));
+                } else if (action === 'run_script') {
+                  onRunTackRoomScript?.(widget.moduleId, thread.id);
+                }
+              }}
             />
           </Suspense>
         )}
@@ -2731,7 +2781,14 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     isEditing={isEditing}
                     editingDraft={isEditing ? editingDraft : ''}
                     characterName={speakerCard?.name ?? character.name}
-                    characterAvatar={speakerCard?.avatar ?? character.avatar}
+                    characterAvatar={
+                      resolveCharacterMoodAvatar(
+                        speakerCard ?? character,
+                        thread.chatVariables?.char_mood
+                      ) ??
+                      speakerCard?.avatar ??
+                      character.avatar
+                    }
                     personaName={persona.name}
                     personaAvatar={persona.avatar || ''}
                     macroCtx={macroCtx}
@@ -2765,6 +2822,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     onToggleSpeak={handleToggleSpeak}
                     onRegenerateLast={onRegenerateLast}
                     onZoomImage={handleZoomImage}
+                    tackRoomCallbacks={tackRoomRuntime.active ? tackRoomCallbacks : undefined}
                   />
                 );
               };

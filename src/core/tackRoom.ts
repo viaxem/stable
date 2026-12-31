@@ -13,11 +13,32 @@ import {
   sanitizeDiceRollConfig,
   type DiceRollConfig,
 } from './diceEngine';
+import {
+  EXPERIENCE_PACK_FORMAT,
+  EXPERIENCE_PACK_VERSION,
+  isExperiencePackJson,
+  isValidVarKey,
+  sanitizeScopedThemeTokens,
+  type CharacterTackRoomPin,
+  type ScopedThemeTokens,
+} from './tackRoomVars';
+import { BUILTIN_SHOWCASE_MODULES } from './tackRoomShowcase';
+
+export type { CharacterTackRoomPin, ScopedThemeTokens };
+export { BUILTIN_SHOWCASE_MODULES };
 
 export type TackRoomModuleSource = 'stable' | 'custom';
 export type TackRoomViewLayout = 'default' | 'compact';
 export type TackRoomModuleKind = 'dice-roll' | 'status-hud' | 'declarative';
 export type TackRoomModuleOrigin = 'builtin' | 'folder' | 'imported';
+export type TackRoomModuleCategory =
+  | 'romance'
+  | 'rpg'
+  | 'mystery'
+  | 'world'
+  | 'scifi'
+  | 'craft'
+  | 'utility';
 
 export type TackRoomPromptPosition =
   | 'system'
@@ -29,8 +50,28 @@ export type TackRoomPromptPosition =
 export type TackRoomRegexPlacement = 'user_input' | 'ai_output' | 'display' | 'prompt';
 
 export type TackRoomHudSlot = 'top-meter' | 'side-drawer';
-export type TackRoomHudFormat = 'bar' | 'counter' | 'list' | 'text';
+export type TackRoomHudFormat =
+  | 'bar'
+  | 'counter'
+  | 'list'
+  | 'text'
+  | 'checklist'
+  | 'toggle'
+  | 'select'
+  | 'button';
 export type TackRoomHudTone = 'accent' | 'emerald' | 'amber' | 'danger' | 'indigo';
+
+export type TackRoomTagMode =
+  | 'strip'
+  | 'capture_var'
+  | 'callout'
+  | 'delta_var'
+  | 'list_diff'
+  | 'checklist_add'
+  | 'choice'
+  | 'skill_check'
+  | 'card'
+  | 'mood';
 
 export interface TackRoomPromptRule {
   id: string;
@@ -56,10 +97,26 @@ export interface TackRoomTagRule {
   id: string;
   /** XML-like tag name, e.g. `hp` matching `<hp=85>` or `<hp>85</hp>` */
   tag: string;
-  mode: 'strip' | 'capture_var' | 'callout';
-  /** Variable key updated when `mode === 'capture_var'`. */
+  mode: TackRoomTagMode;
+  /** Variable key updated for capture/delta/list/checklist/mood rules. */
   varKey?: string;
-  /** Display template for `mode === 'callout'`, supports `{{value}}` and `{{tag}}`. */
+  /** Optional secondary variable mutation triggered alongside a `card` rule. */
+  alsoVarKey?: string;
+  /** Operation used for `alsoVarKey` (defaults to `set`). */
+  alsoOp?: 'set' | 'delta' | 'list_diff' | 'checklist';
+  /** Explicit mutation operation hint. */
+  op?: 'set' | 'delta' | 'list_diff' | 'checklist';
+  /** Optional lower clamp for `delta_var`. */
+  min?: number;
+  /** Optional upper clamp for `delta_var`. */
+  max?: number;
+  /** Human label used on delta pills or card headers. */
+  label?: string;
+  /** Accent tone used by interactive cards/checks/delta strips. */
+  cardTone?: TackRoomHudTone;
+  /** Click behavior for `<choice>` blocks (`insert` into composer vs direct `send`). */
+  choiceAction?: 'insert' | 'send';
+  /** Display template for `mode === 'callout'`, supports `{{value}}`, `{{tag}}`, and `{{var:...}}`. */
   template?: string;
   enabled?: boolean;
 }
@@ -116,20 +173,48 @@ export interface TackRoomHudWidget {
   id: string;
   label: string;
   slot: TackRoomHudSlot;
+  /** Optional tab name grouping `side-drawer` widgets cleanly. */
+  tab?: string;
   format: TackRoomHudFormat;
   varKey: string;
   maxVarKey?: string;
+  min?: number;
   max?: number;
   unit?: string;
   tone?: TackRoomHudTone;
   defaultValue?: string;
+  /** Allowed option values when `format === 'select'`. */
+  options?: string[];
+  /** Action triggered when `format === 'button'`. */
+  action?: TackRoomCommandAction;
+  /** Action argument/delta/text when `format === 'button'`. */
+  actionValue?: string;
+  /** Optional short helper note below the widget. */
+  hint?: string;
+}
+
+export interface TackRoomLifecycleHooks {
+  onUserSend?: string;
+  onTagCaptured?: string;
+  onTurnEnd?: string;
+  onCommand?: string;
 }
 
 export interface TackRoomModuleEngine {
+  /** Optional category badge for Tack Room shelf grouping. */
+  category?: TackRoomModuleCategory;
+  /** Short one-line summary shown on showcase cards. */
+  tagline?: string;
+  /** Marks a first-party module featured in the Showcase shelf. */
+  showcase?: boolean;
   /** Optional compact prompt instruction injected when the module is enabled. */
   promptHint?: string;
   /** Optional XML-like tag name (e.g. "roll_dice") the engine listens for. */
   triggerTag?: string;
+  /** Optional default variable values applied softly when missing on a thread. */
+  defaultVars?: Record<string, string>;
+  /** Opt-in scoped CSS custom property overrides (light/dark) for this module. */
+  themeTokens?: ScopedThemeTokens;
   /** Structured prompt injection rules. */
   promptRules?: TackRoomPromptRule[];
   /** Scoped safe regex replacement rules. */
@@ -142,8 +227,10 @@ export interface TackRoomModuleEngine {
   headerActions?: TackRoomHeaderAction[];
   /** Declarative Status HUD meters & side-drawer inventory/note widgets. */
   hudWidgets?: TackRoomHudWidget[];
-  /** Optional sandboxed, zero-eval LoreScript source code. */
+  /** Optional sandboxed, zero-eval LoreScript source code (runs onPrompt). */
   script?: string;
+  /** Optional lifecycle hook scripts executed on user send, tag capture, turn end, or command. */
+  hooks?: TackRoomLifecycleHooks;
   /** Optional JSON-safe module configuration defaults. */
   config?: Record<string, string | number | boolean>;
 }
@@ -173,6 +260,8 @@ export interface TackRoomSettings {
   installedIds: string[];
   /** IDs of installed modules currently toggled ON. */
   enabledIds: string[];
+  /** Module IDs whose opt-in scoped theme tokens the user allowed to apply. */
+  themeOptInIds?: string[];
   /** User-imported or folder-installed custom module snapshots. */
   customModules: TackRoomModuleManifest[];
   /** Hyper-customizable settings for the built-in Dice Roll module. */
@@ -202,12 +291,14 @@ export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
   viewLayout: 'default',
   installedIds: ['dice-roll'],
   enabledIds: [],
+  themeOptInIds: [],
   customModules: [],
   diceRoll: { ...DEFAULT_DICE_ROLL_CONFIG },
 };
 
 /**
- * First-party Stable modules shipped directly with the app.
+ * First-party Stable modules shipped directly with the app (Dice Roll + 6 Showcase modules).
+ * Showcase modules stay uninstalled/disabled by default so idle cost stays zero.
  */
 export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
   {
@@ -220,6 +311,8 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
     source: 'stable',
     kind: 'dice-roll',
     engine: {
+      category: 'rpg',
+      tagline: 'Model-triggered dice checks · formulas · DC targets',
       triggerTag: 'roll_dice',
       promptHint:
         'When an action has a risky or uncertain outcome, emit <roll_dice=20> (or <roll_dice=2d6+2 dc=10 label="Check">) and stop immediately so the user can roll.',
@@ -230,6 +323,7 @@ export const BUILTIN_STABLE_MODULES: readonly TackRoomModuleManifest[] = [
       },
     },
   },
+  ...BUILTIN_SHOWCASE_MODULES,
 ];
 
 export const TACK_ROOM_STARTER_TEMPLATES: readonly TackRoomModuleManifest[] = [
@@ -465,17 +559,83 @@ const VALID_HUD_TONES = new Set<TackRoomHudTone>([
   'indigo',
 ]);
 
+const VALID_CATEGORIES = new Set<TackRoomModuleCategory>([
+  'romance',
+  'rpg',
+  'mystery',
+  'world',
+  'scifi',
+  'craft',
+  'utility',
+]);
+
+const VALID_TAG_MODES = new Set<TackRoomTagMode>([
+  'strip',
+  'capture_var',
+  'callout',
+  'delta_var',
+  'list_diff',
+  'checklist_add',
+  'choice',
+  'skill_check',
+  'card',
+  'mood',
+]);
+
+const VALID_HUD_FORMATS = new Set<TackRoomHudFormat>([
+  'bar',
+  'counter',
+  'list',
+  'text',
+  'checklist',
+  'toggle',
+  'select',
+  'button',
+]);
+
+const VALID_VAR_OPS = new Set<'set' | 'delta' | 'list_diff' | 'checklist'>([
+  'set',
+  'delta',
+  'list_diff',
+  'checklist',
+]);
+
 function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = stripPrototypeKeys(raw) as Record<string, unknown>;
   const out: TackRoomModuleEngine = {};
 
+  if (typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category as TackRoomModuleCategory)) {
+    out.category = obj.category as TackRoomModuleCategory;
+  }
+  if (typeof obj.tagline === 'string' && obj.tagline.trim()) {
+    out.tagline = obj.tagline.trim().slice(0, 120);
+  }
+  if (obj.showcase === true) {
+    out.showcase = true;
+  }
   if (typeof obj.promptHint === 'string' && obj.promptHint.trim()) {
     out.promptHint = obj.promptHint.trim().slice(0, MAX_PROMPT_HINT_CHARS);
   }
   if (typeof obj.triggerTag === 'string' && TACK_ROOM_TRIGGER_TAG_RE.test(obj.triggerTag.trim())) {
     out.triggerTag = obj.triggerTag.trim();
   }
+  if (obj.defaultVars && typeof obj.defaultVars === 'object' && !Array.isArray(obj.defaultVars)) {
+    const dv: Record<string, string> = {};
+    let dvCount = 0;
+    for (const [k, v] of Object.entries(stripPrototypeKeys(obj.defaultVars) as Record<string, unknown>)) {
+      if (dvCount >= 32) break;
+      const cleanKey = k.trim();
+      if (!isValidVarKey(cleanKey)) continue;
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        dv[cleanKey] = String(v).slice(0, 1000);
+        dvCount++;
+      }
+    }
+    if (dvCount > 0) out.defaultVars = dv;
+  }
+  const themeTokens = sanitizeScopedThemeTokens(obj.themeTokens);
+  if (themeTokens) out.themeTokens = themeTokens;
   if (Array.isArray(obj.promptRules)) {
     const rules: TackRoomPromptRule[] = [];
     for (let i = 0; i < obj.promptRules.length && rules.length < MAX_PROMPT_RULES; i++) {
@@ -551,16 +711,47 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const rec = stripPrototypeKeys(item) as Record<string, unknown>;
       const tag = sanitizeString(rec.tag, 32);
       if (!TACK_ROOM_TRIGGER_TAG_RE.test(tag)) continue;
-      const mode: TackRoomTagRule['mode'] =
-        rec.mode === 'capture_var' || rec.mode === 'callout' ? rec.mode : 'strip';
+      const modeRaw = typeof rec.mode === 'string' ? rec.mode : 'strip';
+      const mode: TackRoomTagMode = VALID_TAG_MODES.has(modeRaw as TackRoomTagMode)
+        ? (modeRaw as TackRoomTagMode)
+        : 'strip';
       const rawVarKey = sanitizeString(rec.varKey, 48);
-      const varKey = VAR_KEY_RE.test(rawVarKey) ? rawVarKey : undefined;
-      const template = sanitizeString(rec.template, 160);
+      const varKey = VAR_KEY_RE.test(rawVarKey) && isValidVarKey(rawVarKey) ? rawVarKey : undefined;
+      const rawAlsoKey = sanitizeString(rec.alsoVarKey, 48);
+      const alsoVarKey =
+        VAR_KEY_RE.test(rawAlsoKey) && isValidVarKey(rawAlsoKey) ? rawAlsoKey : undefined;
+      const alsoOp =
+        typeof rec.alsoOp === 'string' && VALID_VAR_OPS.has(rec.alsoOp as 'set' | 'delta' | 'list_diff' | 'checklist')
+          ? (rec.alsoOp as 'set' | 'delta' | 'list_diff' | 'checklist')
+          : undefined;
+      const op =
+        typeof rec.op === 'string' && VALID_VAR_OPS.has(rec.op as 'set' | 'delta' | 'list_diff' | 'checklist')
+          ? (rec.op as 'set' | 'delta' | 'list_diff' | 'checklist')
+          : undefined;
+      const min =
+        typeof rec.min === 'number' && Number.isFinite(rec.min) ? Math.max(-1_000_000, Math.min(1_000_000, rec.min)) : undefined;
+      const max =
+        typeof rec.max === 'number' && Number.isFinite(rec.max) ? Math.max(-1_000_000, Math.min(10_000_000, rec.max)) : undefined;
+      const label = sanitizeString(rec.label, 40);
+      const cardTone =
+        typeof rec.cardTone === 'string' && VALID_HUD_TONES.has(rec.cardTone as TackRoomHudTone)
+          ? (rec.cardTone as TackRoomHudTone)
+          : undefined;
+      const choiceAction = rec.choiceAction === 'send' || rec.choiceAction === 'insert' ? rec.choiceAction : undefined;
+      const template = sanitizeString(rec.template, 200);
       rules.push({
         id: sanitizeId(rec.id, `tag-${i}`),
         tag,
         mode,
         ...(varKey ? { varKey } : {}),
+        ...(alsoVarKey ? { alsoVarKey } : {}),
+        ...(alsoOp ? { alsoOp } : {}),
+        ...(op ? { op } : {}),
+        ...(min !== undefined ? { min } : {}),
+        ...(max !== undefined ? { max } : {}),
+        ...(label ? { label } : {}),
+        ...(cardTone ? { cardTone } : {}),
+        ...(choiceAction ? { choiceAction } : {}),
         ...(template ? { template } : {}),
         enabled: rec.enabled !== false,
       });
@@ -637,19 +828,21 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const item = obj.hudWidgets[i];
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const rec = stripPrototypeKeys(item) as Record<string, unknown>;
-      const label = sanitizeString(rec.label, 32);
+      const label = sanitizeString(rec.label, 36);
       const rawVarKey = sanitizeString(rec.varKey, 48);
-      if (!label || !VAR_KEY_RE.test(rawVarKey)) continue;
+      if (!label || !VAR_KEY_RE.test(rawVarKey) || !isValidVarKey(rawVarKey)) continue;
       const slot: TackRoomHudSlot = rec.slot === 'side-drawer' ? 'side-drawer' : 'top-meter';
-      const format: TackRoomHudFormat =
-        rec.format === 'bar' ||
-        rec.format === 'counter' ||
-        rec.format === 'list' ||
-        rec.format === 'text'
-          ? rec.format
-          : 'counter';
+      const tab = sanitizeString(rec.tab, 24);
+      const fmtRaw = typeof rec.format === 'string' ? rec.format : 'counter';
+      const format: TackRoomHudFormat = VALID_HUD_FORMATS.has(fmtRaw as TackRoomHudFormat)
+        ? (fmtRaw as TackRoomHudFormat)
+        : 'counter';
       const rawMaxKey = sanitizeString(rec.maxVarKey, 48);
-      const maxVarKey = VAR_KEY_RE.test(rawMaxKey) ? rawMaxKey : undefined;
+      const maxVarKey = VAR_KEY_RE.test(rawMaxKey) && isValidVarKey(rawMaxKey) ? rawMaxKey : undefined;
+      const min =
+        typeof rec.min === 'number' && Number.isFinite(rec.min)
+          ? Math.max(-1_000_000, Math.min(1_000_000, Math.round(rec.min)))
+          : undefined;
       const max =
         typeof rec.max === 'number' && Number.isFinite(rec.max) && rec.max > 0
           ? Math.min(1_000_000, Math.round(rec.max))
@@ -659,24 +852,60 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const tone: TackRoomHudTone = VALID_HUD_TONES.has(toneRaw as TackRoomHudTone)
         ? (toneRaw as TackRoomHudTone)
         : 'accent';
-      const defaultValue = sanitizeString(rec.defaultValue, 240);
+      const defaultValue = sanitizeString(rec.defaultValue, 1000);
+      const options = Array.isArray(rec.options)
+        ? rec.options
+            .filter((o): o is string => typeof o === 'string' && Boolean(o.trim()))
+            .map((o) => o.trim().slice(0, 48))
+            .slice(0, 16)
+        : undefined;
+      const actionRaw = typeof rec.action === 'string' ? rec.action : undefined;
+      const action =
+        actionRaw && VALID_COMMAND_ACTIONS.has(actionRaw as TackRoomCommandAction)
+          ? (actionRaw as TackRoomCommandAction)
+          : undefined;
+      const actionValue = sanitizeString(rec.actionValue, 320);
+      const hint = sanitizeString(rec.hint, 120);
       widgets.push({
         id: sanitizeId(rec.id, `hud-${i}`),
         label,
         slot,
+        ...(tab ? { tab } : {}),
         format,
         varKey: rawVarKey,
         ...(maxVarKey ? { maxVarKey } : {}),
+        ...(min !== undefined ? { min } : {}),
         ...(max !== undefined ? { max } : {}),
         ...(unit ? { unit } : {}),
         tone,
         ...(defaultValue ? { defaultValue } : {}),
+        ...(options && options.length > 0 ? { options } : {}),
+        ...(action ? { action } : {}),
+        ...(actionValue ? { actionValue } : {}),
+        ...(hint ? { hint } : {}),
       });
     }
     if (widgets.length > 0) out.hudWidgets = widgets;
   }
   if (typeof obj.script === 'string' && obj.script.trim()) {
     out.script = obj.script.slice(0, MAX_SCRIPT_CHARS);
+  }
+  if (obj.hooks && typeof obj.hooks === 'object' && !Array.isArray(obj.hooks)) {
+    const h = stripPrototypeKeys(obj.hooks) as Record<string, unknown>;
+    const hooks: TackRoomLifecycleHooks = {};
+    if (typeof h.onUserSend === 'string' && h.onUserSend.trim()) {
+      hooks.onUserSend = h.onUserSend.slice(0, MAX_SCRIPT_CHARS);
+    }
+    if (typeof h.onTagCaptured === 'string' && h.onTagCaptured.trim()) {
+      hooks.onTagCaptured = h.onTagCaptured.slice(0, MAX_SCRIPT_CHARS);
+    }
+    if (typeof h.onTurnEnd === 'string' && h.onTurnEnd.trim()) {
+      hooks.onTurnEnd = h.onTurnEnd.slice(0, MAX_SCRIPT_CHARS);
+    }
+    if (typeof h.onCommand === 'string' && h.onCommand.trim()) {
+      hooks.onCommand = h.onCommand.slice(0, MAX_SCRIPT_CHARS);
+    }
+    if (Object.keys(hooks).length > 0) out.hooks = hooks;
   }
   if (obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config)) {
     const cfg: Record<string, string | number | boolean> = {};
@@ -820,11 +1049,23 @@ export function sanitizeTackRoomSettings(raw: unknown): TackRoomSettings {
     enabledIds.push(clean);
   }
 
+  const rawThemeOptIn = Array.isArray(obj.themeOptInIds) ? obj.themeOptInIds : [];
+  const themeOptInIds: string[] = [];
+  const themeOptInSet = new Set<string>();
+  for (const id of rawThemeOptIn) {
+    if (typeof id !== 'string') continue;
+    const clean = id.trim().toLowerCase();
+    if (!validIdSet.has(clean) || themeOptInSet.has(clean)) continue;
+    themeOptInSet.add(clean);
+    themeOptInIds.push(clean);
+  }
+
   return {
     enabled: obj.enabled === true,
     viewLayout: obj.viewLayout === 'compact' ? 'compact' : 'default',
     installedIds,
     enabledIds,
+    themeOptInIds,
     customModules,
     diceRoll: sanitizeDiceRollConfig(obj.diceRoll),
   };
@@ -917,6 +1158,47 @@ export function exportTackRoomModuleJson(mod: TackRoomModuleManifest): string {
     null,
     2
   );
+}
+
+/**
+ * Exports a self-contained Experience Pack JSON envelope bundling a module
+ * manifest (including default vars, theme tokens, prompt/regex/tag rules, and hooks).
+ */
+export function exportExperiencePackJson(mod: TackRoomModuleManifest): string {
+  return JSON.stringify(
+    {
+      format: EXPERIENCE_PACK_FORMAT,
+      version: EXPERIENCE_PACK_VERSION,
+      exportedAt: new Date().toISOString(),
+      module: {
+        id: mod.id,
+        name: mod.name,
+        version: mod.version,
+        description: mod.description,
+        author: mod.author,
+        source: 'custom',
+        kind: mod.kind ?? 'declarative',
+        ...(mod.engine ? { engine: mod.engine } : {}),
+      },
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Accepts either a standalone Tack Room module JSON OR a wrapped
+ * `stable-experience-pack` bundle and validates through the exact same sanitizer.
+ */
+export function validateModuleOrExperiencePack(
+  raw: unknown,
+  options?: { defaultSource?: TackRoomModuleSource; forceSource?: TackRoomModuleSource }
+): ModuleValidationResult & { isExperiencePack?: boolean } {
+  if (isExperiencePackJson(raw)) {
+    const inner = validateTackRoomModuleJson(raw.module, options);
+    return inner.ok ? { ...inner, isExperiencePack: true } : inner;
+  }
+  return validateTackRoomModuleJson(raw, options);
 }
 
 /**

@@ -33,7 +33,7 @@ npm run start
 
 Serves on `http://127.0.0.1:3000` by default (`PORT=7825` or `--port 7825` to customize).
 
-### Run with the Standalone Rust Server *(optional)*
+### Run with the Standalone Rust Server *(optional; but recommended)*
 
 ```bash
 cd rust-server

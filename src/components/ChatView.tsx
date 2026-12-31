@@ -36,6 +36,7 @@ import {
   Info,
   Menu,
   MessageSquare,
+  MessageSquareText,
   Minimize2,
   MoreVertical,
   Package,
@@ -111,12 +112,14 @@ import {
 import type { StatusHudConfig } from '../core/statusHud';
 import {
   compileTackRoomRuntime,
+  mergeRegexRules,
   resolveActiveThemeTokens,
   resolveCharacterMoodAvatar,
   resolveEffectiveTackRoomSettings,
   type CompiledTackRoomCommand,
   type CompiledTackRoomHeaderAction,
 } from '../core/tackRoomRuntime';
+import { isLightTheme } from '../services/storage';
 import { formatDiceRollOutcomeText, type PendingDiceRoll } from '../core/diceEngine';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
@@ -330,6 +333,7 @@ interface ChatViewProps {
   diceTrayOpen?: boolean;
   onOpenTackRoom?: () => void;
   onOpenDiceTray?: () => void;
+  onOpenChatboxStudio?: () => void;
   onRollCommand?: (expr: string) => void;
   onRunTackRoomScript?: (moduleId: string, threadId: string) => void;
   onResumePendingDiceRoll?: () => void;
@@ -424,6 +428,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   diceTrayOpen = false,
   onOpenTackRoom,
   onOpenDiceTray,
+  onOpenChatboxStudio,
   onRollCommand,
   onRunTackRoomScript,
   onResumePendingDiceRoll,
@@ -560,12 +565,18 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     () => compileTackRoomRuntime(effectiveTackRoom),
     [effectiveTackRoom]
   );
-  const isDarkSurface = useMemo(() => {
-    if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
-      return true;
-    }
-    return Boolean(settings.theme && /dark|obsidian|midnight|noir|void/i.test(settings.theme));
-  }, [settings.theme]);
+  const effectiveRegexRules = useMemo(
+    () => mergeRegexRules(settings.regexRules, effectiveTackRoom),
+    [settings.regexRules, effectiveTackRoom]
+  );
+  const defaultResolvedCharAvatar = useMemo(
+    () => resolveCharacterMoodAvatar(character, thread.chatVariables?.char_mood) ?? character.avatar,
+    [character, thread.chatVariables?.char_mood]
+  );
+  const isDarkSurface = useMemo(
+    () => !isLightTheme(settings.theme, settings.customCss),
+    [settings.theme, settings.customCss]
+  );
   const scopedThemeStyle = useMemo(() => {
     const tokens = resolveActiveThemeTokens(tackRoomRuntime, isDarkSurface);
     return tokens ? (tokens as React.CSSProperties) : undefined;
@@ -2125,6 +2136,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         )}
         {!zenMode && (
         <div
+          data-stable-region="chat-header"
           className={`stable-chat-header shrink-0 flex items-center justify-between gap-2 px-3 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)] ${
             activeLayoutId === 'bubbles' ? 'py-2.5 relative' : 'py-2'
           }`}
@@ -2151,6 +2163,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                   <StackedRoomAvatars
                     members={groupMembers}
                     shape="circle"
+                    fitMode={settings.avatarFitMode}
+                    borderStyle={settings.avatarBorderStyle}
                     size="sm"
                     forbidExternalMedia={settings.forbidExternalMedia}
                   />
@@ -2159,9 +2173,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     src={character.avatar}
                     name={getCharacterDisplayTitle(character)}
                     shape="circle"
+                    fitMode={settings.avatarFitMode}
+                    borderStyle={settings.avatarBorderStyle}
                     size="sm"
                     forbidExternalMedia={settings.forbidExternalMedia}
-                    className="ring-1 ring-[var(--border-strong)]"
                   />
                 )}
                 <span className="mt-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--text-primary)] max-w-full truncate">
@@ -2194,6 +2209,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 <StackedRoomAvatars
                   members={groupMembers}
                   shape={settings.avatarShape}
+                  fitMode={settings.avatarFitMode}
+                  borderStyle={settings.avatarBorderStyle}
                   size="xs"
                   forbidExternalMedia={settings.forbidExternalMedia}
                 />
@@ -2213,9 +2230,11 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     src={character.avatar}
                     name={getCharacterDisplayTitle(character)}
                     shape={settings.avatarShape}
+                    fitMode={settings.avatarFitMode}
+                    borderStyle={settings.avatarBorderStyle}
                     size="xs"
                     forbidExternalMedia={settings.forbidExternalMedia}
-                    className="shrink-0 ring-1 ring-[var(--border-subtle)]"
+                    className="shrink-0"
                   />
                 )}
                 <span className="font-display text-sm sm:text-base font-semibold text-[var(--text-primary)] truncate leading-tight">
@@ -2419,6 +2438,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                           <span>Tack Room</span>
                         </button>
                       )}
+                      {onOpenChatboxStudio && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setHeaderSkewerOpen(false);
+                            onOpenChatboxStudio();
+                          }}
+                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                        >
+                          <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>Customize Chatbox</span>
+                        </button>
+                      )}
                       {tackRoomRuntime.headerActions.map((ha) => (
                         <button
                           key={`${ha.moduleId}:${ha.id}`}
@@ -2568,6 +2601,19 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
                     >
                       <Package className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {onOpenChatboxStudio && (
+                    <button
+                      type="button"
+                      data-testid="chat-header-chatbox-btn"
+                      onClick={onOpenChatboxStudio}
+                      aria-label="Customize chatbox"
+                      title="Customize Chatbox"
+                      className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] px-2 py-1.5 gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors whitespace-nowrap"
+                    >
+                      <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                      <span className="hidden md:inline">Chatbox</span>
                     </button>
                   )}
                   {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
@@ -2858,6 +2904,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               loadEarlierMessages();
             }
           }}
+          data-stable-region="chat-scroll"
           className="stable-chat-scroll flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-3 sm:px-6 py-4 relative"
         >
           <div
@@ -2941,12 +2988,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     editingDraft={isEditing ? editingDraft : ''}
                     characterName={speakerCard?.name ?? character.name}
                     characterAvatar={
-                      resolveCharacterMoodAvatar(
-                        speakerCard ?? character,
-                        thread.chatVariables?.char_mood
-                      ) ??
-                      speakerCard?.avatar ??
-                      character.avatar
+                      speakerCard
+                        ? resolveCharacterMoodAvatar(
+                            speakerCard,
+                            thread.chatVariables?.char_mood
+                          ) ?? speakerCard.avatar
+                        : defaultResolvedCharAvatar
                     }
                     personaName={persona.name}
                     personaAvatar={persona.avatar || ''}
@@ -2958,6 +3005,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     }
                     settings={settings}
                     reasoningCfg={reasoningCfg}
+                    effectiveTackRoom={effectiveTackRoom}
+                    effectiveRegexRules={effectiveRegexRules}
                     onStartEdit={handleStartEdit}
                     onEditingDraftChange={setEditingDraft}
                     onCancelEdit={handleCancelEdit}
@@ -3073,7 +3122,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         )}
 
         {/* Composer with Left Burger Menu + Integrated *\ Commands + Room Responder Bar */}
-        <div className="stable-composer-dock shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-header)] px-3 sm:px-6 py-2">
+        <div data-stable-region="composer" className="stable-composer-dock shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-header)] px-3 sm:px-6 py-2">
           <div className="max-w-3xl mx-auto space-y-1.5 relative">
             {thread.isGroup && groupMembers.length > 0 && onGenerateAsSpeaker && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 text-[11px]">
@@ -3671,9 +3720,11 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                                     src={member.avatar}
                                     name={member.name}
                                     shape={settings.avatarShape}
+                                    fitMode={settings.avatarFitMode}
+                                    borderStyle={settings.avatarBorderStyle}
                                     size="md"
                                     forbidExternalMedia={settings.forbidExternalMedia}
-                                    className="ring-1 ring-[var(--ring-avatar)] shrink-0"
+                                    className="shrink-0"
                                   />
                                   <div className="min-w-0 flex-1 space-y-0.5">
                                     <div className="flex items-center gap-2 min-w-0">
@@ -3849,9 +3900,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                               src={character.avatar}
                               name={character.name}
                               shape={settings.avatarShape}
+                              fitMode={settings.avatarFitMode}
+                              borderStyle={settings.avatarBorderStyle}
                               size="lg"
                               forbidExternalMedia={settings.forbidExternalMedia}
-                              className="ring-1 ring-[var(--ring-avatar)] hover:ring-[var(--accent)] transition-all"
                             />
                           </button>
                         ) : (
@@ -3859,9 +3911,10 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                             src={character.avatar}
                             name={character.name}
                             shape={settings.avatarShape}
+                            fitMode={settings.avatarFitMode}
+                            borderStyle={settings.avatarBorderStyle}
                             size="lg"
                             forbidExternalMedia={settings.forbidExternalMedia}
-                            className="ring-1 ring-[var(--ring-avatar)]"
                           />
                         )}
                         <label className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">

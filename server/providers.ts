@@ -13,6 +13,7 @@ import {
 } from './config';
 import {
   buildEndpointTarget,
+  classifyProxyErrorStatus,
   openSseStream,
   pumpUpstreamSseLines,
   readNodeBodyCapped,
@@ -102,11 +103,12 @@ function sendProxyError(res: express.Response, err: unknown, fallbackMsg: string
     return;
   }
   const msg = err instanceof Error ? err.message : fallbackMsg;
+  const status = classifyProxyErrorStatus(err);
   if (!res.headersSent) {
-    res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+    res.status(status).json({ error: sanitizeUpstreamError(msg, status) });
   } else if (!res.destroyed && !res.writableEnded) {
     try {
-      res.write(`data: ${JSON.stringify({ error: sanitizeUpstreamError(msg, 400) })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: sanitizeUpstreamError(msg, status) })}\n\n`);
       res.end();
     } catch {
       // ignore closed socket
@@ -169,7 +171,8 @@ export function registerAnthropicRoutes(app: express.Express): void {
       res.json({ ok: true, model: rawModel });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Anthropic connection test failed.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }
@@ -247,7 +250,8 @@ export function registerAnthropicRoutes(app: express.Express): void {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to list Anthropic models.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }
@@ -537,7 +541,8 @@ export function registerOpenAiRoutes(app: express.Express): void {
       res.json({ models: normalized.models, entries: normalized.entries });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to list models.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }

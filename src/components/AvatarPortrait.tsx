@@ -1,6 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import type { AvatarShape } from '../types/sable';
+import type { AvatarBorderStyle, AvatarFitMode, AvatarShape } from '../types/sable';
 import { useResolvedAssetUrl } from '../services/assetStore';
+
+const POLYGON_POINTS: Record<'diamond' | 'hexagon' | 'octagon', string> = {
+  diamond: '50,2 98,50 50,98 2,50',
+  hexagon: '25,4 75,4 99,50 75,96 25,96 1,50',
+  octagon: '30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30',
+};
+
+export function isPolygonAvatarShape(
+  shape: AvatarShape = 'rounded'
+): shape is 'diamond' | 'hexagon' | 'octagon' {
+  return shape === 'diamond' || shape === 'hexagon' || shape === 'octagon';
+}
 
 export function getAvatarShapeClass(shape: AvatarShape = 'rounded'): string {
   switch (shape) {
@@ -95,10 +107,54 @@ export function normalizeAvatarScaleValue(scale: number | undefined): number {
   return Math.max(10, Math.min(500, Math.round(n / 5) * 5));
 }
 
+export function getAvatarBorderStroke(borderStyle: AvatarBorderStyle = 'subtle'): {
+  cssBorderClass: string;
+  strokeColor: string;
+  strokeWidth: number;
+} {
+  switch (borderStyle) {
+    case 'none':
+      return { cssBorderClass: '', strokeColor: 'transparent', strokeWidth: 0 };
+    case 'accent':
+      return {
+        cssBorderClass: 'border-[1.5px] border-[var(--accent)]/80',
+        strokeColor: 'var(--accent)',
+        strokeWidth: 3.5,
+      };
+    case 'bold':
+      return {
+        cssBorderClass: 'border-2 border-[var(--border-strong)]',
+        strokeColor: 'var(--border-strong)',
+        strokeWidth: 5,
+      };
+    case 'subtle':
+    default:
+      return {
+        cssBorderClass: 'border border-[var(--ring-avatar)]',
+        strokeColor: 'var(--ring-avatar)',
+        strokeWidth: 2.5,
+      };
+  }
+}
+
+/**
+ * Strips legacy ring utilities from clipped polygon wrappers so clip-path
+ * never slices half a box-shadow off polygonal avatars; SVG handles the frame instead.
+ */
+function stripClippedRingClasses(cls: string): string {
+  if (!cls) return '';
+  return cls
+    .replace(/\b(?:hover:|focus:|focus-visible:)?ring(?:-[^\s]+)?/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 interface AvatarPortraitProps {
   src?: string;
   name: string;
   shape?: AvatarShape;
+  fitMode?: AvatarFitMode;
+  borderStyle?: AvatarBorderStyle;
   className?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   scale?: number;
@@ -110,6 +166,8 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   src,
   name,
   shape = 'rounded',
+  fitMode = 'fill',
+  borderStyle = 'subtle',
   className = '',
   size = 'md',
   scale = 100,
@@ -151,22 +209,62 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
             : 'text-sm';
 
   const shapeClass = getAvatarShapeClass(shape);
+  const isPolygon = isPolygonAvatarShape(shape);
   const useInlineScale = clampedScale !== 100;
   const baseDims = getAvatarBaseDimensions(shape, size);
-  const scaledStyle: React.CSSProperties | undefined = useInlineScale
+  const scaledWidth = Math.round((baseDims.width * clampedScale) / 100);
+  const scaledHeight = Math.round((baseDims.height * clampedScale) / 100);
+  const borderSpec = getAvatarBorderStroke(borderStyle);
+  const cleanClassName = isPolygon ? stripClippedRingClasses(className) : className;
+
+  const fixedScaledStyle: React.CSSProperties | undefined = useInlineScale
     ? {
-        width: `${Math.round((baseDims.width * clampedScale) / 100)}px`,
-        height: `${Math.round((baseDims.height * clampedScale) / 100)}px`,
+        width: `${scaledWidth}px`,
+        height: `${scaledHeight}px`,
         maxWidth: 'min(100%, 240px)',
       }
     : undefined;
   const boxClass = useInlineScale ? '' : getAvatarBoxClass(shape, size);
 
+  // Fallback initials / icon container keeps subtle surface so text remains legible
   if (!resolvedSrc || failed || blocked) {
+    if (isPolygon) {
+      return (
+        <div
+          style={fixedScaledStyle}
+          className={`relative shrink-0 inline-flex items-center justify-center ${boxClass} ${cleanClassName}`}
+          aria-hidden="true"
+        >
+          <div
+            className={`w-full h-full flex items-center justify-center bg-[var(--bg-surface-2)] text-[var(--accent)] font-display font-medium select-none ${textSize} ${shapeClass}`}
+          >
+            {fallbackIcon ?? initials}
+          </div>
+          {borderSpec.strokeWidth > 0 && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+            >
+              <polygon
+                points={POLYGON_POINTS[shape]}
+                fill="none"
+                stroke={borderSpec.strokeColor}
+                strokeWidth={borderSpec.strokeWidth}
+                vectorEffect="non-scaling-stroke"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+        </div>
+      );
+    }
+
     return (
       <div
-        style={scaledStyle}
-        className={`flex items-center justify-center bg-[var(--bg-surface-2)] text-[var(--accent)] border border-[var(--border-subtle)] font-display font-medium select-none shrink-0 ${boxClass} ${textSize} ${shapeClass} ${className}`}
+        style={fixedScaledStyle}
+        className={`flex items-center justify-center bg-[var(--bg-surface-2)] text-[var(--accent)] font-display font-medium select-none shrink-0 ${borderSpec.cssBorderClass} ${boxClass} ${textSize} ${shapeClass} ${cleanClassName}`}
         aria-hidden="true"
       >
         {fallbackIcon ?? initials}
@@ -174,13 +272,85 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     );
   }
 
-  const isPolygonShape =
-    shape === 'diamond' || shape === 'hexagon' || shape === 'octagon';
+  // Polygon shapes (diamond / hexagon / octagon): transparent backdrop + unclipped SVG facet border
+  if (isPolygon) {
+    return (
+      <div
+        style={fixedScaledStyle}
+        className={`relative shrink-0 inline-flex items-center justify-center bg-transparent ${boxClass} ${cleanClassName}`}
+      >
+        <div className={`w-full h-full overflow-hidden bg-transparent ${shapeClass}`}>
+          <img
+            src={resolvedSrc}
+            alt={name}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            className={`stable-avatar-img w-full h-full ${
+              fitMode === 'fit' ? 'object-contain object-center' : 'object-cover object-top'
+            }`}
+          />
+        </div>
+        {borderSpec.strokeWidth > 0 && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+          >
+            <polygon
+              points={POLYGON_POINTS[shape]}
+              fill="none"
+              stroke={borderSpec.strokeColor}
+              strokeWidth={borderSpec.strokeWidth}
+              vectorEffect="non-scaling-stroke"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+      </div>
+    );
+  }
 
+  // Frameable non-circular shapes in 'fit' mode hug the natural image ratio with zero grey bars
+  const isNaturalFitFrame =
+    fitMode === 'fit' &&
+    (shape === 'square' ||
+      shape === 'rounded' ||
+      shape === 'squircle' ||
+      shape === 'rectangle' ||
+      shape === 'arch');
+
+  if (isNaturalFitFrame) {
+    const maxW = Math.min(240, Math.round(scaledWidth * 1.35));
+    const maxH = Math.min(280, Math.round(scaledHeight * 1.15));
+    const fitStyle: React.CSSProperties = {
+      maxWidth: `min(100%, ${maxW}px)`,
+      maxHeight: `${maxH}px`,
+    };
+    return (
+      <div
+        style={fitStyle}
+        className={`inline-flex overflow-hidden bg-transparent shrink-0 ${borderSpec.cssBorderClass} ${shapeClass} ${cleanClassName}`}
+      >
+        <img
+          src={resolvedSrc}
+          alt={name}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          style={fitStyle}
+          className="stable-avatar-img block w-auto h-auto max-w-full object-contain"
+        />
+      </div>
+    );
+  }
+
+  // Circle in 'fit' mode or any non-polygon shape in 'fill' mode: transparent frame + crisp CSS border
   return (
     <div
-      style={scaledStyle}
-      className={`overflow-hidden bg-[var(--bg-surface-2)] flex items-center justify-center shrink-0 ${boxClass} ${shapeClass} ${isPolygonShape ? 'p-[6%]' : ''} ${className}`}
+      style={fixedScaledStyle}
+      className={`overflow-hidden bg-transparent flex items-center justify-center shrink-0 ${borderSpec.cssBorderClass} ${boxClass} ${shapeClass} ${cleanClassName}`}
     >
       <img
         src={resolvedSrc}
@@ -188,7 +358,9 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
         decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
-        className="stable-avatar-img w-full h-full object-contain object-center"
+        className={`stable-avatar-img w-full h-full ${
+          fitMode === 'fit' ? 'object-contain object-center' : 'object-cover object-top'
+        }`}
       />
     </div>
   );
@@ -197,6 +369,8 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
 interface StackedRoomAvatarsProps {
   members: Array<{ id: string; name: string; avatar?: string }>;
   shape?: AvatarShape;
+  fitMode?: AvatarFitMode;
+  borderStyle?: AvatarBorderStyle;
   size?: 'xs' | 'sm';
   forbidExternalMedia?: boolean;
 }
@@ -204,6 +378,8 @@ interface StackedRoomAvatarsProps {
 export const StackedRoomAvatars: React.FC<StackedRoomAvatarsProps> = ({
   members,
   shape = 'rounded',
+  fitMode = 'fill',
+  borderStyle = 'subtle',
   size = 'sm',
   forbidExternalMedia = false,
 }) => {
@@ -223,6 +399,8 @@ export const StackedRoomAvatars: React.FC<StackedRoomAvatarsProps> = ({
             src={m.avatar}
             name={m.name}
             shape={shape}
+            fitMode={fitMode}
+            borderStyle={borderStyle}
             size={size}
             forbidExternalMedia={forbidExternalMedia}
             className="ring-2 ring-[var(--bg-surface)] shadow-sm"

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Layers, Palette, SlidersHorizontal, X } from 'lucide-react';
-import type { ThemeId } from '../types/sable';
+import type { ThemeId, UserSettings } from '../types/sable';
 import { THEME_FAMILIES, isLightTheme } from '../services/storage';
 import {
   CUSTOM_CSS_PRESET_META,
@@ -12,10 +12,13 @@ import {
 } from '../core/cssPresetMeta';
 import { BUILTIN_FONTS } from '../core/fonts';
 import { BetaLabel } from './BetaLabel';
+import { SaddlesSection } from './SaddlesSection';
 
 interface ThemePickerModalProps {
   currentTheme: ThemeId;
   currentCustomCss: string;
+  settings?: UserSettings;
+  onPatchSettings?: (patch: Partial<UserSettings>, notice?: string) => void;
   onSelectTheme: (theme: ThemeId) => void;
   onSelectLayout: (preset: CustomCssPreset) => void;
   onClose: () => void;
@@ -355,6 +358,8 @@ const LayoutMiniPreview: React.FC<{ kind: CustomCssPresetMeta['previewKind'] }> 
 export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   currentTheme,
   currentCustomCss,
+  settings,
+  onPatchSettings,
   onSelectTheme,
   onSelectLayout,
   onClose,
@@ -438,7 +443,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Customize theme and layout"
+      aria-label="Customize saddles, themes, and layouts"
+      data-stable-region="modal"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-4"
     >
@@ -456,7 +462,7 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
                 Customize
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Pair any Dark/Light theme family with any messenger, reader, or studio layout. Selecting a layout applies its curated font and prose colors automatically.
+                Pick a full-app Saddle shell, pair any Dark/Light theme, and layer any messenger, reader, or studio layout.
               </p>
             </div>
           </div>
@@ -472,6 +478,13 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
+          {/* Saddles (Full-App Shell Architectures) — sits above Themes */}
+          {settings && onPatchSettings && (
+            <div className="pb-5 border-b border-[var(--border-subtle)]">
+              <SaddlesSection settings={settings} onPatchSettings={onPatchSettings} />
+            </div>
+          )}
+
           {/* Themes Section — Clean paired family cards with inline Dark|Light toggle */}
           <section aria-label="Themes" className="space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">

@@ -135,7 +135,7 @@ function areProsePropsEqual(prev: ProseTextProps, next: ProseTextProps): boolean
     return false;
   }
   if (
-    prev.text.includes('```') &&
+    prev.variables !== next.variables &&
     !areVariablesEqual(prev.variables, next.variables)
   ) {
     return false;

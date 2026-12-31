@@ -18,9 +18,33 @@ const INACTIVE_SNAPSHOT: StreamBufferSnapshot = Object.freeze({
   active: false,
 });
 
-const CROSS_PARAGRAPH_PATTERN_RE = /\\n|\\r|\\s\\S|\[\^|\^|\$/;
+const CROSS_PARAGRAPH_PATTERN_RE = /\\n|\\r|\\s\\S|\[\^/;
+const WHOLE_MSG_ANCHOR_RE = /(^|[^\\])(?:\^|\$)/;
 
-function hasCrossParagraphDisplayRule(rules?: RegexRule[]): boolean {
+function hasWholeMessageAnchor(pattern: string): boolean {
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
+      inClass = true;
+      continue;
+    }
+    if (ch === ']' && inClass) {
+      inClass = false;
+      continue;
+    }
+    if (!inClass && (ch === '^' || ch === '$')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasCrossParagraphDisplayRule(rules?: RegexRule[]): boolean {
   if (!rules || rules.length === 0) return false;
   for (let i = 0; i < rules.length; i++) {
     const r = rules[i];
@@ -28,8 +52,12 @@ function hasCrossParagraphDisplayRule(rules?: RegexRule[]): boolean {
     const placements = r.placements;
     if (Array.isArray(placements) && !placements.includes('display')) continue;
     const flags = r.flags ?? '';
-    if (flags.includes('m') || flags.includes('s')) return true;
-    if (CROSS_PARAGRAPH_PATTERN_RE.test(r.pattern ?? '')) return true;
+    const pattern = r.pattern ?? '';
+    if (flags.includes('s')) return true;
+    if (CROSS_PARAGRAPH_PATTERN_RE.test(pattern)) return true;
+    if (!flags.includes('m') && WHOLE_MSG_ANCHOR_RE.test(pattern) && hasWholeMessageAnchor(pattern)) {
+      return true;
+    }
   }
   return false;
 }

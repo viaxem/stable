@@ -225,7 +225,7 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
               shape={avatarShape}
               size="xs"
               forbidExternalMedia={forbidExternalMedia}
-              className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+              className="shrink-0"
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -302,7 +302,6 @@ export const PersonasView: React.FC<PersonasViewProps> = ({
                   shape={avatarShape}
                   size="md"
                   forbidExternalMedia={forbidExternalMedia}
-                  className="ring-1 ring-[var(--ring-avatar)]"
                 />
                 <div className="flex flex-col gap-1">
                   <label className="cursor-pointer inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">

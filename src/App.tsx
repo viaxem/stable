@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, Plug, Settings, SlidersHorizontal, Sparkles, User, Users } from 'lucide-react';
+import { BookOpen, MessageSquareText, PanelLeft, PanelRight, Plug, Settings, SlidersHorizontal, Sparkles, User, Users } from 'lucide-react';
 import {
   appendDiceRollToActiveSwipe,
   appendSwipeAndSelect,
@@ -186,12 +186,25 @@ import { CharactersView } from './components/CharactersView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { executeSlashPipeline, parseSlashPipeline } from './core/slashCommands';
 import { findMatchingCssPresetMeta } from './core/cssPresetMeta';
+import { applyExperienceToDocument } from './core/experiences';
+import { applyShellToDocument, normalizeShellId, normalizeShellPrefs } from './core/shells';
+import { applyLayoutPresetToSettings } from './services/storage';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
 import { HorseQuickstartModal, HorseSpotlightTour } from './components/HorseGuideModal';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
+import {
+  AlmanacMarginNotes,
+  ArenaFloatingDock,
+  ArenaPortraitRail,
+  CommandDeckStrip,
+  ContextInspector,
+  SplitDivider,
+  WorkbenchRail,
+  WorkbenchRoster,
+} from './components/shell/ShellChrome';
 
 const CharacterEditorModal = lazy(() =>
   import('./components/CharacterEditorModal').then((m) => ({ default: m.CharacterEditorModal }))
@@ -216,6 +229,12 @@ const SystemView = lazy(() =>
 );
 const ExtrasView = lazy(() =>
   import('./components/ExtrasView').then((m) => ({ default: m.ExtrasView }))
+);
+const ChatboxStudioModal = lazy(() =>
+  import('./components/ChatboxStudioModal').then((m) => ({ default: m.ChatboxStudioModal }))
+);
+const ThemePickerModal = lazy(() =>
+  import('./components/ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
 );
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -272,6 +291,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('characters');
   const [chatOpen, setChatOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const [chatboxStudioOpen, setChatboxStudioOpen] = useState(false);
+  const [globalCustomizeOpen, setGlobalCustomizeOpen] = useState(false);
+  const [mobileRosterOpen, setMobileRosterOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const horseTapTimesRef = useRef<number[]>([]);
@@ -343,8 +367,12 @@ export default function App() {
   );
 
   useEffect(() => {
+    const isLight = isLightTheme(store.settings.theme, store.settings.customCss);
+    document.documentElement.classList.toggle('dark', !isLight);
     document.documentElement.dataset.theme = store.settings.theme;
     document.documentElement.dataset.layout = activeLayoutPreset?.id ?? 'custom';
+    applyExperienceToDocument(document.documentElement, store.settings);
+    applyShellToDocument(document.documentElement, store.settings);
     let themeColor = '#0b0a0c';
     if (store.settings.theme === 'layout-default') {
       themeColor = activeLayoutPreset?.defaultPalette.swatches[0] ?? '#0b0a0c';
@@ -362,7 +390,16 @@ export default function App() {
     if (metaTheme) {
       metaTheme.setAttribute('content', themeColor);
     }
-  }, [store.settings.theme, activeLayoutPreset]);
+  }, [
+    store.settings.theme,
+    store.settings.customCss,
+    store.settings.customCssDisabled,
+    store.settings.shellId,
+    store.settings.shellPrefs,
+    store.settings.experiencePresetId,
+    store.settings.experienceConfig,
+    activeLayoutPreset,
+  ]);
 
   useEffect(() => {
     const styleId = 'stable-user-custom-css';
@@ -372,11 +409,13 @@ export default function App() {
       styleEl.id = styleId;
       document.head.appendChild(styleEl);
     }
-    styleEl.textContent = sanitizeCustomCssForPrivacy(
-      store.settings.customCss || '',
-      store.settings.forbidExternalMedia
-    );
-  }, [store.settings.customCss, store.settings.forbidExternalMedia]);
+    styleEl.textContent = store.settings.customCssDisabled
+      ? ''
+      : sanitizeCustomCssForPrivacy(
+          store.settings.customCss || '',
+          store.settings.forbidExternalMedia
+        );
+  }, [store.settings.customCss, store.settings.customCssDisabled, store.settings.forbidExternalMedia]);
 
   useEffect(() => {
     void ensureAssetUrlsForFonts(store.settings.customFonts);
@@ -4450,21 +4489,164 @@ export default function App() {
     setActiveTab(tabIds[nextIdx]);
   };
 
+  const activeShellId = normalizeShellId(store.settings.shellId);
+  const shellPrefs = normalizeShellPrefs(store.settings.shellPrefs);
+  const updateShellPrefs = (patch: Partial<typeof shellPrefs>) => {
+    handleUpdateSettingsPatch({ shellPrefs: { ...shellPrefs, ...patch } });
+  };
+  const isFarrierShell = activeShellId === 'farrier' && !effectiveZenMode && !isUltraZen;
+  const isArenaShell = activeShellId === 'arena' && !effectiveZenMode && !isUltraZen;
+  const isAlmanacShell = activeShellId === 'almanac' && !effectiveZenMode && !isUltraZen;
+  const isBridleShell = activeShellId === 'bridle' && !effectiveZenMode && !isUltraZen;
+  const isDoubleStallShell = activeShellId === 'double-stall' && !effectiveZenMode && !isUltraZen;
+  const activeTabLabel = tabs.find((t) => t.id === activeTab)?.label ?? 'Stable';
+  const shellTabs = tabs.map((t) => ({
+    id: t.id,
+    label: t.label,
+    icon: t.icon,
+    iconOnly: t.iconOnly,
+    monochrome: t.monochrome,
+  }));
+  const handleShellSelectCharacter = (charId: string) => {
+    handleOpenOrCreateForChar(charId);
+    setActiveTab('characters');
+  };
+  const handleShellSelectThread = (threadId: string) => {
+    handleOpenThread(threadId);
+    setActiveTab('characters');
+  };
+  const showClassicHeader = !hideTopHeader && !isFarrierShell && !isArenaShell && !isBridleShell;
+  const splitActive = isDoubleStallShell && inActiveChatView;
+
   return (
     <WorkspaceStoreProvider store={workspaceStore}>
     <div
       inert={tabStandbyReason !== null}
+      data-stable-shell={activeShellId}
       data-zen={effectiveZenMode ? 'true' : undefined}
       data-ultra-zen={isUltraZen ? 'true' : undefined}
       onTouchStart={handleShellTouchStart}
       onTouchEnd={handleShellTouchEnd}
-      className="stable-shell h-dvh w-full flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden"
+      className={`stable-shell h-dvh w-full flex ${
+        isFarrierShell ? 'flex-row' : 'flex-col'
+      } bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden`}
     >
-      {/* Top Bar — Brand Crest + Primary Tabs (+ optional icon-only Extras tab to the right of Settings) */}
+      {/* Farrier (Studio Workbench) Left Rail + Live Roster */}
+      {isFarrierShell && (
+        <>
+          <WorkbenchRail
+            tabs={shellTabs}
+            activeTab={activeTab}
+            layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+            collapsed={shellPrefs.railCollapsed}
+            rosterOpen={shellPrefs.rosterOpen}
+            inspectorOpen={shellPrefs.inspectorOpen}
+            onSelectTab={(id) => handleTabSelect(id as AppTab)}
+            onToggleCollapsed={() => updateShellPrefs({ railCollapsed: !shellPrefs.railCollapsed })}
+            onToggleRoster={() => updateShellPrefs({ rosterOpen: !shellPrefs.rosterOpen })}
+            onToggleInspector={() => updateShellPrefs({ inspectorOpen: !shellPrefs.inspectorOpen })}
+            onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+            onOpenChatbox={() => setChatboxStudioOpen(true)}
+            onHorseClick={() => {
+              handleHorseTap();
+              setActiveTab('characters');
+            }}
+          />
+          <WorkbenchRoster
+            characters={store.characters}
+            threads={store.threads}
+            activeCharacterId={activeCharacter?.id ?? null}
+            activeThreadId={activeThread?.id ?? null}
+            settings={store.settings}
+            open={shellPrefs.rosterOpen}
+            mobileOpen={mobileRosterOpen}
+            onCloseMobile={() => setMobileRosterOpen(false)}
+            onSelectCharacter={handleShellSelectCharacter}
+            onSelectThread={handleShellSelectThread}
+            onCreateCharacter={() => setEditorModal({ mode: 'create' })}
+          />
+        </>
+      )}
+
+      {/* Right Column Wrapper (full-width outside Farrier) */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+      {/* Bridle (Command Deck) Minimal Strip */}
+      {isBridleShell && (
+        <CommandDeckStrip
+          tabs={shellTabs}
+          activeTab={activeTab}
+          activeLabel={inActiveChatView && activeCharacter ? `${activeTabLabel} / ${activeCharacter.name}` : activeTabLabel}
+          layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+          onSelectTab={(id) => handleTabSelect(id as AppTab)}
+          onOpenCommandPalette={handleOpenCommandPalette}
+          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+          onHorseClick={() => {
+            handleHorseTap();
+            setActiveTab('characters');
+          }}
+        />
+      )}
+
+      {/* Farrier Compact Breadcrumb Strip (desktop + mobile drawer triggers) */}
+      {isFarrierShell && (
+        <header
+          data-stable-region="header"
+          className="h-11 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileRosterOpen(true)}
+              aria-label="Open roster"
+              className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-medium text-[var(--text-muted)] hidden sm:inline">Farrier</span>
+            <span className="text-xs text-[var(--text-muted)] hidden sm:inline">/</span>
+            <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+              {inActiveChatView && activeCharacter ? activeCharacter.name : activeTabLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setChatboxStudioOpen(true)}
+              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] whitespace-nowrap"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span className="hidden sm:inline">Chatbox</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setGlobalCustomizeOpen(true)}
+              className="h-7 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Customize</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileInspectorOpen(true)}
+              aria-label="Open inspector"
+              className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <PanelRight className="w-4 h-4" />
+            </button>
+            <PWAInstallButton />
+          </div>
+        </header>
+      )}
+
+      {/* Top Bar — Stable (Default), Almanac (Masthead), Double Stall */}
       <header
-        className={`stable-header h-11 shrink-0 ${
-          hideTopHeader ? 'hidden' : 'flex'
-        } items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-5 border-b border-[var(--border-subtle)] bg-[var(--bg-header)]`}
+        data-stable-region="header"
+        className={`stable-header ${isAlmanacShell ? 'h-13' : 'h-11'} shrink-0 ${
+          !showClassicHeader ? 'hidden' : 'flex'
+        } items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-5 border-b ${
+          isAlmanacShell ? 'border-[var(--border-strong)] bg-[var(--bg-app)]' : 'border-[var(--border-subtle)] bg-[var(--bg-header)]'
+        }`}
       >
         {showBrandLogo && (
           <button
@@ -4476,18 +4658,24 @@ export default function App() {
             }}
             aria-label="Stable"
             title="Stable"
-            className="stable-brand inline-flex items-center justify-center rounded-lg p-1 text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap shrink-0"
+            className="stable-brand inline-flex items-center gap-2 justify-center rounded-lg p-1 text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors whitespace-nowrap shrink-0"
           >
             <StableHorseLogo
               layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
               className="w-5 h-5"
             />
+            {isAlmanacShell && (
+              <span className="font-display text-sm font-semibold tracking-tight hidden sm:inline">
+                Stable
+              </span>
+            )}
           </button>
         )}
 
         {/* Single Compact Top Navigation */}
         <nav
           data-tour-target="nav-bar"
+          data-stable-region="nav"
           aria-label="Primary workspace tabs"
           className="stable-nav flex-1 min-w-0 flex items-center md:justify-center gap-0.5 sm:gap-1 overflow-x-auto"
         >
@@ -4496,7 +4684,9 @@ export default function App() {
             const iconOnly = Boolean(tab.iconOnly || hideNavLabels);
             const activeStyle = tab.monochrome
               ? 'stable-nav-tab-active bg-[var(--bg-hover)] text-[var(--text-primary)] border-b-2 border-[var(--text-primary)]'
-              : 'stable-nav-tab-active bg-[var(--bg-active)] text-[var(--text-primary)] border-b-2 border-[var(--accent)]';
+              : isAlmanacShell
+                ? 'stable-nav-tab-active text-[var(--text-primary)] border-b border-[var(--accent)]'
+                : 'stable-nav-tab-active bg-[var(--bg-active)] text-[var(--text-primary)] border-b-2 border-[var(--accent)]';
             const idleStyle =
               'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]';
 
@@ -4511,7 +4701,7 @@ export default function App() {
                 aria-current={isActive ? 'page' : undefined}
                 className={`stable-nav-tab inline-flex items-center justify-center gap-1.5 ${
                   iconOnly ? 'px-2.5 min-w-[40px]' : 'px-2.5 sm:px-3'
-                } h-11 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                } ${isAlmanacShell ? 'h-13' : 'h-11'} text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive ? activeStyle : idleStyle
                 }`}
               >
@@ -4523,12 +4713,66 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {isAlmanacShell && inActiveChatView && (
+            <button
+              type="button"
+              onClick={() => updateShellPrefs({ almanacNotesOpen: !shellPrefs.almanacNotesOpen })}
+              className="hidden xl:inline-flex items-center h-7 px-2 rounded-md text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              {shellPrefs.almanacNotesOpen ? 'Hide notes' : 'Margin notes'}
+            </button>
+          )}
           <PWAInstallButton />
         </div>
       </header>
 
+      {/* Center Stage Row (with optional Arena Portrait Rail, Double Stall Companion Pane, Almanac Margin Notes) */}
+      <div
+        ref={splitContainerRef}
+        className="flex-1 min-h-0 min-w-0 flex flex-row overflow-hidden relative"
+      >
+      {isArenaShell && inActiveChatView && (
+        <ArenaPortraitRail
+          character={effectiveActiveCharacter ?? activeCharacter ?? null}
+          thread={activeThread ?? null}
+          settings={store.settings}
+          visible={shellPrefs.arenaPortraitVisible}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+          onToggleVisible={() => updateShellPrefs({ arenaPortraitVisible: !shellPrefs.arenaPortraitVisible })}
+        />
+      )}
+
+      {splitActive && (
+        <>
+          <aside
+            data-stable-region="split-pane"
+            aria-label="Split companion pane"
+            style={{ width: `var(--shell-split-ratio, ${shellPrefs.splitRatio}%)` }}
+            className="hidden lg:flex flex-col shrink-0 h-full min-h-0 overflow-hidden bg-[var(--bg-surface)]"
+          >
+            <WorkbenchRoster
+              characters={store.characters}
+              threads={store.threads}
+              activeCharacterId={activeCharacter?.id ?? null}
+              activeThreadId={activeThread?.id ?? null}
+              settings={store.settings}
+              open={true}
+              onSelectCharacter={handleShellSelectCharacter}
+              onSelectThread={handleShellSelectThread}
+              onCreateCharacter={() => setEditorModal({ mode: 'create' })}
+            />
+          </aside>
+          <SplitDivider
+            ratio={shellPrefs.splitRatio}
+            containerRef={splitContainerRef}
+            onChangeRatio={(next) => updateShellPrefs({ splitRatio: next })}
+          />
+        </>
+      )}
+
       {/* Active Workspace Screen */}
-      <div className="stable-main flex-1 min-h-0 flex flex-col relative">
+      <div data-stable-region="stage" className="stable-main flex-1 min-h-0 min-w-0 flex flex-col relative">
         {activeTab === 'system' && (
           <ErrorBoundary scope="System">
           <Suspense fallback={<LazyViewFallback />}>
@@ -4820,6 +5064,7 @@ export default function App() {
                 diceTrayOpen={diceTrayOpen}
                 onOpenTackRoom={() => setTackRoomModalOpen(true)}
                 onOpenDiceTray={() => setDiceTrayOpen((v) => !v)}
+                onOpenChatboxStudio={() => setChatboxStudioOpen(true)}
                 onRollCommand={handleRollCommand}
                 onRunTackRoomScript={handleRunTackRoomScript}
                 onResumePendingDiceRoll={() => setDiceTrayOpen(true)}
@@ -5083,7 +5328,56 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
-      </div>
+      </div>{/* End Stage */}
+
+      {isAlmanacShell && inActiveChatView && (
+        <AlmanacMarginNotes
+          character={effectiveActiveCharacter ?? activeCharacter ?? null}
+          thread={activeThread ?? null}
+          personaName={activeChatPersona.name}
+          assembledPrompt={assembledPrompt}
+          open={shellPrefs.almanacNotesOpen}
+          onToggleOpen={() => updateShellPrefs({ almanacNotesOpen: !shellPrefs.almanacNotesOpen })}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+        />
+      )}
+      </div>{/* End Center Stage Row */}
+
+      {isArenaShell && (
+        <ArenaFloatingDock
+          tabs={shellTabs}
+          activeTab={activeTab}
+          onSelectTab={(id) => handleTabSelect(id as AppTab)}
+          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+        />
+      )}
+      </div>{/* End Right Column Wrapper */}
+
+      {/* Farrier (Studio Workbench) Right Context Inspector */}
+      {isFarrierShell && (
+        <ContextInspector
+          character={effectiveActiveCharacter ?? activeCharacter ?? null}
+          thread={activeThread ?? null}
+          personas={store.personas}
+          activePersonaId={activeChatPersona.id}
+          presets={store.presets}
+          activePresetId={activePreset.id}
+          assembledPrompt={assembledPrompt}
+          settings={store.settings}
+          open={shellPrefs.inspectorOpen}
+          mobileOpen={mobileInspectorOpen}
+          onCloseMobile={() => setMobileInspectorOpen(false)}
+          onSelectPersona={handleChatSelectPersona}
+          onSelectPreset={handleChatSelectPreset}
+          onOpenChatbox={() => setChatboxStudioOpen(true)}
+          onOpenCustomize={() => setGlobalCustomizeOpen(true)}
+          onOpenCommandPalette={handleOpenCommandPalette}
+          onOpenDice={() => setDiceTrayOpen((v) => !v)}
+          onOpenTackRoom={() => setTackRoomModalOpen(true)}
+          onEditCharacter={(card) => setEditorModal({ mode: 'edit', card })}
+        />
+      )}
 
       {/* Shared Tack Room Manager Modal (accessible from Settings or Chat Header) */}
       {tackRoomModalOpen && (
@@ -5210,13 +5504,45 @@ export default function App() {
         }}
       />
 
-      {showUltraZenBlob && (
+      {showUltraZenBlob && !isArenaShell && (
         <UltraZenBlobNav
           tabs={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon }))}
           activeTab={activeTab}
           onSelectTab={(id) => handleTabSelect(id as AppTab)}
           onStepTab={handleStepTab}
         />
+      )}
+
+      {chatboxStudioOpen && (
+        <Suspense fallback={null}>
+          <ChatboxStudioModal
+            settings={store.settings}
+            onPatchSettings={handleUpdateSettingsPatch}
+            onClose={() => setChatboxStudioOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {globalCustomizeOpen && (
+        <Suspense fallback={null}>
+          <ThemePickerModal
+            currentTheme={store.settings.theme}
+            currentCustomCss={store.settings.customCss || ''}
+            settings={store.settings}
+            onPatchSettings={handleUpdateSettingsPatch}
+            onSelectTheme={(t) => handleSelectTheme(t, true)}
+            onSelectLayout={(preset) => {
+              const nextSettings = applyLayoutPresetToSettings(store.settings, preset);
+              setStore((prev) => ({ ...prev, settings: nextSettings }));
+              notify(
+                preset.id === 'studio-classic'
+                  ? 'Reset layout to Studio Classic'
+                  : `Applied ${preset.label} layout`
+              );
+            }}
+            onClose={() => setGlobalCustomizeOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Draft-First Create / Edit Character Modal */}

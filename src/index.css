@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Fraunces", Georgia, serif;
@@ -1139,6 +1140,96 @@
   animation: stable-dice-num-pop 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* =====================================================================
+ * Experiences Layer (lightweight root data-exp-* tokens — zero bundle bloat)
+ * ===================================================================== */
+:root[data-exp-measure] .stable-chat-column {
+  max-width: var(--exp-measure, 52rem);
+}
+
+:root[data-exp-density] .stable-chat-column > :not([hidden]) ~ :not([hidden]) {
+  margin-top: var(--exp-msg-gap, 0.9rem);
+}
+
+:root[data-exp-density] .stable-msg-row {
+  padding-top: var(--exp-msg-pad-y, 0.875rem);
+  padding-bottom: var(--exp-msg-pad-y, 0.875rem);
+  padding-left: var(--exp-msg-pad-x, 1.125rem);
+  padding-right: var(--exp-msg-pad-x, 1.125rem);
+}
+
+:root[data-exp-corners="sharp"] .stable-msg-row,
+:root[data-exp-corners="soft"] .stable-msg-row,
+:root[data-exp-corners="pill"] .stable-msg-row {
+  border-radius: var(--exp-radius);
+}
+
+:root[data-exp-corners="sharp"] .stable-composer-box,
+:root[data-exp-corners="soft"] .stable-composer-box,
+:root[data-exp-corners="pill"] .stable-composer-box {
+  border-radius: var(--exp-radius);
+}
+
+:root[data-exp-surface="flat"] .stable-msg-row {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-exp-surface="layered"] .stable-msg-row {
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-exp-surface="glass"] .stable-msg-row {
+  background: color-mix(in srgb, var(--bg-surface) 74%, transparent);
+  backdrop-filter: blur(12px) saturate(1.18);
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-exp-texture="dots"] .stable-chat-scroll {
+  background-image: radial-gradient(color-mix(in srgb, var(--text-muted) 16%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+:root[data-exp-texture="grid"] .stable-chat-scroll {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--border-subtle) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--border-subtle) 55%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+:root[data-exp-texture="paper"] .stable-chat-scroll {
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 27px,
+      color-mix(in srgb, var(--border-subtle) 32%, transparent) 28px
+    );
+}
+
+:root[data-exp-composer="compact"] .stable-composer-dock {
+  padding-top: 0.35rem;
+  padding-bottom: 0.35rem;
+}
+
+:root[data-exp-motion="subtle"] *,
+:root[data-exp-motion="subtle"] *::before,
+:root[data-exp-motion="subtle"] *::after {
+  transition-duration: 90ms !important;
+  animation-duration: 120ms !important;
+}
+
+:root[data-exp-motion="off"] *,
+:root[data-exp-motion="off"] *::before,
+:root[data-exp-motion="off"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1148,3 +1239,64 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* =====================================================================
+ * Saddles Full-App Shell Architectures (low specificity for Custom CSS)
+ * ===================================================================== */
+
+/* Almanac (Editorial Salon): book-page measure, relaxed rhythm, quiet chrome */
+:root[data-stable-shell="almanac"] .stable-chat-column {
+  max-width: min(var(--exp-measure, 44rem), 46rem);
+}
+
+:root[data-stable-shell="almanac"] .stable-msg-row {
+  background: transparent;
+  border-color: transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-stable-shell="almanac"] .stable-chat-header {
+  background: var(--bg-app);
+  border-bottom-color: var(--border-strong);
+}
+
+/* Arena (Cinema Stage): airy spotlight prose & lifted bottom dock */
+:root[data-stable-shell="arena"] .stable-chat-scroll {
+  padding-top: 1.5rem;
+  padding-bottom: 1.5rem;
+}
+
+:root[data-stable-shell="arena"] .stable-composer-dock {
+  background: color-mix(in srgb, var(--bg-header) 84%, transparent);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+}
+
+/* Bridle (Command Deck): compact zero-fluff reading & chrome density */
+:root[data-stable-shell="bridle"] .stable-chat-header {
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+:root[data-stable-shell="bridle"] .stable-composer-dock {
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+:root[data-stable-shell="bridle"] .stable-chat-column {
+  max-width: 100%;
+}
+
+/* Farrier (Studio Workbench): crisp single-elevation hairline stage */
+:root[data-stable-shell="farrier"] .stable-chat-header {
+  background: var(--bg-app);
+  border-bottom-color: var(--border-subtle);
+}
+
+/* Double Stall (Split Theater): balanced reading column inside split pane */
+:root[data-stable-shell="double-stall"] .stable-chat-column {
+  max-width: min(var(--exp-measure, 50rem), 100%);
+}
+

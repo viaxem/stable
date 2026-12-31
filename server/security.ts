@@ -230,10 +230,7 @@ export function isAllowedRequestHost(rawHostHeader: string | undefined): boolean
   }
   if (isCloudRunEnv()) {
     const cloudRunAllowed = getCloudRunAllowedHostnames();
-    if (cloudRunAllowed.size > 0) {
-      return cloudRunAllowed.has(hostname);
-    }
-    return hostname.endsWith('.run.app');
+    return cloudRunAllowed.size > 0 && cloudRunAllowed.has(hostname);
   }
   return false;
 }
@@ -295,9 +292,7 @@ export function isSameOriginRequest(
         isLoopbackHost(effectiveReqHost) &&
         (() => {
           const cloudRunAllowed = getCloudRunAllowedHostnames();
-          return cloudRunAllowed.size > 0
-            ? cloudRunAllowed.has(originHost)
-            : originHost.endsWith('.run.app');
+          return cloudRunAllowed.size > 0 && cloudRunAllowed.has(originHost);
         })()
       ) {
         effectiveReqHost = originHost;

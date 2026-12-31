@@ -32,9 +32,9 @@ import { getActiveMessageText } from '../../core/coreUtils';
 import { resolveMacros } from '../../core/macros';
 import { applyRegexRules, splitReasoning } from '../../core/prose';
 import { DEFAULT_REASONING_CONFIG } from '../../core/seedData';
-import { getActiveDiceRollConfig } from '../../core/tackRoom';
+import { getActiveDiceRollConfig, type TackRoomSettings } from '../../core/tackRoom';
 import { mergeRegexRules } from '../../core/tackRoomRuntime';
-import { AvatarPortrait, getAvatarShapeClass } from '../AvatarPortrait';
+import { AvatarPortrait, getAvatarShapeClass, isPolygonAvatarShape } from '../AvatarPortrait';
 import { AttachmentThumb } from '../ChatComposer';
 import { ColorfulEditor } from '../ColorfulEditor';
 import { DiceRollTopStrip } from './DiceRollMarkers';
@@ -64,6 +64,8 @@ export interface MemoizedMessageRowProps {
   lastMessageAt?: number;
   settings: UserSettings;
   reasoningCfg: typeof DEFAULT_REASONING_CONFIG;
+  effectiveTackRoom?: TackRoomSettings;
+  effectiveRegexRules?: import('../../types/sable').RegexRule[];
   onStartEdit: (msgId: string, rawText: string) => void;
   onEditingDraftChange: (val: string) => void;
   onCancelEdit: () => void;
@@ -112,6 +114,8 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     lastMessageAt,
     settings,
     reasoningCfg,
+    effectiveTackRoom,
+    effectiveRegexRules: effectiveRegexRulesProp,
     onStartEdit,
     onEditingDraftChange,
     onCancelEdit,
@@ -217,20 +221,21 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     const combinedThinking = [storedReasoning, parsed.thinking].filter(Boolean).join('\n\n').trim();
     const rawDisplayBody =
       !isUser && reasoningEnabled && reasoningCfg.autoParse ? parsed.content : resolvedText;
+    const resolvedTackRoom = effectiveTackRoom ?? settings.tackRoom;
     const effectiveRegexRules = useMemo(
-      () => mergeRegexRules(settings.regexRules, settings.tackRoom),
-      [settings.regexRules, settings.tackRoom]
+      () => effectiveRegexRulesProp ?? mergeRegexRules(settings.regexRules, resolvedTackRoom),
+      [effectiveRegexRulesProp, settings.regexRules, resolvedTackRoom]
     );
     const displayBody = useMemo(
       () => applyRegexRules(rawDisplayBody, effectiveRegexRules, 'display'),
       [rawDisplayBody, effectiveRegexRules]
     );
-    const activeDiceRolls = !isOoc && settings.tackRoom?.enabled
+    const activeDiceRolls = !isOoc && resolvedTackRoom?.enabled
       ? msg.swipesDiceRolls?.[msg.activeSwipeIndex] ?? null
       : null;
     const activeDiceCfg = useMemo(
-      () => (activeDiceRolls && activeDiceRolls.length > 0 ? getActiveDiceRollConfig(settings.tackRoom) : null),
-      [activeDiceRolls, settings.tackRoom]
+      () => (activeDiceRolls && activeDiceRolls.length > 0 ? getActiveDiceRollConfig(resolvedTackRoom) : null),
+      [activeDiceRolls, resolvedTackRoom]
     );
     const dicePlacement = activeDiceCfg?.markerPlacement ?? 'inline';
     const showDiceMarkers = Boolean(
@@ -404,16 +409,21 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   type="button"
                   aria-label={`Expand ${displayName} portrait`}
                   onClick={() => onZoomImage({ src: avatarSrc, alt: displayName })}
-                  className={`${getAvatarShapeClass(settings.avatarShape)} cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]`}
+                  className={`${
+                    isPolygonAvatarShape(settings.avatarShape)
+                      ? 'rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]'
+                      : `${getAvatarShapeClass(settings.avatarShape)} focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]`
+                  } cursor-zoom-in transition-transform hover:scale-[1.03]`}
                 >
                   <AvatarPortrait
                     src={avatarSrc}
                     name={displayName}
                     shape={settings.avatarShape}
+                    fitMode={settings.avatarFitMode}
+                    borderStyle={settings.avatarBorderStyle}
                     size="sm"
                     scale={settings.avatarScale ?? 100}
                     forbidExternalMedia={settings.forbidExternalMedia}
-                    className="ring-1 ring-[var(--ring-avatar)] hover:ring-[var(--accent)] transition-all"
                   />
                 </button>
               ) : (
@@ -421,10 +431,11 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                   src={isOoc && isUser ? personaAvatar : avatarSrc}
                   name={displayName}
                   shape={settings.avatarShape}
+                  fitMode={settings.avatarFitMode}
+                  borderStyle={settings.avatarBorderStyle}
                   size="sm"
                   scale={settings.avatarScale ?? 100}
                   forbidExternalMedia={settings.forbidExternalMedia}
-                  className="ring-1 ring-[var(--ring-avatar)]"
                 />
               )}
             </div>
@@ -445,16 +456,21 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                       type="button"
                       aria-label={`Expand ${displayName} portrait`}
                       onClick={() => onZoomImage({ src: avatarSrc, alt: displayName })}
-                      className={`shrink-0 ${getAvatarShapeClass(settings.avatarShape)} cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--accent)]`}
+                      className={`shrink-0 ${
+                        isPolygonAvatarShape(settings.avatarShape)
+                          ? 'rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]'
+                          : `${getAvatarShapeClass(settings.avatarShape)} focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]`
+                      } cursor-zoom-in transition-transform hover:scale-[1.03]`}
                     >
                       <AvatarPortrait
                         src={avatarSrc}
                         name={displayName}
                         shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
                         size="sm"
                         scale={settings.avatarScale ?? 100}
                         forbidExternalMedia={settings.forbidExternalMedia}
-                        className="ring-1 ring-[var(--ring-avatar)] hover:ring-[var(--accent)] transition-all"
                       />
                     </button>
                   ) : (
@@ -462,10 +478,12 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                       src={isOoc && isUser ? personaAvatar : avatarSrc}
                       name={displayName}
                       shape={settings.avatarShape}
+                      fitMode={settings.avatarFitMode}
+                      borderStyle={settings.avatarBorderStyle}
                       size="sm"
                       scale={settings.avatarScale ?? 100}
                       forbidExternalMedia={settings.forbidExternalMedia}
-                      className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                      className="shrink-0"
                     />
                   ))}
                 {showBubbleNames && (

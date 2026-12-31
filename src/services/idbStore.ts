@@ -899,25 +899,33 @@ function backfillMissingPageThreadIds(
   entries: Array<{ key: string; record: KeyedCompressedRecord; threadId: string }>
 ): void {
   if (!hasIndexedDB() || entries.length === 0) return;
-  void withFreshDbRetry(
-    (db) =>
-      new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(IDB_THREAD_PAGES_STORE, 'readwrite');
-        const store = tx.objectStore(IDB_THREAD_PAGES_STORE);
-        for (const item of entries) {
-          store.put({
-            ...item.record,
-            id: item.key,
-            threadId: item.threadId,
-          });
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error('Page index backfill failed.'));
-        tx.onabort = () => reject(tx.error ?? new Error('Page index backfill aborted.'));
-      })
-  ).catch(() => {
-    // Non-fatal background index repair; direct-key reads keep working regardless
-  });
+  const runBackfill = () =>
+    withDbLock('exclusive', () =>
+      withFreshDbRetry(
+        (db) =>
+          new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(IDB_THREAD_PAGES_STORE, 'readwrite');
+            const store = tx.objectStore(IDB_THREAD_PAGES_STORE);
+            for (const item of entries) {
+              store.put({
+                ...item.record,
+                id: item.key,
+                threadId: item.threadId,
+              });
+            }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error ?? new Error('Page index backfill failed.'));
+            tx.onabort = () => reject(tx.error ?? new Error('Page index backfill aborted.'));
+          })
+      )
+    ).catch(() => {
+      // Non-fatal background index repair; direct-key reads keep working regardless
+    });
+
+  persistQueue = persistQueue.then(runBackfill, runBackfill).then(
+    () => undefined,
+    () => undefined
+  );
 }
 
 async function idbGetPagesForThread(

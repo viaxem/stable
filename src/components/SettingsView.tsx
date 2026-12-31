@@ -11,6 +11,7 @@ import {
   EyeOff,
   HardDrive,
   Maximize2,
+  MessageSquareText,
   Package,
   Palette,
   RotateCcw,
@@ -67,9 +68,16 @@ const RichTextEditorModal = lazy(() =>
 const ThemePickerModal = lazy(() =>
   import('./ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
 );
+const ChatboxStudioModal = lazy(() =>
+  import('./ChatboxStudioModal').then((m) => ({ default: m.ChatboxStudioModal }))
+);
+const ShellBlueprintPanel = lazy(() =>
+  import('./ShellBlueprintPanel').then((m) => ({ default: m.ShellBlueprintPanel }))
+);
 const TackRoomModal = lazy(() =>
   import('./TackRoomModal').then((m) => ({ default: m.TackRoomModal }))
 );
+import { getShellDefinition, normalizeShellId } from '../core/shells';
 
 export const APP_VERSION = 'v0.1.1-alpha';
 
@@ -143,6 +151,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [customCssOpen, setCustomCssOpen] = useState(false);
   const [cssEditorExpanded, setCssEditorExpanded] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [chatboxModalOpen, setChatboxModalOpen] = useState(false);
   const [backupStatsModalOpen, setBackupStatsModalOpen] = useState(false);
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [resetModalMode, setResetModalMode] = useState<null | 'settings' | 'factory'>(null);
@@ -193,6 +202,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const isDirty =
     draft.avatarShape !== settings.avatarShape ||
+    (draft.avatarFitMode ?? 'fill') !== (settings.avatarFitMode ?? 'fill') ||
+    (draft.avatarBorderStyle ?? 'subtle') !== (settings.avatarBorderStyle ?? 'subtle') ||
     (draft.avatarPlacement ?? 'above') !== (settings.avatarPlacement ?? 'above') ||
     (draft.avatarScale ?? 100) !== (settings.avatarScale ?? 100) ||
     (draft.bubbleAlignment ?? 'default') !== (settings.bubbleAlignment ?? 'default') ||
@@ -611,25 +622,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[var(--text-primary)] truncate flex items-center gap-1.5">
                   <span className="truncate">
+                    {getShellDefinition(normalizeShellId(settings.shellId)).label} ·{' '}
                     {currentTheme.label} ·{' '}
                     {activeLayoutPreset?.label ?? 'Custom CSS'}
                   </span>
-                  <BetaLabel title="Experimental app-wide CSS layouts — layout and controls may evolve." />
+                  <BetaLabel title="Full-app Saddle shells, paired themes, and CSS layouts." />
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] truncate">
                   {currentTheme.description}
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              data-testid="open-customize-btn"
-              onClick={() => setThemeModalOpen(true)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors shrink-0"
-            >
-              <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
-              Customize...
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="open-chatbox-studio-btn"
+                onClick={() => setChatboxModalOpen(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap"
+              >
+                <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Customize Chatbox...
+              </button>
+              <button
+                type="button"
+                data-testid="open-customize-btn"
+                onClick={() => setThemeModalOpen(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap"
+              >
+                <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Customize...
+              </button>
+            </div>
           </div>
 
           {/* Ultra Zen Mode (moved under Customize since it reshapes appearance) */}
@@ -671,10 +694,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     src=""
                     name="Preview"
                     shape={draft.avatarShape}
+                    fitMode={draft.avatarFitMode ?? 'fill'}
+                    borderStyle={draft.avatarBorderStyle ?? 'subtle'}
                     size="lg"
                     scale={draft.avatarScale ?? 100}
                     fallbackIcon={<User className="w-7 h-7 text-[var(--accent)]" />}
-                    className="ring-1 ring-[var(--ring-avatar)]"
                   />
                 )}
               </div>
@@ -786,6 +810,86 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-[var(--text-secondary)]">
+                      Avatar Framing
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      Fill crops cleanly toward faces; Fit preserves full image proportions without grey bars.
+                    </div>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
+                    {(
+                      [
+                        { id: 'fill', label: 'Fill Shape' },
+                        { id: 'fit', label: 'Fit Image' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (draft.avatarFitMode ?? 'fill') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSavePromptMsg(null);
+                            setDraft((prev) => ({ ...prev, avatarFitMode: opt.id }));
+                          }}
+                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-secondary)]">
+                      Avatar Border
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      Outer border drawn cleanly around every shape, including polygons.
+                    </div>
+                  </div>
+                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
+                    {(
+                      [
+                        { id: 'subtle', label: 'Subtle' },
+                        { id: 'accent', label: 'Accent' },
+                        { id: 'bold', label: 'Crisp' },
+                        { id: 'none', label: 'None' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = (draft.avatarBorderStyle ?? 'subtle') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSavePromptMsg(null);
+                            setDraft((prev) => ({ ...prev, avatarBorderStyle: opt.id }));
+                          }}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-[var(--text-secondary)]">
                       Chat Bubble Alignment
                     </div>
                     <div className="text-[10px] text-[var(--text-muted)]">
@@ -840,9 +944,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   src=""
                   name="Sample Character"
                   shape={draft.avatarShape}
+                  fitMode={draft.avatarFitMode ?? 'fill'}
+                  borderStyle={draft.avatarBorderStyle ?? 'subtle'}
                   size="sm"
                   scale={draft.avatarScale ?? 100}
-                  className="ring-1 ring-[var(--ring-avatar)] shrink-0 mt-0.5"
+                  className="shrink-0 mt-0.5"
                 />
               )}
               <div className="flex-1 min-w-0 space-y-2">
@@ -853,9 +959,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         src=""
                         name="Sample Character"
                         shape={draft.avatarShape}
+                        fitMode={draft.avatarFitMode ?? 'fill'}
+                        borderStyle={draft.avatarBorderStyle ?? 'subtle'}
                         size="sm"
                         scale={draft.avatarScale ?? 100}
-                        className="ring-1 ring-[var(--ring-avatar)] shrink-0"
+                        className="shrink-0"
                       />
                     )}
                     <span className="font-display text-sm font-semibold text-[var(--text-primary)]">
@@ -1419,6 +1527,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }}
                   className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-xs font-mono leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none overflow-y-auto"
                 />
+
+                <Suspense fallback={null}>
+                  <ShellBlueprintPanel
+                    customCssDisabled={Boolean(settings.customCssDisabled)}
+                    onToggleCustomCssDisabled={(disabled) => {
+                      const nextSettings: UserSettings = { ...settings, customCssDisabled: disabled };
+                      setDraft((prev) => ({ ...prev, customCssDisabled: disabled }));
+                      onUpdateSettings(nextSettings);
+                      onNotify(disabled ? 'Custom CSS paused safely' : 'Custom CSS resumed');
+                    }}
+                    onInsertSnippet={(snippet) => {
+                      setSavePromptMsg(null);
+                      setDraft((prev) => ({
+                        ...prev,
+                        customCss: prev.customCss.trim()
+                          ? `${prev.customCss.trimEnd()}\n\n${snippet}\n`
+                          : `${snippet}\n`,
+                      }));
+                      onNotify('Appended CSS snippet — click Save to apply');
+                    }}
+                  />
+                </Suspense>
               </div>
             )}
           </div>
@@ -1547,11 +1677,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       </div>
 
+      {chatboxModalOpen && (
+        <Suspense fallback={null}>
+          <ChatboxStudioModal
+            settings={settings}
+            onPatchSettings={(patch, notice) => {
+              const nextSettings: UserSettings = { ...settings, ...patch };
+              setSavePromptMsg(null);
+              setDraft((prev) => ({ ...prev, ...patch }));
+              onUpdateSettings(nextSettings);
+              if (notice) onNotify(notice);
+            }}
+            onClose={() => setChatboxModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
       {themeModalOpen && (
         <Suspense fallback={null}>
           <ThemePickerModal
             currentTheme={settings.theme}
             currentCustomCss={settings.customCss || ''}
+            settings={settings}
+            onPatchSettings={(patch, notice) => {
+              const nextSettings: UserSettings = { ...settings, ...patch };
+              setSavePromptMsg(null);
+              setDraft((prev) => ({ ...prev, ...patch }));
+              onUpdateSettings(nextSettings);
+              if (notice) onNotify(notice);
+            }}
             onSelectTheme={onSelectTheme}
             onSelectLayout={(preset: CustomCssPreset) => {
               const keptCustom = draft.formattingPresetId === 'custom';

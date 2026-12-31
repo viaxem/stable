@@ -719,7 +719,7 @@ export const ChatTreeCanvas: React.FC<ChatTreeCanvasProps> = ({
                               shape={avatarShape}
                               size="xs"
                               forbidExternalMedia={forbidExternalMedia}
-                              className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                              className="shrink-0"
                             />
                           );
                         })()}

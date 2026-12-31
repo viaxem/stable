@@ -10,6 +10,7 @@ import {
 import { createGeminiClient } from './gemini';
 import {
   buildEndpointTarget,
+  classifyProxyErrorStatus,
   readNodeBodyCapped,
   requestPinnedUpstream,
 } from './http';
@@ -183,7 +184,8 @@ export function registerEmbeddingRoutes(app: express.Express): void {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Embedding request failed.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }

@@ -10,6 +10,7 @@ import {
 } from './config';
 import {
   buildEndpointTarget,
+  classifyProxyErrorStatus,
   readNodeBodyCapped,
   readNodeBufferCapped,
   requestPinnedUpstream,
@@ -95,7 +96,8 @@ export function registerAudioRoutes(app: express.Express): void {
       res.status(200).send(audioBuf);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'TTS audio request failed.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }
@@ -192,7 +194,8 @@ export function registerAudioRoutes(app: express.Express): void {
       res.json({ text: typeof parsed?.text === 'string' ? parsed.text : '' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Audio transcription request failed.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const errStatus = classifyProxyErrorStatus(err);
+      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
     } finally {
       releaseProxySlot();
     }

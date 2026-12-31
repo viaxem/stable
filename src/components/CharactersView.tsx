@@ -390,6 +390,8 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                           <StackedRoomAvatars
                             members={memberCards}
                             shape={settings.avatarShape}
+                            fitMode={settings.avatarFitMode}
+                            borderStyle={settings.avatarBorderStyle}
                             size="sm"
                             forbidExternalMedia={settings.forbidExternalMedia}
                           />
@@ -398,9 +400,11 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                             src={leadChar?.avatar}
                             name={displayTitle}
                             shape={settings.avatarShape}
+                            fitMode={settings.avatarFitMode}
+                            borderStyle={settings.avatarBorderStyle}
                             size="sm"
                             forbidExternalMedia={settings.forbidExternalMedia}
-                            className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                            className="shrink-0"
                           />
                         )}
                         <div className="min-w-0 flex-1">
@@ -823,9 +827,11 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                         src={char.avatar}
                         name={displayTitle}
                         shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
                         size="sm"
                         forbidExternalMedia={settings.forbidExternalMedia}
-                        className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                        className="shrink-0"
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <h3 className="font-display text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors truncate">
@@ -1029,9 +1035,11 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
                           src={char.avatar}
                           name={displayTitle}
                           shape={settings.avatarShape}
+                          fitMode={settings.avatarFitMode}
+                          borderStyle={settings.avatarBorderStyle}
                           size="lg"
                           forbidExternalMedia={settings.forbidExternalMedia}
-                          className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                          className="shrink-0"
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <h3 className="font-display text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors truncate">

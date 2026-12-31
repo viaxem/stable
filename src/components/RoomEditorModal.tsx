@@ -204,7 +204,7 @@ export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
                       shape={avatarShape}
                       size="xs"
                       forbidExternalMedia={forbidExternalMedia}
-                      className="shrink-0 ring-1 ring-[var(--ring-avatar)]"
+                      className="shrink-0"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium truncate">{title}</div>

@@ -55,6 +55,14 @@ import {
   type SableStoreState,
 } from './themes';
 import { sanitizeCustomCssForPrivacy, stripStyleBreakout } from './cssPrivacy';
+import {
+  normalizeAvatarBorderStyle,
+  normalizeAvatarFitMode,
+  normalizeExperienceConfig,
+  normalizeExperiencePresetId,
+  normalizeSavedExperiences,
+} from '../../core/experiences';
+import { normalizeShellId, normalizeShellPrefs } from '../../core/shells';
 
 export function createInitialState(): SableStoreState {
   const defaultPersonaId = DEFAULT_PERSONAS[0]?.id ?? '';
@@ -602,8 +610,15 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
             )
           : [],
         avatarShape: normalizeAvatarShape(rawSettings.avatarShape),
+        avatarFitMode: normalizeAvatarFitMode(rawSettings.avatarFitMode),
+        avatarBorderStyle: normalizeAvatarBorderStyle(rawSettings.avatarBorderStyle),
         avatarPlacement: normalizeAvatarPlacement(rawSettings.avatarPlacement),
         avatarScale: clampAvatarScale(rawSettings.avatarScale),
+        shellId: normalizeShellId(rawSettings.shellId),
+        shellPrefs: normalizeShellPrefs(rawSettings.shellPrefs),
+        experiencePresetId: normalizeExperiencePresetId(rawSettings.experiencePresetId),
+        experienceConfig: normalizeExperienceConfig(rawSettings.experienceConfig),
+        customExperiences: normalizeSavedExperiences(rawSettings.customExperiences),
         bubbleAlignment:
           rawSettings.bubbleAlignment === 'left' ||
           rawSettings.bubbleAlignment === 'split' ||
@@ -644,6 +659,7 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
           typeof rawSettings.customCss === 'string'
             ? stripStyleBreakout(rawSettings.customCss.slice(0, 200_000))
             : '',
+        customCssDisabled: Boolean(rawSettings.customCssDisabled),
         autoScrollOnStream: rawSettings.autoScrollOnStream ?? true,
         sendOnEnter: rawSettings.sendOnEnter ?? true,
         stripOocTags: rawSettings.stripOocTags ?? true,

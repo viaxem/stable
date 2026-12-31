@@ -205,8 +205,11 @@ function requestPinnedUpstreamOnce(params: {
         return;
       }
       upstreamRes.setTimeout(idleTimeoutMs, () => {
-        upstreamRes.destroy(new Error('Upstream stream timed out due to inactivity.'));
+        const idleErr = new Error('Upstream stream timed out due to inactivity.');
+        idleErr.name = 'TimeoutError';
+        upstreamRes.destroy(idleErr);
       });
+      req.setTimeout(0);
       if (!settled) {
         settled = true;
         resolve(upstreamRes);
@@ -220,6 +223,7 @@ function requestPinnedUpstreamOnce(params: {
     });
 
     req.on('error', (err) => {
+      req.setTimeout(0);
       if (!settled) {
         settled = true;
         cleanup();
@@ -270,6 +274,39 @@ export async function requestPinnedUpstream(params: {
     }
   }
   throw lastErr ?? new Error('Upstream connection failed.');
+}
+
+const UPSTREAM_TIMEOUT_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+
+const UPSTREAM_BAD_GATEWAY_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'EAI_AGAIN',
+  'ERR_STREAM_PREMATURE_CLOSE',
+]);
+
+export function classifyProxyErrorStatus(err: unknown): 400 | 502 | 504 {
+  if (err && typeof err === 'object') {
+    const name = String((err as Error).name ?? '');
+    const code = String((err as NodeJS.ErrnoException).code ?? '');
+    const msg = String((err as Error).message ?? '');
+    if (name === 'TimeoutError' || UPSTREAM_TIMEOUT_CODES.has(code) || /timed out/i.test(msg)) {
+      return 504;
+    }
+    if (UPSTREAM_BAD_GATEWAY_CODES.has(code) || /redirect|socket hang up|unexpected end|bad gateway/i.test(msg)) {
+      return 502;
+    }
+  }
+  return 400;
 }
 
 export async function readNodeBodyCapped(

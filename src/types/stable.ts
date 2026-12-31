@@ -580,6 +580,81 @@ export type AvatarShape =
 
 export type AvatarPlacement = 'above' | 'side';
 
+export type AvatarFitMode = 'fill' | 'fit';
+
+export type AvatarBorderStyle = 'subtle' | 'accent' | 'bold' | 'none';
+
+export type ShellId =
+  | 'stable'
+  | 'farrier'
+  | 'arena'
+  | 'almanac'
+  | 'bridle'
+  | 'double-stall';
+
+export type ShellSplitView =
+  | 'characters'
+  | 'personas'
+  | 'lorebooks'
+  | 'api'
+  | 'system'
+  | 'settings';
+
+export interface ShellPrefs {
+  rosterOpen: boolean;
+  railCollapsed: boolean;
+  inspectorOpen: boolean;
+  splitRatio: number;
+  splitPaneView: ShellSplitView;
+  arenaPortraitVisible: boolean;
+  almanacNotesOpen: boolean;
+}
+
+export type ExperiencePresetId =
+  | 'balanced'
+  | 'deep-reader'
+  | 'compact-relay'
+  | 'nocturne-stage'
+  | 'ink-paper'
+  | 'zen-sanctuary'
+  | 'custom';
+
+export type ExperienceMeasure = 'narrow' | 'standard' | 'wide' | 'full';
+export type ExperienceDensity = 'compact' | 'balanced' | 'airy';
+export type ExperienceCorners = 'theme' | 'sharp' | 'soft' | 'pill';
+export type ExperienceSurface = 'flat' | 'hairline' | 'layered' | 'glass';
+export type ExperienceTexture = 'none' | 'dots' | 'grid' | 'paper';
+export type ExperienceMotion = 'expressive' | 'subtle' | 'off';
+
+export interface ExperienceConfig {
+  measure: ExperienceMeasure;
+  density: ExperienceDensity;
+  corners: ExperienceCorners;
+  surface: ExperienceSurface;
+  texture: ExperienceTexture;
+  motion: ExperienceMotion;
+  compactComposer: boolean;
+  /** Empty string inherits the active theme's accent color */
+  accentOverride: string;
+}
+
+export interface SavedExperiencePreset {
+  id: string;
+  label: string;
+  description?: string;
+  config: ExperienceConfig;
+  avatarFitMode?: AvatarFitMode;
+  avatarBorderStyle?: AvatarBorderStyle;
+  avatarShape?: AvatarShape;
+  bubbleAlignment?: BubbleAlignment;
+  ultraZenMode?: boolean;
+  proseFontSize?: number;
+  proseLineHeight?: number;
+  theme?: ThemeId;
+  layoutId?: string;
+  createdAt: number;
+}
+
 export type BubbleAlignment = 'default' | 'left' | 'split' | 'compact';
 
 export type CharacterViewMode = 'default' | 'gallery' | 'compact';
@@ -635,10 +710,24 @@ export interface UserSettings {
   proseFontSize: number;
   proseLineHeight: number;
   avatarShape: AvatarShape;
+  /** How portrait images fit inside avatar borders ('fill' crops to fill, 'fit' preserves full image) */
+  avatarFitMode?: AvatarFitMode;
+  /** Outer border treatment around avatars ('subtle' | 'accent' | 'bold' | 'none') */
+  avatarBorderStyle?: AvatarBorderStyle;
   /** Where to render the speaker avatar relative to each chat message */
   avatarPlacement?: AvatarPlacement;
   /** Avatar size multiplier percentage (0 = off, 10 to 500, default 100) */
   avatarScale?: number;
+  /** Active full-app shell architecture ('stable' | 'farrier' | 'arena' | 'almanac' | 'bridle' | 'double-stall') */
+  shellId?: ShellId;
+  /** Panel open/collapsed/split preferences across full-app Saddles */
+  shellPrefs?: ShellPrefs;
+  /** Active top-level Experience UX bundle ('balanced' | 'deep-reader' | 'compact-relay' | 'nocturne-stage' | 'ink-paper' | 'zen-sanctuary' | 'custom') */
+  experiencePresetId?: ExperiencePresetId;
+  /** Fine-tuned Chatbox Studio overrides compiled to lightweight root CSS custom properties */
+  experienceConfig?: ExperienceConfig;
+  /** User-saved reusable Chatbox Studio snapshots (up to 24) */
+  customExperiences?: SavedExperiencePreset[];
   /** Chat message horizontal alignment ('default' defers to active layout, 'left', 'split', 'compact') */
   bubbleAlignment?: BubbleAlignment;
   /** Syntax-color *actions*, **bold**, `code`, and "quotes" while editing raw message text */
@@ -667,6 +756,8 @@ export interface UserSettings {
   preferCharInstructions: boolean;
   spoilerFreeMode: boolean;
   customCss: string;
+  /** Safe-reset toggle: temporarily pause Custom CSS without deleting it */
+  customCssDisabled?: boolean;
   autoScrollOnStream: boolean;
   sendOnEnter: boolean;
   stripOocTags: boolean;

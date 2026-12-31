@@ -327,9 +327,11 @@ function stripCssAtImports(css: string): string {
       let j = i + 7;
       let innerQuote: string | null = null;
       let parenDepth = 0;
+      let sawTarget = false;
       while (j < css.length) {
         const c = css[j];
         if (innerQuote) {
+          sawTarget = true;
           if (c === '\\' && j + 1 < css.length) {
             j += advanceCssStringEscape(css, j);
             continue;
@@ -342,14 +344,30 @@ function stripCssAtImports(css: string): string {
           continue;
         }
         if (c === '"' || c === "'") {
+          sawTarget = true;
           innerQuote = c;
         } else if (c === '(') {
+          sawTarget = true;
           parenDepth += 1;
         } else if (c === ')') {
           if (parenDepth > 0) parenDepth -= 1;
-        } else if (parenDepth === 0 && (c === ';' || c === '\n' || c === '\r')) {
-          if (c === ';') j += 1;
+        } else if (parenDepth === 0 && c === ';') {
+          j += 1;
           break;
+        } else if (parenDepth === 0 && (c === '\n' || c === '\r')) {
+          if (sawTarget) {
+            // Stop at newline only once we've seen the @import target (unless semicolon follows on next non-ws char)
+            let k = j + 1;
+            while (k < css.length && (css[k] === ' ' || css[k] === '\t' || css[k] === '\r' || css[k] === '\n')) {
+              k += 1;
+            }
+            if (css[k] === ';') {
+              j = k + 1;
+            }
+            break;
+          }
+        } else if (!/\s/.test(c)) {
+          sawTarget = true;
         }
         j += 1;
       }

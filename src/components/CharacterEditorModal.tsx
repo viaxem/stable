@@ -449,9 +449,10 @@ export const CharacterEditorModal: React.FC<CharacterEditorModalProps> = ({
                           src={draft.avatar}
                           name={draft.title?.trim() || draft.name || 'New'}
                           shape={settings.avatarShape}
+                          fitMode={settings.avatarFitMode}
+                          borderStyle={settings.avatarBorderStyle}
                           size="lg"
                           forbidExternalMedia={settings.forbidExternalMedia}
-                          className="ring-1 ring-[var(--ring-avatar)] hover:ring-[var(--accent)] transition-all"
                         />
                       </button>
                     ) : (
@@ -459,9 +460,10 @@ export const CharacterEditorModal: React.FC<CharacterEditorModalProps> = ({
                         src={draft.avatar}
                         name={draft.title?.trim() || draft.name || 'New'}
                         shape={settings.avatarShape}
+                        fitMode={settings.avatarFitMode}
+                        borderStyle={settings.avatarBorderStyle}
                         size="lg"
                         forbidExternalMedia={settings.forbidExternalMedia}
-                        className="ring-1 ring-[var(--ring-avatar)]"
                       />
                     )}
                     <div className="flex items-center gap-1">

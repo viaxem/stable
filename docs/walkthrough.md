@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 50+ across TypeScript client/core/worker/storage, Express `server.ts`, Rust `rust-server/src/main.rs`, PWA service worker (`public/sw.js`), CSP headers, and all UI components
-**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery security fixes patched
+**Reviewed Files**: 55+ across TypeScript client/core/worker/storage, Express `server.ts` / `server/*.ts`, Rust `rust-server/src/main.rs`, PWA service worker (`public/sw.js`), CSP headers, and all UI components
+**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery fixes + 5 full-stack Experiences-release hardening fixes patched
 
 This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Express (`server.ts`), Rust (`rust-server/src/main.rs`), IndexedDB v3 storage & fallback paths, Web Worker (`stableWorker.ts`), PWA service worker (`public/sw.js`), and UI rendering paths.
 
@@ -37,6 +37,11 @@ This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Exp
 
 | Unconditional `*.run.app` Host & Rust Anthropic JSON guard parity | `server.ts`, `rust-server/src/main.rs` | 125–132, 1095–1130; 1540 | `server.ts` unconditionally allowed any `*.run.app` Host header even outside Cloud Run or when `APP_URL` restricted allowed hosts, and omitted the `APP_URL` restriction when `!hasTrustProxy` on `.run.app` origins; `rust-server` omitted `/api/test/anthropic` and `/api/chat/anthropic` in `is_known_json_mutating_api_path`. | Medium | Fixed | Restricted `.run.app` acceptance in `server.ts` strictly to Cloud Run environments and exact `APP_URL` (+ `ais-dev-`/`ais-pre-` sibling) allowlist matching `rust-server`, aligned proxy-trust HTTPS port checks, and added Anthropic mutating endpoints to Rust pre-check. |
 | Card gallery `idb-asset://` mismatch & external lightbox link attributes | `src/core/media.ts`, `src/components/CardGalleryModal.tsx` | 26, 208 | `CardGalleryModal` checked deprecated `asset:` instead of `idb-asset://`, silently dropping IndexedDB-migrated character avatars and inline media (since `sanitizeMediaUrl` only allows standard web/data schemes); its external lightbox link also omitted `target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"`. | Low–Medium | Fixed | Extracted `collectCardImages` into `src/core/media.ts`, validated `idb-asset://` refs with `isValidFontAssetRef`, retained `sanitizeMediaUrl` & `forbidExternalMedia` checks, and hardened external lightbox download links. |
+| Cloud Run wildcard `*.run.app` fallback removal | `server/security.ts` | — | When `K_SERVICE` was set without `APP_URL` or `ALLOWED_HOSTS`, `isAllowedRequestHost` and `isSameOriginRequest` fell back to accepting any `*.run.app` hostname. | Medium | Fixed | Removed the blanket `*.run.app` wildcard fallback so only explicitly configured hosts or loopback origins are accepted. |
+| Multiline CSS `@import` privacy scan leak | `src/services/storage/cssPrivacy.ts` | — | `@import\nurl("https://...")` and `@import\r\n"..."` could stop early before finding the target URL, letting trailing external URLs survive sanitization when external media is blocked. | Medium | Fixed | Added `sawTarget` tracking across newlines in the `@import` scanner so multiline imports are stripped completely. |
+| Upstream proxy timeout cleanup & status classification | `server/http.ts`, `server/providers.ts`, `server/audio.ts`, `server/embeddings.ts` | — | `req.setTimeout` remained active on pooled connections after headers arrived, and upstream failures returned hardcoded `400` instead of distinguishing timeouts and network/redirect failures. | Low–Medium | Fixed | Cleared `req.setTimeout(0)` once response headers arrive (and on error), marked idle timeouts as `TimeoutError`, and added `classifyProxyErrorStatus` (`504` timeouts, `502` network/redirect errors, `400` validation errors). |
+| IndexedDB page backfill write serialization | `src/services/idbStore.ts` | — | `backfillMissingPageThreadIds` could run outside the exclusive persist queue/lock, risking overlapping writes during startup or sync. | Low–Medium | Fixed | Serialized `backfillMissingPageThreadIds` inside `persistQueue` and `withDbLock('exclusive', ...)`. |
+| Light/dark root class sync | `src/App.tsx`, `src/components/ChatView.tsx`, `src/index.css` | — | `index.html` started with `class="dark"` and never toggled it when switching to a light theme, causing light-mode surface detection in chat to treat surfaces as dark. | Low | Fixed | Added `@custom-variant dark (&:where(.dark, .dark *));` and synced `document.documentElement.classList.toggle('dark', !isLightTheme(...))` and `ChatView`'s `isDarkSurface` with the active theme. |
 
 ### Safeguards Verified
 
@@ -285,15 +290,27 @@ Extracted `collectCardImages` into `src/core/media.ts`, validating `idb-asset://
 
 ---
 
+### 13. Full-Stack Hardening Pass (Experiences Release)
+
+#### Summary
+| Field | Value |
+|---|---|
+| Affected Files | `server/security.ts`, `server/http.ts`, `server/providers.ts`, `server/audio.ts`, `server/embeddings.ts`, `src/services/storage/cssPrivacy.ts`, `src/services/idbStore.ts`, `src/App.tsx`, `src/components/ChatView.tsx`, `src/components/StreamingMessageBody.tsx`, `src/components/ProseText.tsx`, `src/components/chat/MessageRow.tsx` |
+| Regression Tests | `src/core/experiencesAndAudit.test.ts` (268/268 total tests passing) |
+
+#### Conclusion
+**Fix Verified** — Removed the blanket Cloud Run `*.run.app` wildcard fallback, fixed multiline CSS `@import` stripping, serialized IndexedDB page backfill under the exclusive write lock, cleared upstream keep-alive timeouts after response headers with proper `504`/`502`/`400` status mapping, and synced the root `dark` class with the active theme.
+
+---
+
 ## Verified Runtime & Benchmark Snapshot (`scripts/bench.ts` & `dist/`)
 
-- `dist/` bundle total: **2.5 MB** (`index-*.js`: 134 KB raw / 35 KB brotli; `vendor-react`: 205 KB / 59 KB brotli; `ChatView`: 163 KB / 35 KB brotli; `stableWorker`: 2.0 KB / 836 B brotli)
-- `Lorebook scan (1000 entries, 32KB, recursive)`: mean **15.813 ms**, p50 **9.942 ms**, p95 **52.403 ms**
-- `Prompt assembly + KV-cache (500 turns)`: mean **11.555 ms**, p50 **6.834 ms**, p95 **41.483 ms**
-- `Hybrid Memory Recall cold (200 digests + 500 msgs)`: mean **10.292 ms**, p50 **5.99 ms**, p95 **38.479 ms**
-- `Hybrid Memory Recall warm slab (200 digests + 500 msgs)`: mean **0.579 ms**, p50 **0.53 ms**, p95 **0.756 ms**
-- `STBL v3 encode (120 msgs + 256KB asset, compressed)`: mean **7.583 ms**, p50 **4.355 ms**, p95 **41.701 ms**
-- `STBL v3 decode + CRC-32C verify`: mean **8.101 ms**, p50 **5.627 ms**, p95 **36.74 ms**
-- `Instruct storyString prompt assembly (500 turns)`: mean **7.812 ms**, p50 **5.324 ms**, p95 **26.887 ms**
-- `WorkspaceStore slice update (1000 thread mutations)`: mean **0.991 ms**, p50 **0.979 ms**, p95 **1.16 ms**
+- Streaming micro-benchmark (18 paragraphs with `/gm` line-anchored display rule, 60 frames): **1.812 ms → 0.210 ms** (**8.62× faster**)
+- `Lorebook scan (1000 entries, 32KB, recursive)`: **11.11 ms → 10.39 ms** (p95 **17.94 ms → 15.54 ms**)
+- `Prompt assembly + KV-cache (500 turns)`: **8.90 ms → 9.28 ms**
+- `Hybrid Memory Recall cold`: **8.64 ms → 10.16 ms** | `warm slab`: **0.244 ms → 0.249 ms**
+- `STBL v3 encode (267,391 B)`: **6.08 ms → 6.74 ms** | `decode + CRC-32C`: **7.21 ms → 11.69 ms**
+- `WorkspaceStore slice update (1000 mutations)`: **1.64 ms → 2.01 ms**
+- `SSE line framing (2000 events, split)`: **1.50 ms → 1.44 ms** | `byte-scan`: **2.76 ms → 1.77 ms** | `cursor-indexOf`: **1.02 ms → 1.42 ms**
+- Bundle sizes (gzip): `index.js` **54.40 → 55.18 kB** (+0.78 kB), `ChatView.js` **56.44 → 56.72 kB** (+0.28 kB), `SettingsView.js` **19.49 → 19.89 kB** (+0.40 kB), lazy `ThemePickerModal.js` **5.23 → 9.50 kB** (+4.27 kB)
 

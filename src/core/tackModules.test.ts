@@ -276,6 +276,31 @@ describe('mergeModuleCatalogs and layout FX mapping', () => {
     assert.equal(hud.source, 'disk');
     assert.equal(hud.manifest.version, '1.1.0');
     assert.ok(merged.some((e) => e.manifest.id === 'custom-dice' && e.source === 'imported'));
+
+    // Authoritative scan when status-hud.stblmod.json is deleted from /modules -> only 3 disk + imported
+    const remainingDisk = BUNDLED_STARTER_MODULES.filter((m) => m.id !== 'status-hud').map(
+      (manifest): CachedTackModule => ({
+        manifest,
+        source: 'disk',
+        filename: `${manifest.id}.stblmod.json`,
+        cachedAt: 4000,
+      })
+    );
+    const pruned = mergeModuleCatalogs(merged, remainingDisk, { authoritativeDiskScan: true });
+    assert.equal(pruned.length, 4);
+    assert.equal(
+      pruned.some((e) => e.manifest.id === 'status-hud'),
+      false
+    );
+    assert.ok(pruned.some((e) => e.manifest.id === 'custom-dice' && e.source === 'imported'));
+
+    // Reloading after an authoritative scan (includeBuiltins: false) keeps deleted pack gone
+    const reloaded = mergeModuleCatalogs(pruned, [], { includeBuiltins: false });
+    assert.equal(reloaded.length, 4);
+    assert.equal(
+      reloaded.some((e) => e.manifest.id === 'status-hud'),
+      false
+    );
   });
 
   it('maps layout IDs to distinct activation FX kinds and labels', () => {

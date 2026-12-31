@@ -473,27 +473,46 @@ export function composeActiveModuleHooks(params: {
   };
 }
 
+export interface MergeModuleCatalogOptions {
+  /**
+   * When true, scannedDisk is treated as the authoritative contents of /modules:
+   * deleted disk/builtin packs are removed and BUNDLED_STARTER_MODULES are not re-injected.
+   */
+  authoritativeDiskScan?: boolean;
+  /**
+   * When false, skips seeding BUNDLED_STARTER_MODULES (used when restoring a previously disk-synced locker).
+   */
+  includeBuiltins?: boolean;
+}
+
 /**
  * Merges bundled, disk-scanned, and user-imported module catalogs by ID.
- * Priority: disk overrides bundled (so editing /modules takes effect), imported stays preserved.
+ * Priority: disk overrides bundled/imported with same ID; authoritative disk scans prune removed files.
  */
 export function mergeModuleCatalogs(
   existing: readonly CachedTackModule[],
-  scannedDisk: readonly CachedTackModule[]
+  scannedDisk: readonly CachedTackModule[],
+  options: MergeModuleCatalogOptions = {}
 ): CachedTackModule[] {
   const byId = new Map<string, CachedTackModule>();
   const now = Date.now();
+  const authoritative = Boolean(options.authoritativeDiskScan);
+  const includeBuiltins = options.includeBuiltins !== false && !authoritative;
 
-  for (const manifest of BUNDLED_STARTER_MODULES) {
-    byId.set(manifest.id, { manifest, source: 'builtin', cachedAt: now });
+  if (includeBuiltins) {
+    for (const manifest of BUNDLED_STARTER_MODULES) {
+      byId.set(manifest.id, { manifest, source: 'builtin', cachedAt: now });
+    }
   }
+
   for (const entry of existing) {
     if (entry.source === 'imported') {
       byId.set(entry.manifest.id, entry);
-    } else if (entry.source === 'disk') {
+    } else if (!authoritative && (entry.source === 'disk' || entry.source === 'builtin')) {
       byId.set(entry.manifest.id, entry);
     }
   }
+
   for (const diskEntry of scannedDisk) {
     byId.set(diskEntry.manifest.id, diskEntry);
   }

@@ -288,6 +288,17 @@ export const TackRoomModal: React.FC<TackRoomModalProps> = ({
             </p>
           )}
 
+          {modules.length === 0 && (
+            <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-app)]/40 px-4 py-6 text-center space-y-1">
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                No module packs in /modules or your locker
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Drop a <code className="font-mono">.stblmod.json</code> file into <code className="font-mono">/modules</code> and press Scan, or click Import Pack above.
+              </p>
+            </div>
+          )}
+
           {modules.map((entry) => {
             const { manifest, source } = entry;
             const installed = installedSet.has(manifest.id);

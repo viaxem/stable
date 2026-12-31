@@ -10,12 +10,55 @@ import {
 const TACK_LOCKER_STORAGE_KEY = 'stable_tack_locker_v1';
 const MAX_LOCKER_ENTRIES = 64;
 
+interface StoredTackLockerPayload {
+  version: 2;
+  diskSynced: boolean;
+  entries: CachedTackModule[];
+}
+
 function getStorage(): Storage | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null;
   } catch {
     return null;
   }
+}
+
+function isDiskSyncedInStorage(): boolean {
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(TACK_LOCKER_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as unknown;
+    return Boolean(
+      parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        (parsed as Record<string, unknown>).diskSynced === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeStoredEntries(rawEntries: unknown): CachedTackModule[] {
+  if (!Array.isArray(rawEntries)) return [];
+  const restored: CachedTackModule[] = [];
+  for (const item of rawEntries.slice(0, MAX_LOCKER_ENTRIES)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const checked = validateTackModule(rec.manifest);
+    if (!checked.ok || !checked.manifest) continue;
+    const source = rec.source === 'imported' || rec.source === 'disk' ? rec.source : 'builtin';
+    restored.push({
+      manifest: checked.manifest,
+      source,
+      ...(typeof rec.filename === 'string' ? { filename: rec.filename.slice(0, 128) } : {}),
+      cachedAt: typeof rec.cachedAt === 'number' ? rec.cachedAt : Date.now(),
+    });
+  }
+  return restored;
 }
 
 export function loadTackLocker(): CachedTackModule[] {
@@ -31,38 +74,43 @@ export function loadTackLocker(): CachedTackModule[] {
     const raw = storage.getItem(TACK_LOCKER_STORAGE_KEY);
     if (!raw) return bundled;
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return bundled;
-    const restored: CachedTackModule[] = [];
-    for (const item of parsed.slice(0, MAX_LOCKER_ENTRIES)) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const checked = validateTackModule(rec.manifest);
-      if (!checked.ok || !checked.manifest) continue;
-      const source = rec.source === 'imported' || rec.source === 'disk' ? rec.source : 'builtin';
-      restored.push({
-        manifest: checked.manifest,
-        source,
-        ...(typeof rec.filename === 'string' ? { filename: rec.filename.slice(0, 128) } : {}),
-        cachedAt: typeof rec.cachedAt === 'number' ? rec.cachedAt : Date.now(),
-      });
+
+    if (Array.isArray(parsed)) {
+      return mergeModuleCatalogs(sanitizeStoredEntries(parsed), []);
     }
-    return mergeModuleCatalogs(restored, []);
+
+    if (parsed && typeof parsed === 'object') {
+      const rec = parsed as Record<string, unknown>;
+      const diskSynced = rec.diskSynced === true;
+      const restored = sanitizeStoredEntries(rec.entries);
+      return mergeModuleCatalogs(restored, [], { includeBuiltins: !diskSynced });
+    }
+
+    return bundled;
   } catch {
     return bundled;
   }
 }
 
-export function saveTackLocker(entries: readonly CachedTackModule[]): void {
+export function saveTackLocker(
+  entries: readonly CachedTackModule[],
+  diskSynced = isDiskSyncedInStorage()
+): void {
   const storage = getStorage();
   if (!storage) return;
   try {
-    const trimmed = entries.slice(0, MAX_LOCKER_ENTRIES).map((e) => ({
+    const trimmed: CachedTackModule[] = entries.slice(0, MAX_LOCKER_ENTRIES).map((e) => ({
       manifest: e.manifest,
       source: e.source,
       ...(e.filename ? { filename: e.filename } : {}),
       cachedAt: e.cachedAt,
     }));
-    storage.setItem(TACK_LOCKER_STORAGE_KEY, JSON.stringify(trimmed));
+    const payload: StoredTackLockerPayload = {
+      version: 2,
+      diskSynced,
+      entries: trimmed,
+    };
+    storage.setItem(TACK_LOCKER_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Quota or private browsing — keep in-memory state working cleanly.
   }
@@ -77,8 +125,8 @@ export interface ScanModulesResult {
 }
 
 /**
- * Scans GET /api/modules on self-hosted Node/Rust servers and merges with the local Tack Locker.
- * Falls back cleanly to bundled starter packs + cached imports when offline/static.
+ * Scans GET /api/modules on self-hosted Node/Rust servers and reconciles with the local Tack Locker.
+ * Authoritative on backend success (removes packs deleted from /modules); falls back cleanly when offline.
  */
 export async function scanBackendModules(
   currentLocker: readonly CachedTackModule[]
@@ -120,8 +168,12 @@ export async function scanBackendModules(
     error = 'Backend /modules scan offline. Showing bundled and cached packs.';
   }
 
-  const merged = mergeModuleCatalogs(currentLocker, diskEntries);
-  saveTackLocker(merged);
+  const nextSynced = backendAvailable ? true : isDiskSyncedInStorage();
+  const merged = mergeModuleCatalogs(currentLocker, diskEntries, {
+    authoritativeDiskScan: backendAvailable,
+    includeBuiltins: !nextSynced,
+  });
+  saveTackLocker(merged, nextSynced);
   return {
     modules: merged,
     diskFound: diskEntries.length,
@@ -159,7 +211,10 @@ export async function importModuleFile(
   };
 
   const withoutDup = currentLocker.filter((m) => m.manifest.id !== entry.manifest.id);
-  const next = mergeModuleCatalogs([...withoutDup, entry], []);
-  saveTackLocker(next);
+  const diskSynced = isDiskSyncedInStorage();
+  const next = mergeModuleCatalogs([...withoutDup, entry], [], {
+    includeBuiltins: !diskSynced,
+  });
+  saveTackLocker(next, diskSynced);
   return { ok: true, modules: next, manifest: checked.manifest };
 }

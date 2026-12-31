@@ -4772,6 +4772,7 @@ export default function App() {
             onOpenOrCreateForChar={handleOpenOrCreateForChar}
             onCreateNewChat={handleCreateNewChat}
             onCreateRoom={handleCreateGroupChat}
+            onOpenChatboxStudio={() => setChatboxStudioOpen(true)}
             onDeleteThread={handleDeleteThread}
             onCreateCharacter={() => setEditorModal({ mode: 'create' })}
             onEditCharacter={(card) => setEditorModal({ mode: 'edit', card })}

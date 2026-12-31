@@ -343,7 +343,7 @@ const FEATURE_GROUPS: FeatureGroupSpec[] = [
         key: 'enableVoiceAndAudio',
         label: 'Voice dictation (mic)',
         description: 'Show the microphone button inside the chat composer.',
-        defaultOn: true,
+        defaultOn: false,
       },
       {
         key: 'enableTts',

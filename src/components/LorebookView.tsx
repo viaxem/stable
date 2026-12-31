@@ -1790,27 +1790,6 @@ export const LorebookView: React.FC<LorebookViewProps> = ({
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none min-h-[34px]"
                     />
                   </div>
-                  {libraryTab === 'lorebooks' ? (
-                    <button
-                      type="button"
-                      data-testid="screen-new-lorebook-btn"
-                      onClick={handleNewBook}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap min-h-[34px]"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      New Lorebook
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="screen-new-script-btn"
-                      onClick={handleNewScript}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] whitespace-nowrap min-h-[34px]"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      New Script
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -1841,18 +1820,8 @@ export const LorebookView: React.FC<LorebookViewProps> = ({
                         <p className="text-xs text-[var(--text-muted)]">
                           {q
                             ? `No lorebooks match "${librarySearch}".`
-                            : 'No standalone lorebooks yet. Create one or import a Worldbook / Lorebook JSON file.'}
+                            : 'No standalone lorebooks yet. Use New Book at the top or import a Worldbook / Lorebook JSON file.'}
                         </p>
-                        {!q && (
-                          <button
-                            type="button"
-                            onClick={handleNewBook}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            New Lorebook
-                          </button>
-                        )}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1960,18 +1929,8 @@ export const LorebookView: React.FC<LorebookViewProps> = ({
                         <p className="text-xs text-[var(--text-muted)]">
                           {q
                             ? `No scripts match "${librarySearch}".`
-                            : 'No scripts yet. Import a .js script or create one from a template.'}
+                            : 'No scripts yet. Use New Script at the top or import a .js script.'}
                         </p>
-                        {!q && (
-                          <button
-                            type="button"
-                            onClick={handleNewScript}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)]"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            New Script
-                          </button>
-                        )}
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

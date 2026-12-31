@@ -66,6 +66,7 @@ interface SyncVaultPanelProps {
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onApplyMergedStore: (next: SableStoreState) => void;
   onNotify: (msg: string) => void;
+  embedded?: boolean;
 }
 
 function formatBytesShort(bytes: number): string {
@@ -98,8 +99,9 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
   onUpdateSettings,
   onApplyMergedStore,
   onNotify,
+  embedded = false,
 }) => {
-  const syncEnabled = settings.enableCrossDeviceSync !== false;
+  const syncEnabled = Boolean(settings.enableCrossDeviceSync);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [vaultUrl, setVaultUrl] = useState(settings.vaultSyncUrl ?? '');
   const [passphrase, setPassphrase] = useState('');
@@ -311,7 +313,7 @@ export const SyncVaultPanel: React.FC<SyncVaultPanelProps> = ({
   return (
     <section
       aria-label="Cross-device sync"
-      className="border-t border-[var(--border-subtle)] pt-5"
+      className={embedded ? '' : 'border-t border-[var(--border-subtle)] pt-5'}
     >
       <div
         data-tour-target="cross-device-sync"

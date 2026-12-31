@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronRight,
   Database,
   Download,
   FileSearch,
@@ -9,6 +11,7 @@ import {
   HardDrive,
   ImageDown,
   Package,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -56,11 +59,21 @@ import {
   rollbackRestoredAssets,
   type BrowserStorageEstimate,
 } from '../services/assetStore';
-import type { MediaCompressionPreset, OptimizationTier } from '../types/sable';
+import type { MediaCompressionPreset, OptimizationTier, UserSettings } from '../types/sable';
+import {
+  MAX_FONT_CACHE_ENTRIES,
+  MAX_MEDIA_CACHE_ENTRIES,
+  MAX_OPAQUE_MEDIA_ENTRIES,
+  clearAllOfflineCaches,
+  clearOfflineMediaCache,
+  getOfflineCacheStats,
+  type OfflineCacheStats,
+} from '../services/pwaMediaCache';
 import { BetaLabel } from './BetaLabel';
 import { SegmentedToggle } from './SegmentedToggle';
 import { OptimizationConfirmModal } from './OptimizationConfirmModal';
 import { StblInspectorModal } from './StblInspectorModal';
+import { SyncVaultPanel } from './SyncVaultPanel';
 
 function mergeRestoredSecrets(
   existing: SableStoreState['secrets'],
@@ -78,6 +91,7 @@ interface BackupStatsModalProps {
   appVersion: string;
   onImportBackup: (restored: SableStoreState) => void;
   onApplyOptimizedStore: (next: SableStoreState) => void;
+  onUpdateSettings?: (patch: Partial<UserSettings>) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
@@ -104,11 +118,21 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
   appVersion,
   onImportBackup,
   onApplyOptimizedStore,
+  onUpdateSettings,
   onNotify,
   onClose,
 }) => {
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const [activeTab, setActiveTab] = useState<'backup' | 'sync'>('backup');
+  const [optTierOpen, setOptTierOpen] = useState(false);
   const [storageEstimate, setStorageEstimate] = useState<BrowserStorageEstimate | null>(null);
+  const [cacheStats, setCacheStats] = useState<OfflineCacheStats>({
+    imageCount: 0,
+    opaqueCount: 0,
+    fontCount: 0,
+    readableImageBytes: 0,
+  });
+  const [clearingMediaCache, setClearingMediaCache] = useState(false);
   const [storageBusy, setStorageBusy] = useState<string | null>(null);
   const [metadataBytes, setMetadataBytes] = useState<number>(0);
   const [pendingTierConfirm, setPendingTierConfirm] = useState<OptimizationTier | null>(null);
@@ -116,6 +140,21 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [pendingExportFormat, setPendingExportFormat] = useState<'stbl' | 'json' | null>(null);
   const [includeSecretsOnExport, setIncludeSecretsOnExport] = useState(false);
+
+  const refreshCacheStats = useCallback(async () => {
+    const next = await getOfflineCacheStats();
+    setCacheStats(next);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getOfflineCacheStats().then((stats) => {
+      if (!cancelled) setCacheStats(stats);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const activeTier: OptimizationTier = store.settings.optimizationTier ?? 'balanced';
   const activeMediaPreset: MediaCompressionPreset = store.settings.mediaCompressionPreset ?? 'preserve';
@@ -783,21 +822,96 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
           </button>
         </div>
 
+        {/* Tabs: Backup | Sync */}
+        <div
+          role="tablist"
+          aria-label="Backup and sync sections"
+          className="flex items-center gap-1 px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/60 shrink-0"
+        >
+          {(
+            [
+              { id: 'backup', label: 'Backup', icon: <Database className="w-3.5 h-3.5" /> },
+              { id: 'sync', label: 'Sync', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`backup-modal-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[var(--bg-app)]">
-          {/* Optimization Tier Cards */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
-            <div className="flex items-center gap-2">
-              <Gauge className="w-4 h-4 text-[var(--accent)] shrink-0" />
-              <div>
-                <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                  Optimization Tier
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)]">
-                  Controls default media fidelity, IndexedDB compression, and lazy loading.
-                </p>
+          {activeTab === 'sync' ? (
+            <SyncVaultPanel
+              embedded
+              store={store}
+              settings={store.settings}
+              onUpdateSettings={(patch) => {
+                if (onUpdateSettings) {
+                  onUpdateSettings(patch);
+                } else {
+                  onApplyOptimizedStore({
+                    ...store,
+                    settings: { ...store.settings, ...patch },
+                  });
+                }
+              }}
+              onApplyMergedStore={onImportBackup}
+              onNotify={onNotify}
+            />
+          ) : (
+          <>
+          {/* Optimization Tier Cards (collapsed by default) */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
+            <button
+              type="button"
+              data-testid="toggle-optimization-tier"
+              aria-expanded={optTierOpen}
+              onClick={() => setOptTierOpen((v) => !v)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Gauge className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                      Optimization Tier
+                    </h3>
+                    <span className="font-mono text-[10px] text-[var(--accent)]">
+                      {OPTIMIZATION_TIERS[activeTier].label}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate">
+                    Controls default media fidelity, IndexedDB compression, and lazy loading.
+                  </p>
+                </div>
               </div>
-            </div>
+              {optTierOpen ? (
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              ) : (
+                <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              )}
+            </button>
+
+            {optTierOpen && (
+            <div className="px-4 pb-4 pt-3 border-t border-[var(--border-subtle)] space-y-3">
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {OPTIMIZATION_TIER_ORDER.map((tierId) => {
@@ -896,6 +1010,8 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
                   />
                 </label>
               </div>
+            )}
+            </div>
             )}
           </div>
 
@@ -1146,6 +1262,75 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
                 {storageBusy === 'gc' ? 'Cleaning...' : 'Clean Unused Media'}
               </button>
             </div>
+
+            {/* Merged Offline Media & Font Cache */}
+            <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <div className="text-xs font-medium text-[var(--text-primary)]">
+                  Offline Cache
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Images: {cacheStats.imageCount} / {MAX_MEDIA_CACHE_ENTRIES}
+                  {cacheStats.readableImageBytes > 0
+                    ? ` (${formatByteSize(cacheStats.readableImageBytes)})`
+                    : ''}
+                  {cacheStats.opaqueCount > 0
+                    ? ` · ${cacheStats.opaqueCount} no-CORS (capped at ${MAX_OPAQUE_MEDIA_ENTRIES})`
+                    : ''}
+                  {' · '}
+                  Fonts: {cacheStats.fontCount} / {MAX_FONT_CACHE_ENTRIES}. Does not touch your characters or chats.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="clear-image-cache-bottom-btn"
+                  disabled={clearingMediaCache}
+                  onClick={async () => {
+                    setClearingMediaCache(true);
+                    try {
+                      const cleared = await clearOfflineMediaCache();
+                      await refreshCacheStats();
+                      onNotify(
+                        cleared > 0
+                          ? `Cleared ${cleared} cached ${cleared === 1 ? 'image' : 'images'}`
+                          : 'External image cache is already empty'
+                      );
+                    } finally {
+                      setClearingMediaCache(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear Images
+                </button>
+                <button
+                  type="button"
+                  data-testid="clear-all-cache-btn"
+                  disabled={clearingMediaCache}
+                  onClick={async () => {
+                    setClearingMediaCache(true);
+                    try {
+                      const cleared = await clearAllOfflineCaches();
+                      await refreshCacheStats();
+                      const total = cleared.images + cleared.fonts;
+                      onNotify(
+                        total > 0
+                          ? `Cleared ${cleared.images} cached ${cleared.images === 1 ? 'image' : 'images'} and ${cleared.fonts} font ${cleared.fonts === 1 ? 'entry' : 'entries'}`
+                          : 'Offline caches are already empty'
+                      );
+                    } finally {
+                      setClearingMediaCache(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Clear All Caches
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Workspace Storage Inspector */}
@@ -1183,6 +1368,8 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
               ))}
             </div>
           </div>
+          </>
+          )}
         </div>
 
         {/* Footer */}

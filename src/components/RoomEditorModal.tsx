@@ -39,6 +39,7 @@ interface RoomEditorModalProps {
     forcedNextSpeakerId?: string;
   }) => void;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
@@ -54,6 +55,7 @@ export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
   initialForcedNextSpeakerId = '',
   onSave,
   onClose,
+  embedded = false,
 }) => {
   const [name, setName] = useState(initialName);
   const [memberIds, setMemberIds] = useState<string[]>(() =>
@@ -91,18 +93,9 @@ export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
     );
   };
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={mode === 'create' ? 'Create new Room' : 'Edit Room'}
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="stable-modal-panel w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-2xl flex flex-col max-h-[85dvh] gap-3.5"
-      >
+  const formContent = (
+    <div className="flex flex-col flex-1 min-h-0 gap-3.5">
+      {!embedded && (
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Users className="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -124,6 +117,7 @@ export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -335,6 +329,26 @@ export const RoomEditorModal: React.FC<RoomEditorModalProps> = ({
             {mode === 'create' ? 'Create Room' : 'Save Room'}
           </button>
         </div>
+      </div>
+  );
+
+  if (embedded) {
+    return formContent;
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'create' ? 'Create new Room' : 'Edit Room'}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="stable-modal-panel w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-2xl flex flex-col max-h-[85dvh]"
+      >
+        {formContent}
       </div>
     </div>
   );

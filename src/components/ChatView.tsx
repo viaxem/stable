@@ -3313,7 +3313,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               isRecording={isRecordingMic}
               isTranscribing={isTranscribingMic}
               onToggleRecording={
-                settings.enableVoiceAndAudio !== false ? handleToggleRecordingMic : undefined
+                Boolean(settings.enableVoiceAndAudio) ? handleToggleRecordingMic : undefined
               }
               onStopStreaming={onStopStreaming}
               onStopOocStreaming={onStopOocStreaming}

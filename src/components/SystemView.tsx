@@ -1218,6 +1218,28 @@ export const SystemView: React.FC<SystemViewProps> = ({
               />
             </div>
 
+            <div>
+              <label
+                htmlFor="system-ooc-prompt"
+                className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                OOC System Prompt
+              </label>
+              <textarea
+                id="system-ooc-prompt"
+                rows={3}
+                value={activePreset.oocSystemPrompt ?? ''}
+                onChange={(e) =>
+                  onUpdatePreset({
+                    ...activePreset,
+                    oocSystemPrompt: e.target.value,
+                  })
+                }
+                placeholder="Leave blank for the built-in OOC assistant prompt. Replaces the RP system prompt when chatting in OOC mode (supports {{char}}, {{user}}, and pronoun macros)."
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
             {/* Collapsed Impersonate Instructions */}
             <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] overflow-hidden">
               <button
@@ -1262,28 +1284,6 @@ export const SystemView: React.FC<SystemViewProps> = ({
                   />
                 </div>
               )}
-            </div>
-
-            <div>
-              <label
-                htmlFor="system-ooc-prompt"
-                className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-              >
-                OOC System Prompt
-              </label>
-              <textarea
-                id="system-ooc-prompt"
-                rows={3}
-                value={activePreset.oocSystemPrompt ?? ''}
-                onChange={(e) =>
-                  onUpdatePreset({
-                    ...activePreset,
-                    oocSystemPrompt: e.target.value,
-                  })
-                }
-                placeholder="Leave blank for the built-in OOC assistant prompt. Replaces the RP system prompt when chatting in OOC mode (supports {{char}}, {{user}}, and pronoun macros)."
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
-              />
             </div>
 
             {/* Collapsible Author's Note with unrestricted textarea */}

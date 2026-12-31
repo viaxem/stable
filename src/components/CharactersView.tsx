@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   List,
   MessageSquare,
+  MessageSquareText,
   Pencil,
   Plus,
   Search,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   CharacterCard,
@@ -122,6 +124,7 @@ interface CharactersViewProps {
   onImportTagsPayload?: (tags: string[], assignmentsByName: Record<string, string[]>) => void;
   onChangeViewMode?: (mode: CharacterViewMode) => void;
   onNotify?: (msg: string) => void;
+  onOpenChatboxStudio?: () => void;
   isOutrider?: boolean;
   outriderDossierOpen?: boolean;
   onToggleOutriderDossier?: () => void;
@@ -152,6 +155,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   onImportTagsPayload,
   onChangeViewMode,
   onNotify,
+  onOpenChatboxStudio,
   isOutrider = false,
   outriderDossierOpen = true,
   onToggleOutriderDossier,
@@ -162,6 +166,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   const [tagsModalOpen, setTagsModalOpen] = useState(false);
   const [confirmDeleteCharId, setConfirmDeleteCharId] = useState<string | null>(null);
   const [newRoomOpen, setNewRoomOpen] = useState(false);
+  const [createTab, setCreateTab] = useState<'card' | 'room'>('card');
   const [selectedDossierId, setSelectedDossierId] = useState<string | null>(null);
   const [mobileDossierOpen, setMobileDossierOpen] = useState(false);
   const [dossierSection, setDossierSection] = useState<'overview' | 'greeting' | 'prompt'>('overview');
@@ -1099,16 +1104,115 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         )}
 
         {newRoomOpen && (
-          <Suspense fallback={null}>
-            <RoomEditorModal
-              mode="create"
-              characters={characters}
-              avatarShape={settings.avatarShape}
-              forbidExternalMedia={settings.forbidExternalMedia}
-              onSave={onCreateRoom}
-              onClose={() => setNewRoomOpen(false)}
-            />
-          </Suspense>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create new character card or room"
+            data-stable-region="modal"
+            onClick={() => setNewRoomOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="stable-modal-panel w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-2xl flex flex-col max-h-[85dvh] gap-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label="Creation type"
+                  className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="create-modal-tab-card"
+                    aria-selected={createTab === 'card'}
+                    onClick={() => setCreateTab('card')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      createTab === 'card'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Card
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="create-modal-tab-room"
+                    aria-selected={createTab === 'room'}
+                    onClick={() => setCreateTab('room')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      createTab === 'room'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Room
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewRoomOpen(false)}
+                  aria-label="Close create window"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {createTab === 'card' ? (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-5 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                      New Character Card
+                    </h2>
+                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                      Start from a blank V2/V3 character card with name, portrait, description, personality, greetings, and embedded lorebook.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="create-modal-launch-card-btn"
+                      onClick={() => {
+                        setNewRoomOpen(false);
+                        onCreateCharacter();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Create Character Card
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewRoomOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      Import PNG / JSON / .stbl
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <Suspense fallback={null}>
+                  <RoomEditorModal
+                    embedded
+                    mode="create"
+                    characters={characters}
+                    avatarShape={settings.avatarShape}
+                    forbidExternalMedia={settings.forbidExternalMedia}
+                    onSave={onCreateRoom}
+                    onClose={() => setNewRoomOpen(false)}
+                  />
+                </Suspense>
+              )}
+            </div>
+          </div>
         )}
 
         {tagsModalOpen && (
@@ -1146,15 +1250,17 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
               </span>
             </h2>
 
-            <button
-              type="button"
-              data-testid="new-room-btn"
-              onClick={() => setNewRoomOpen(true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap min-h-[32px]"
-            >
-              <Users className="w-3.5 h-3.5 text-[var(--accent)]" />
-              + New Room
-            </button>
+            {onOpenChatboxStudio && (
+              <button
+                type="button"
+                data-testid="open-chatbox-studio-btn"
+                onClick={onOpenChatboxStudio}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap min-h-[32px]"
+              >
+                <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Customize Chatbox
+              </button>
+            )}
           </div>
 
           {sortedThreads.length === 0 ? (
@@ -1301,11 +1407,15 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
               <button
                 type="button"
-                onClick={onCreateCharacter}
+                data-testid="new-card-or-room-btn"
+                onClick={() => {
+                  setCreateTab('card');
+                  setNewRoomOpen(true);
+                }}
                 className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap min-h-[32px]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                New Card
+                New
               </button>
 
               <input
@@ -1909,16 +2019,115 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       </div>
 
       {newRoomOpen && (
-        <Suspense fallback={null}>
-          <RoomEditorModal
-            mode="create"
-            characters={characters}
-            avatarShape={settings.avatarShape}
-            forbidExternalMedia={settings.forbidExternalMedia}
-            onSave={onCreateRoom}
-            onClose={() => setNewRoomOpen(false)}
-          />
-        </Suspense>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create new character card or room"
+          data-stable-region="modal"
+          onClick={() => setNewRoomOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="stable-modal-panel w-full max-w-lg rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-2xl flex flex-col max-h-[85dvh] gap-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="Creation type"
+                className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="create-modal-tab-card"
+                  aria-selected={createTab === 'card'}
+                  onClick={() => setCreateTab('card')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    createTab === 'card'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Card
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="create-modal-tab-room"
+                  aria-selected={createTab === 'room'}
+                  onClick={() => setCreateTab('room')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    createTab === 'room'
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  Room
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewRoomOpen(false)}
+                aria-label="Close create window"
+                className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {createTab === 'card' ? (
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-input)] p-5 space-y-4">
+                <div className="space-y-1">
+                  <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                    New Character Card
+                  </h2>
+                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                    Start from a blank V2/V3 character card with name, portrait, description, personality, greetings, and embedded lorebook.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="create-modal-launch-card-btn"
+                    onClick={() => {
+                      setNewRoomOpen(false);
+                      onCreateCharacter();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Create Character Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewRoomOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    Import PNG / JSON / .stbl
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <Suspense fallback={null}>
+                <RoomEditorModal
+                  embedded
+                  mode="create"
+                  characters={characters}
+                  avatarShape={settings.avatarShape}
+                  forbidExternalMedia={settings.forbidExternalMedia}
+                  onSave={onCreateRoom}
+                  onClose={() => setNewRoomOpen(false)}
+                />
+              </Suspense>
+            )}
+          </div>
+        </div>
       )}
 
       {tagsModalOpen && (

@@ -9,14 +9,13 @@ import {
   Database,
   Download,
   EyeOff,
-  HardDrive,
   Maximize2,
   MessageSquareText,
-  Package,
   Palette,
   RotateCcw,
   Server,
   Sparkles,
+  Store,
   Trash2,
   Upload,
   User,
@@ -27,7 +26,7 @@ import type { OutriderSettingsCategory } from '../types/stable';
 import { BUILTIN_FONTS, detectFontFormat } from '../core/fonts';
 import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { deferredDownload } from '../core/media';
-import { formatByteSize, storeBlobAsAsset } from '../services/assetStore';
+import { storeBlobAsAsset } from '../services/assetStore';
 import { normalizeHexColor } from '../core/prose';
 import {
   DEFAULT_CUSTOM_CSS,
@@ -38,21 +37,11 @@ import {
   THEME_OPTIONS,
   type SableStoreState,
 } from '../services/storage';
-import {
-  MAX_FONT_CACHE_ENTRIES,
-  MAX_MEDIA_CACHE_ENTRIES,
-  MAX_OPAQUE_MEDIA_ENTRIES,
-  clearAllOfflineCaches,
-  clearOfflineMediaCache,
-  getOfflineCacheStats,
-  type OfflineCacheStats,
-} from '../services/pwaMediaCache';
 import { AvatarPortrait } from './AvatarPortrait';
 import { BetaLabel } from './BetaLabel';
 import { ProseText } from './ProseText';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
-import { SyncVaultPanel } from './SyncVaultPanel';
 import { RustBlueprintPanel } from './RustBlueprintPanel';
 import { SegmentedToggle } from './SegmentedToggle';
 import {
@@ -187,7 +176,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       id: 'cache',
       label: 'Offline Cache',
       hint: 'Images, fonts & quota stats',
-      icon: <HardDrive className="w-4 h-4 shrink-0" />,
+      icon: <Database className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'reset',
@@ -211,29 +200,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupStatsModalOpen, setBackupStatsModalOpen] = useState(false);
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [resetModalMode, setResetModalMode] = useState<null | 'settings' | 'factory'>(null);
-  const [cacheStats, setCacheStats] = useState<OfflineCacheStats>({
-    imageCount: 0,
-    opaqueCount: 0,
-    fontCount: 0,
-    readableImageBytes: 0,
-  });
-  const [clearingMediaCache, setClearingMediaCache] = useState(false);
+  const [avatarMoreOpen, setAvatarMoreOpen] = useState(false);
   const [showMoreFonts, setShowMoreFonts] = useState(false);
-
-  const refreshCacheStats = async () => {
-    const next = await getOfflineCacheStats();
-    setCacheStats(next);
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    void getOfflineCacheStats().then((stats) => {
-      if (!cancelled) setCacheStats(stats);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [backupStatsModalOpen]);
 
   useEffect(() => {
     setDraft({
@@ -274,8 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     draft.showTimestamps !== settings.showTimestamps ||
     Boolean(draft.showMessageIds) !== Boolean(settings.showMessageIds) ||
     Boolean(draft.showGenStats) !== Boolean(settings.showGenStats) ||
-    (draft.enableVoiceAndAudio !== false) !== (settings.enableVoiceAndAudio !== false) ||
-    (draft.enableCrossDeviceSync !== false) !== (settings.enableCrossDeviceSync !== false) ||
+    Boolean(draft.enableVoiceAndAudio) !== Boolean(settings.enableVoiceAndAudio) ||
     (draft.formattingPresetId ?? '') !== (settings.formattingPresetId ?? '') ||
     Boolean(draft.enableTts) !== Boolean(settings.enableTts) ||
     Boolean(draft.showGuidedBeatBar) !== Boolean(settings.showGuidedBeatBar) ||
@@ -498,7 +465,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const headerAndSaveBanner = (
     <>
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b-2 border-[var(--border-strong)] pb-3">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="font-display text-xl font-semibold text-[var(--text-primary)]">
@@ -529,6 +496,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="open-tack-room-btn"
+            onClick={() => {
+              if (onOpenTackRoom) onOpenTackRoom();
+              else setTackRoomModalOpen(true);
+            }}
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap"
+          >
+            <Store className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Tack Room</span>
+          </button>
           <PWAInstallButton />
         </div>
       </div>
@@ -698,62 +677,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
 
 
-        {/* # Tack Room */}
+        {/* # Extras Tab (top most in Settings) */}
         {showCat('appearance') && (
-        <section aria-label="Tack Room" className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}>
-          {(() => {
-            const tr = settings.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS;
-            const activeCount = tr.enabled
-              ? tr.enabledIds.filter((id) => tr.installedIds.includes(id)).length
-              : 0;
-            return (
-              <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <Package className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                      <span>Tack Room</span>
-                      <span className="font-mono text-[10px] font-normal text-[var(--text-muted)]">
-                        {tr.enabled ? `${activeCount} active` : 'Off'}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                      Manage built-in Stable and custom /modules extensions. Toggle off to unload everything for maximum speed.
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenTackRoom) onOpenTackRoom();
-                      else setTackRoomModalOpen(true);
-                    }}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] transition-colors"
-                  >
-                    Manage
-                  </button>
-                  <SegmentedToggle
-                    checked={Boolean(tr.enabled)}
-                    onChange={(checked) => {
-                      onUpdateSettings({
-                        ...settings,
-                        tackRoom: { ...tr, enabled: checked },
-                      });
-                      onNotify(checked ? 'Tack Room enabled' : 'Tack Room disabled');
-                    }}
-                    ariaLabel="Enable Tack Room"
-                  />
-                </div>
-              </div>
-            );
-          })()}
-        </section>
-        )}
-
-        {/* # Extras Tab */}
-        {showCat('appearance') && (
-        <section aria-label="Extras" className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}>
+        <section aria-label="Extras" className="pt-1">
           <div
             data-tour-target="extras-tab"
             className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
@@ -819,15 +745,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="open-chatbox-studio-btn"
-                onClick={() => setChatboxModalOpen(true)}
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap"
-              >
-                <MessageSquareText className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Customize Chatbox...
-              </button>
               <button
                 type="button"
                 data-testid="open-customize-btn"
@@ -954,6 +871,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span>500%</span>
                 </div>
 
+                <button
+                  type="button"
+                  data-testid="toggle-avatar-more"
+                  aria-expanded={avatarMoreOpen}
+                  onClick={() => setAvatarMoreOpen((v) => !v)}
+                  className="mt-3 w-full flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+                >
+                  <span>Placement, framing, border &amp; alignment</span>
+                  {avatarMoreOpen ? (
+                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                  )}
+                </button>
+
+                {avatarMoreOpen && (
+                <div>
                 <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-[var(--text-secondary)]">
@@ -1111,6 +1045,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     })}
                   </div>
                 </div>
+                </div>
+                )}
               </div>
             )}
           </div>
@@ -1476,7 +1412,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <BetaLabel title="Experimental in-house TTS and STT voice integration." />
                 </h2>
                 <SegmentedToggle
-                  checked={draft.enableVoiceAndAudio !== false}
+                  checked={Boolean(draft.enableVoiceAndAudio)}
                   onChange={(checked) => {
                     setSavePromptMsg(null);
                     setDraft((prev) => ({
@@ -1489,13 +1425,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">
-                {draft.enableVoiceAndAudio === false
+                {!draft.enableVoiceAndAudio
                   ? 'Disabled — microphone button is hidden from the chat composer.'
                   : 'Choose Web Speech (zero setup) or OpenAI-compatible TTS & Whisper mic dictation.'}
               </p>
             </div>
 
-            {draft.enableVoiceAndAudio !== false && (
+            {Boolean(draft.enableVoiceAndAudio) && (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
                   <span className="text-[11px] text-[var(--text-secondary)]">Audio Provider</span>
@@ -1581,27 +1517,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
         )}
 
-        {/* # Cross-Device Sync */}
-        {showCat('optimization') && (
-        <SyncVaultPanel
-          store={store}
-          settings={draft}
-          onToggleEnabled={(checked) => {
-            setSavePromptMsg(null);
-            setDraft((prev) => ({ ...prev, enableCrossDeviceSync: checked }));
-          }}
-          onUpdateSettings={(patch) => {
-            setSavePromptMsg(null);
-            setDraft((prev) => ({ ...prev, ...patch }));
-            onUpdateSettings({ ...settings, ...patch });
-          }}
-          onApplyMergedStore={onImportBackup}
-          onNotify={onNotify}
-        />
-        )}
-
-        {/* # Backup & Stats */}
-        {showCat('optimization') && (
+        {/* # Backup & Stats (includes Sync & Offline Cache) */}
+        {(showCat('optimization') || showCat('cache')) && (
         <section
           aria-label="Backup and stats"
           className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-5'}
@@ -1611,10 +1528,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
                 <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
                 Backup &amp; Stats
-                <BetaLabel title="Optimization tiers, storage stats, and .stbl / portable backups." />
+                <BetaLabel title="Optimization tiers, storage health, offline cache, cross-device sync, and .stbl / portable backups." />
               </h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Optimization tiers, media compression profiles, library compaction, storage quota, and .stbl / portable backups.
+                Optimization tiers, offline cache, browser storage health, .stbl / portable backups, and cross-device sync.
               </p>
             </div>
             <button
@@ -1753,125 +1670,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <RustBlueprintPanel onDownloadFile={downloadFile} onNotify={onNotify} />
         )}
 
-        {/* # Offline Media & Font Cache */}
-        {showCat('cache') && (
-        <section
-          aria-label="Cache cleanup"
-          className={isOutrider ? 'pt-1' : 'pt-3'}
-        >
+        {/* # Reset Settings & Factory Reset (merged single card) */}
+        {showCat('reset') && (
+        <section aria-label="Reset options" className="pt-3 pb-6">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0 space-y-0.5">
-              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                <HardDrive className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Clear Offline Cache
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Reset Options
               </h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Images: {cacheStats.imageCount} / {MAX_MEDIA_CACHE_ENTRIES}
-                {cacheStats.readableImageBytes > 0
-                  ? ` (${formatByteSize(cacheStats.readableImageBytes)})`
-                  : ''}
-                {cacheStats.opaqueCount > 0
-                  ? ` · ${cacheStats.opaqueCount} no-CORS (capped at ${MAX_OPAQUE_MEDIA_ENTRIES})`
-                  : ''}
-                {' · '}
-                Fonts: {cacheStats.fontCount} / {MAX_FONT_CACHE_ENTRIES}. Does not touch your characters or chats.
+                Reset only this tab (appearance, fonts, colors, CSS) or factory reset the entire app (wipes all data and keys).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                data-testid="clear-image-cache-bottom-btn"
-                disabled={clearingMediaCache}
-                onClick={async () => {
-                  setClearingMediaCache(true);
-                  try {
-                    const cleared = await clearOfflineMediaCache();
-                    await refreshCacheStats();
-                    onNotify(
-                      cleared > 0
-                        ? `Cleared ${cleared} cached ${cleared === 1 ? 'image' : 'images'}`
-                        : 'External image cache is already empty'
-                    );
-                  } finally {
-                    setClearingMediaCache(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors"
+                data-testid="reset-settings-only-btn"
+                onClick={() => setResetModalMode('settings')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors shrink-0"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear Images
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Settings Only
               </button>
               <button
                 type="button"
-                data-testid="clear-all-cache-btn"
-                disabled={clearingMediaCache}
-                onClick={async () => {
-                  setClearingMediaCache(true);
-                  try {
-                    const cleared = await clearAllOfflineCaches();
-                    await refreshCacheStats();
-                    const total = cleared.images + cleared.fonts;
-                    onNotify(
-                      total > 0
-                        ? `Cleared ${cleared.images} cached ${cleared.images === 1 ? 'image' : 'images'} and ${cleared.fonts} font ${cleared.fonts === 1 ? 'entry' : 'entries'}`
-                        : 'Offline caches are already empty'
-                    );
-                  } finally {
-                    setClearingMediaCache(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors"
+                data-testid="factory-reset-btn"
+                onClick={() => setResetModalMode('factory')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/50 bg-[var(--danger-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--danger)] hover:opacity-90 transition-opacity shrink-0"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Clear All Caches
+                <Trash2 className="w-3.5 h-3.5" />
+                Factory Reset
               </button>
             </div>
-          </div>
-        </section>
-        )}
-
-        {/* # Reset Settings & Factory Reset */}
-        {showCat('reset') && (
-        <section
-          aria-label="Reset options"
-          className="pt-3 pb-6 grid grid-cols-1 md:grid-cols-2 gap-3"
-        >
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                Reset Settings Only
-              </h2>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Restores only this tab (appearance, fonts, colors, CSS).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setResetModalMode('settings')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] shrink-0"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Settings
-            </button>
-          </div>
-
-          <div className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger-bg)]/40 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                Factory Reset App
-              </h2>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Wipes characters, chats, lorebooks, personas, models, keys, and settings.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setResetModalMode('factory')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--danger)]/50 bg-[var(--danger-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--danger)] hover:opacity-90 shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Factory Reset
-            </button>
           </div>
         </section>
         )}
@@ -2006,6 +1836,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             appVersion={APP_VERSION}
             onImportBackup={onImportBackup}
             onApplyOptimizedStore={onApplyOptimizedStore}
+            onUpdateSettings={(patch) => {
+              setSavePromptMsg(null);
+              setDraft((prev) => ({ ...prev, ...patch }));
+              onUpdateSettings({ ...settings, ...patch });
+            }}
             onNotify={onNotify}
             onClose={() => setBackupStatsModalOpen(false)}
           />

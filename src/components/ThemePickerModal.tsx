@@ -368,6 +368,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
   const isCustomModified = Boolean(currentCustomCss.trim()) && !activeLayout;
   const selectSeqRef = useRef(0);
   const [loadingLayoutId, setLoadingLayoutId] = useState<CustomCssPresetId | null>(null);
+  const showSaddlesTab = Boolean(settings && onPatchSettings);
+  const [activeTab, setActiveTab] = useState<'themes' | 'layouts' | 'saddles'>('themes');
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -477,15 +479,51 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
           </button>
         </div>
 
+        {/* Tabs: Themes | Layouts | Saddles */}
+        <div
+          role="tablist"
+          aria-label="Customize categories"
+          className="flex items-center gap-1 px-5 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/60 shrink-0"
+        >
+          {(
+            [
+              { id: 'themes', label: 'Themes', icon: <Palette className="w-3.5 h-3.5" /> },
+              { id: 'layouts', label: 'Layouts', icon: <Layers className="w-3.5 h-3.5" /> },
+              ...(showSaddlesTab
+                ? [{ id: 'saddles', label: 'Saddles', icon: <SlidersHorizontal className="w-3.5 h-3.5" /> }]
+                : []),
+            ] as Array<{ id: 'themes' | 'layouts' | 'saddles'; label: string; icon: React.ReactNode }>
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`customize-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {tab.icon}
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-          {/* Workspace Architecture (Stable vs Outrider) — sits above Themes */}
-          {settings && onPatchSettings && (
-            <div className="pb-5 border-b border-[var(--border-subtle)]">
-              <SaddlesSection settings={settings} onPatchSettings={onPatchSettings} />
-            </div>
+          {/* Saddles tab */}
+          {activeTab === 'saddles' && settings && onPatchSettings && (
+            <SaddlesSection settings={settings} onPatchSettings={onPatchSettings} />
           )}
 
-          {/* Themes Section — Clean paired family cards with inline Dark|Light toggle */}
+          {/* Themes tab — Clean paired family cards with inline Dark|Light toggle */}
+          {activeTab === 'themes' && (
           <section aria-label="Themes" className="space-y-2.5">
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
@@ -592,11 +630,15 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
               })}
             </div>
           </section>
+          )}
 
+          {/* Layouts tab */}
+          {activeTab === 'layouts' && (
+          <>
           {/* Messenger & Reader Layouts Section */}
           <section
             aria-label="Messenger and reader layouts"
-            className="space-y-2.5 pt-5 border-t border-[var(--border-subtle)]"
+            className="space-y-2.5"
           >
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
@@ -705,6 +747,8 @@ export const ThemePickerModal: React.FC<ThemePickerModalProps> = ({
               })}
             </div>
           </section>
+          </>
+          )}
         </div>
       </div>
     </div>

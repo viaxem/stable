@@ -644,7 +644,8 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         enableVoiceAndAudio:
           typeof rawSettings.enableVoiceAndAudio === 'boolean'
             ? rawSettings.enableVoiceAndAudio
-            : true,
+            : false,
+        enableCrossDeviceSync: Boolean(rawSettings.enableCrossDeviceSync),
         enableTts: Boolean(rawSettings.enableTts),
         enableSwipeTabSwitch: Boolean(rawSettings.enableSwipeTabSwitch),
         autoSummarizeEvery:

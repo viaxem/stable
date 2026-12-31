@@ -11,7 +11,6 @@ import {
   EyeOff,
   HardDrive,
   Maximize2,
-  Package,
   Palette,
   RotateCcw,
   Server,
@@ -79,9 +78,6 @@ interface SettingsViewProps {
   onResetWorkspace: () => void;
   onNotify: (msg: string) => void;
   onHorseTap?: () => void;
-  onOpenTackRoom?: () => void;
-  activeModuleCount?: number;
-  cachedModuleCount?: number;
 }
 
 const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string; hint: string }> = [
@@ -127,9 +123,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onResetWorkspace,
   onNotify,
   onHorseTap,
-  onOpenTackRoom,
-  activeModuleCount = 0,
-  cachedModuleCount = 0,
 }) => {
   const [draft, setDraft] = useState<UserSettings>(() => ({
     ...settings,
@@ -554,43 +547,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* # Tack Room & Extras Tab */}
-        <section aria-label="Tack Room and Extras" className="border-t border-[var(--border-subtle)] pt-5 space-y-2.5">
-          <div
-            data-tour-target="tack-room"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-          >
-            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-              <Package className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <span>Tack Room</span>
-                  <BetaLabel title="Focused window manager for sandboxed /modules packs (Status HUD, Affinity Tracker, Slow-Burn Pacer, Scene Stamp)." />
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                  {settings.tackRoomEnabled
-                    ? `On · ${activeModuleCount} active · ${cachedModuleCount} cached in locker`
-                    : `Off · ${cachedModuleCount} cached in locker · opens module window manager`}
-                </div>
-              </div>
-            </div>
-            {onOpenTackRoom && (
-              <button
-                type="button"
-                data-testid="open-tack-room-btn"
-                onClick={onOpenTackRoom}
-                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium transition-colors shrink-0 ${
-                  settings.tackRoomEnabled
-                    ? 'border-[var(--accent)]/60 bg-[var(--bg-active)]/60 text-[var(--accent)] hover:border-[var(--accent)]'
-                    : 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)]'
-                }`}
-              >
-                <Package className="w-3.5 h-3.5" />
-                <span>Open Window</span>
-              </button>
-            )}
-          </div>
-
+        {/* # Extras Tab */}
+        <section aria-label="Extras" className="border-t border-[var(--border-subtle)] pt-5">
           <div
             data-tour-target="extras-tab"
             className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"

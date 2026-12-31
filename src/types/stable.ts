@@ -262,18 +262,6 @@ export interface StateTrackerEntry {
   value: string;
 }
 
-export interface StatusHudField {
-  key: string;
-  value: string;
-}
-
-export interface StatusHudData {
-  fields: StatusHudField[];
-  pinnedBar?: boolean;
-  updatedAt: number;
-  sourceMessageId?: string;
-}
-
 export type MemoryRecallMode = 'off' | 'bm25' | 'hybrid';
 
 export interface SceneDigest {
@@ -315,8 +303,6 @@ export interface ChatThread {
   pendingGuide?: string;
   /** Optional structured scene/state scratchpad injected quietly into system context */
   stateTracker?: StateTrackerEntry[];
-  /** Optional Status HUD interactive module state for this thread */
-  hudState?: StatusHudData;
   /** Compact episodic Scene Digest chunks indexed with BM25 + 128-dim Int8 vectors */
   sceneDigests?: SceneDigest[];
   /** Optional sparse per-chat overrides applied over the base character card */
@@ -714,10 +700,6 @@ export interface UserSettings {
   hideNavLabels?: boolean;
   /** Marks that the first-launch Horse Quickstart has been completed or skipped */
   onboardingSeen?: boolean;
-  /** Master power toggle for Tack Room sandboxed modules (default false = 0ms bypass) */
-  tackRoomEnabled?: boolean;
-  /** Installed module IDs activated from the Tack Locker when tackRoomEnabled is true */
-  installedModuleIds?: string[];
   /** Show compact Guided Beat Bar above the chat composer */
   showGuidedBeatBar?: boolean;
   /** Show in-chat Find search button & bar */

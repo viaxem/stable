@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "modules": [
-    "status-hud.stblmod.json",
-    "affinity-tracker.stblmod.json",
-    "slow-burn-pacer.stblmod.json",
-    "scene-stamp.stblmod.json"
-  ]
-}

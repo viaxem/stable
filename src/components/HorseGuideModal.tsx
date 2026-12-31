@@ -235,7 +235,6 @@ export const HorseQuickstartModal: React.FC<HorseQuickstartModalProps> = ({
             <div className="space-y-3 text-xs text-[var(--text-secondary)] leading-relaxed">
               <p>
                 Next I’ll drop you onto <strong className="text-[var(--text-primary)]">Settings</strong> and spotlight the best parts of Stable—so you know right where{' '}
-                <strong className="text-[var(--text-primary)]">Tack Room</strong>,{' '}
                 <strong className="text-[var(--text-primary)]">Extras Tab</strong>,{' '}
                 <strong className="text-[var(--text-primary)]">21 Layouts</strong>, and{' '}
                 <strong className="text-[var(--text-primary)]">Ultra Zen Mode</strong> live.
@@ -319,11 +318,6 @@ const TOUR_STEPS: TourStepSpec[] = [
     target: 'nav-bar',
     title: 'Top Bar Navigators',
     body: 'Jump between System prompts, Characters, Personas, Lorebooks, Provider, and Settings from here. Want it even cleaner? Extras lets you hide these text labels for an icon-only bar.',
-  },
-  {
-    target: 'tack-room',
-    title: 'Tack Room — Module Window Manager',
-    body: 'Opens Stable’s focused module window. Scan your /modules folder or import declarative packs (Status HUD, Affinity Tracker, Slow-Burn Pacer, Scene Stamp). Default is OFF, with a layout-matched activation effect when switched on—and uninstalling keeps packs safely in your locker.',
   },
   {
     target: 'extras-tab',

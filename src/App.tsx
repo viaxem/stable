@@ -157,11 +157,7 @@ import { executeSlashPipeline, parseSlashPipeline } from './core/slashCommands';
 import { findMatchingCssPresetMeta } from './core/cssPresetMeta';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
-import { TackRoomModal } from './components/TackRoomModal';
 import { HorseQuickstartModal, HorseSpotlightTour } from './components/HorseGuideModal';
-import { composeActiveModuleHooks, type CachedTackModule } from './core/tackModules';
-import { extractLatestHudBlock, parseHudFields } from './core/statusHud';
-import { loadTackLocker, scanBackendModules } from './services/tackLocker';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
@@ -239,10 +235,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('characters');
   const [chatOpen, setChatOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
-  const [tackRoomOpen, setTackRoomOpen] = useState(false);
-  const [tackModules, setTackModules] = useState<CachedTackModule[]>(() => loadTackLocker());
-  const tackModulesRef = useRef<CachedTackModule[]>(tackModules);
-  tackModulesRef.current = tackModules;
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const horseTapTimesRef = useRef<number[]>([]);
@@ -1066,29 +1058,6 @@ export default function App() {
     [activeModelKey, calibrationVersion]
   );
 
-  const composedHooks = useMemo(
-    () =>
-      composeActiveModuleHooks({
-        settings: store.settings,
-        preset: activePreset,
-        cachedModules: tackModules,
-        hudState: threadForInspector?.hudState,
-      }),
-    [store.settings, activePreset, tackModules, threadForInspector?.hudState]
-  );
-
-  const effectiveChatSettings = useMemo(
-    () =>
-      composedHooks.activeCount > 0
-        ? {
-            ...store.settings,
-            regexRules: composedHooks.regexRules,
-            quickReplies: composedHooks.quickReplies,
-          }
-        : store.settings,
-    [store.settings, composedHooks]
-  );
-
   const promptBuildParams = useMemo(() => {
     if (!effectiveActiveCharacter || (!chatOpen && activeTab !== 'lorebooks')) return null;
     const previousCacheMetrics =
@@ -1098,7 +1067,7 @@ export default function App() {
     return {
       character: effectiveActiveCharacter,
       persona: activeChatPersona,
-      preset: composedHooks.preset,
+      preset: activePreset,
       globalBook: activeResolvedLore.globalBook,
       extraBooks: activeStandaloneBooks,
       includeCharacterBook: activeResolvedLore.includeCharacterBook,
@@ -1107,7 +1076,7 @@ export default function App() {
       reasoning: store.backendConfig.reasoning,
       promptManager: store.backendConfig.promptManager,
       contextTemplate: store.backendConfig.contextTemplate,
-      regexRules: composedHooks.regexRules,
+      regexRules: store.settings.regexRules,
       authorNoteOverride: threadForInspector?.authorNoteOverride,
       memorySummary: threadForInspector?.memorySummary,
       stateTracker: threadForInspector?.stateTracker,
@@ -1150,8 +1119,7 @@ export default function App() {
     store.backendConfig.reasoning,
     store.backendConfig.promptManager,
     store.backendConfig.contextTemplate,
-    composedHooks.preset,
-    composedHooks.regexRules,
+    store.settings.regexRules,
     store.settings.preferCharPrompt,
     store.settings.preferCharInstructions,
     store.settings.stripSpeakerPrefix,
@@ -1773,16 +1741,10 @@ export default function App() {
     }
 
     const prevCalibrationFactor = getModelCalibrationMultiplier(activeModelName);
-    const liveHooks = composeActiveModuleHooks({
-      settings: currentStore.settings,
-      preset: currentPreset,
-      cachedModules: tackModulesRef.current,
-      hudState: threadObj?.hudState,
-    });
     const assembled = assemblePrompt({
       character: primaryChar,
       persona: personaForThread,
-      preset: liveHooks.preset,
+      preset: currentPreset,
       globalBook: targetLore.globalBook,
       extraBooks: targetLore.extraBooks,
       includeCharacterBook: targetLore.includeCharacterBook,
@@ -1791,7 +1753,7 @@ export default function App() {
       reasoning: effectiveBackend.reasoning,
       promptManager: effectiveBackend.promptManager,
       contextTemplate: effectiveBackend.contextTemplate,
-      regexRules: liveHooks.regexRules,
+      regexRules: currentStore.settings.regexRules,
       authorNoteOverride: threadObj?.authorNoteOverride,
       memorySummary: threadObj?.memorySummary,
       stateTracker: threadObj?.stateTracker,
@@ -1835,18 +1797,13 @@ export default function App() {
       if (settled) return;
       settled = true;
       const latestSettings = latestStoreRef.current.settings;
-      const settleHooks = composeActiveModuleHooks({
-        settings: latestSettings,
-        preset: currentPreset,
-        cachedModules: tackModulesRef.current,
-      });
       const outcome = resolveGenerationOutcome({
         reason,
         accumulated,
         accumulatedReasoning,
         stripSpeakerPrefix: latestSettings.stripSpeakerPrefix !== false,
         speakerAliases,
-        regexRules: settleHooks.regexRules,
+        regexRules: latestSettings.regexRules,
         startedAt,
         firstTokenAt,
         finishedAt: performance.now(),
@@ -1867,23 +1824,6 @@ export default function App() {
           }
           next = updateActiveSwipeText(next, targetAssistantMsgId, outcome.text, false);
           next = updateActiveSwipeStats(next, targetAssistantMsgId, outcome.stats);
-          if (settleHooks.statusHudActive) {
-            const rawHud = extractLatestHudBlock(outcome.text);
-            if (rawHud) {
-              const parsedFields = parseHudFields(rawHud);
-              if (parsedFields.length > 0) {
-                next = {
-                  ...next,
-                  hudState: {
-                    fields: parsedFields,
-                    pinnedBar: next.hudState?.pinnedBar ?? true,
-                    updatedAt: Date.now(),
-                    sourceMessageId: targetAssistantMsgId,
-                  },
-                };
-              }
-            }
-          }
           return next;
         });
       }
@@ -2027,13 +1967,8 @@ export default function App() {
     attachments?: MessageAttachment[]
   ) => {
     const currentStore = latestStoreRef.current;
-    const inputHooks = composeActiveModuleHooks({
-      settings: currentStore.settings,
-      preset: activePreset,
-      cachedModules: tackModulesRef.current,
-    });
     const cleanedInput = trimmed
-      ? applyRegexRules(trimmed, inputHooks.regexRules, 'user_input')
+      ? applyRegexRules(trimmed, currentStore.settings.regexRules, 'user_input')
       : '';
     const userMsg = createMessage('user', cleanedInput);
     if (attachments && attachments.length > 0) {
@@ -3721,11 +3656,6 @@ export default function App() {
     if (!isWorkspaceConfigured(current)) {
       setQuickstartOpen(true);
     }
-    void scanBackendModules(tackModulesRef.current).then((result) => {
-      if (result.backendAvailable) {
-        setTackModules(result.modules);
-      }
-    });
   }, [idbReady, isWorkspaceConfigured]);
 
   const handleHorseTap = useCallback(() => {
@@ -4070,7 +4000,7 @@ export default function App() {
                 presets={store.presets}
                 backendConfig={store.backendConfig}
                 secrets={store.secrets}
-                settings={effectiveChatSettings}
+                settings={store.settings}
                 assembledPrompt={assembledPrompt}
                 onSelectPreset={handleChatSelectPreset}
                 onUpdateBackendConfig={handleChatUpdateBackendConfig}
@@ -4140,7 +4070,6 @@ export default function App() {
                 zenMode={effectiveZenMode}
                 ultraZenMode={isUltraZen}
                 onSetZenMode={setZenMode}
-                statusHudActive={composedHooks.statusHudActive}
                 onNotify={notify}
               />
             </Suspense>
@@ -4392,26 +4321,11 @@ export default function App() {
               onResetWorkspace={handleResetWorkspace}
               onNotify={notify}
               onHorseTap={handleHorseTap}
-              onOpenTackRoom={() => setTackRoomOpen(true)}
-              activeModuleCount={composedHooks.activeCount}
-              cachedModuleCount={tackModules.length}
             />
           </Suspense>
           </ErrorBoundary>
         )}
       </div>
-
-      <TackRoomModal
-        open={tackRoomOpen}
-        settings={store.settings}
-        modules={tackModules}
-        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
-        layoutPreviewKind={activeLayoutPreset?.previewKind}
-        onClose={() => setTackRoomOpen(false)}
-        onUpdateSettings={handleUpdateSettingsPatch}
-        onUpdateModules={setTackModules}
-        onNotify={notify}
-      />
 
       <HorseQuickstartModal
         open={quickstartOpen}

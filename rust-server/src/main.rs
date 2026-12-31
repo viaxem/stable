@@ -5200,113 +5200,6 @@ async fn rust_blueprint() -> impl IntoResponse {
     )
 }
 
-const MAX_MODULE_FILES: usize = 64;
-const MAX_MODULE_FILE_BYTES: u64 = 256 * 1024;
-
-fn is_allowed_module_filename(name: &str) -> bool {
-    if name.is_empty() || name.starts_with('.') {
-        return false;
-    }
-    let lower = name.to_ascii_lowercase();
-    if lower == "manifest.json" {
-        return false;
-    }
-    lower.ends_with(".stblmod.json") || lower.ends_with(".stblmod") || lower.ends_with(".json")
-}
-
-async fn scan_modules() -> impl IntoResponse {
-    let candidates = ["modules", "../modules"];
-    let mut base_dir = None;
-    for cand in candidates {
-        if let Ok(canon) = tokio::fs::canonicalize(cand).await {
-            if let Ok(meta) = tokio::fs::metadata(&canon).await {
-                if meta.is_dir() {
-                    base_dir = Some(canon);
-                    break;
-                }
-            }
-        }
-    }
-
-    let Some(real_base) = base_dir else {
-        return (
-            [(axum::http::header::CACHE_CONTROL, "no-store")],
-            Json(json!({ "modules": [], "skipped": 0 })),
-        )
-            .into_response();
-    };
-
-    let mut modules: Vec<Value> = Vec::new();
-    let mut skipped: usize = 0;
-
-    let Ok(mut rd) = tokio::fs::read_dir(&real_base).await else {
-        return (
-            [(axum::http::header::CACHE_CONTROL, "no-store")],
-            Json(json!({ "modules": [], "skipped": 0 })),
-        )
-            .into_response();
-    };
-
-    while let Ok(Some(entry)) = rd.next_entry().await {
-        if modules.len() >= MAX_MODULE_FILES {
-            break;
-        }
-        let file_name = entry.file_name().to_string_lossy().to_string();
-        if !is_allowed_module_filename(&file_name) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(sym_meta) = tokio::fs::symlink_metadata(&path).await else {
-            skipped += 1;
-            continue;
-        };
-        if !sym_meta.is_file() || sym_meta.file_type().is_symlink() || sym_meta.len() > MAX_MODULE_FILE_BYTES {
-            skipped += 1;
-            continue;
-        }
-        let Ok(real_target) = tokio::fs::canonicalize(&path).await else {
-            skipped += 1;
-            continue;
-        };
-        if !real_target.starts_with(&real_base) {
-            skipped += 1;
-            continue;
-        }
-        let Ok(raw) = tokio::fs::read_to_string(&real_target).await else {
-            skipped += 1;
-            continue;
-        };
-        let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
-            skipped += 1;
-            continue;
-        };
-        let Some(obj) = parsed.as_object() else {
-            skipped += 1;
-            continue;
-        };
-        if obj.get("schema").and_then(Value::as_str) != Some("stable-module-v1") {
-            skipped += 1;
-            continue;
-        }
-        modules.push(json!({
-            "filename": file_name,
-            "manifest": parsed,
-        }));
-    }
-
-    modules.sort_by(|a, b| {
-        let fa = a.get("filename").and_then(Value::as_str).unwrap_or("");
-        let fb = b.get("filename").and_then(Value::as_str).unwrap_or("");
-        fa.cmp(fb)
-    });
-
-    (
-        [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "modules": modules, "skipped": skipped })),
-    )
-        .into_response()
-}
-
 fn is_static_asset_path(path: &str) -> bool {
     if path.starts_with("/assets/") {
         return true;
@@ -5393,7 +5286,6 @@ fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
 
     let standard_api_routes = Router::new()
         .route("/api/health", get(health))
-        .route("/api/modules", get(scan_modules))
         .route("/api/rust-blueprint", get(rust_blueprint))
         .route("/api/test/gemini", post(test_gemini))
         .route("/api/models/gemini", post(proxy_gemini_models))

@@ -249,7 +249,7 @@ pub(crate) async fn proxy_audio_speech(
                             Some((Ok::<Bytes, std::io::Error>(chunk), (s, total, permit, false)))
                         }
                         Ok(Some(Err(err))) => Some((
-                            Err(std::io::Error::new(std::io::ErrorKind::Other, err.to_string())),
+                            Err(std::io::Error::other(err.to_string())),
                             (s, total, permit, true),
                         )),
                         Ok(None) => None,

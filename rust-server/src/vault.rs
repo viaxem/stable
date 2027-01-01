@@ -283,16 +283,17 @@ pub(crate) async fn vault_push(
         );
     }
     let had_prev_snap = tokio::fs::metadata(&snap_path).await.is_ok();
-    if had_prev_snap && tokio::fs::hard_link(&snap_path, &bak_snap).await.is_err() {
-        if tokio::fs::copy(&snap_path, &bak_snap).await.is_err() {
-            let _ = tokio::fs::remove_file(&tmp_snap).await;
-            let _ = tokio::fs::remove_file(&tmp_meta).await;
-            let _ = tokio::fs::remove_file(&bak_snap).await;
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Failed to store encrypted vault snapshot.",
-            );
-        }
+    if had_prev_snap
+        && tokio::fs::hard_link(&snap_path, &bak_snap).await.is_err()
+        && tokio::fs::copy(&snap_path, &bak_snap).await.is_err()
+    {
+        let _ = tokio::fs::remove_file(&tmp_snap).await;
+        let _ = tokio::fs::remove_file(&tmp_meta).await;
+        let _ = tokio::fs::remove_file(&bak_snap).await;
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to store encrypted vault snapshot.",
+        );
     }
     if tokio::fs::rename(&tmp_snap, &snap_path).await.is_err()
         || tokio::fs::rename(&tmp_meta, &meta_path).await.is_err()

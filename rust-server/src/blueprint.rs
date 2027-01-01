@@ -74,6 +74,7 @@ fn is_safe_rust_rel_path(rel: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-' || b == b'/')
 }
 
+#[cfg(test)]
 pub(crate) async fn read_tack_room_modules_in_dir(modules_dir: &Path) -> Vec<Value> {
     let Ok(real_base) = tokio::fs::canonicalize(modules_dir).await else {
         return Vec::new();

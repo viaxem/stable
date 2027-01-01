@@ -1,4 +1,4 @@
-# Stable Standalone Rust Backend (`v0.1.1-alpha`)
+# Stable Standalone Rust Backend (`v0.1.1-beta`)
 
 A lightweight (~5 MB RAM) single-binary `axum` backend and static file server aligned with `server.ts`:
 
@@ -6,7 +6,8 @@ A lightweight (~5 MB RAM) single-binary `axum` backend and static file server al
 - `POST /api/test/gemini` & `POST /api/chat/gemini` (Gemini Interactions API v1beta, inline `role: "system"` turns downgraded to `[System Note]` user context, SSE streaming & reasoning summaries, immediate `: connected` / `: thinking` comments)
 - `POST /api/models/openai` & `POST /api/chat/openai` (OpenAI-compatible proxy with LRU/TTL-cached `PinnedDnsResolver`, private/loopback blocking, HTTPS key enforcement, greedy `temperature: 0.0` preservation, query-string preservation, and upstream/idle timeouts)
 - Strict route separation: unmatched `/api/*` returns JSON `404` across all methods; missing `/assets/*` returns `404` instead of `200 OK index.html`; `GET`/`HEAD` SPA fallback
-- SSE-safe Brotli/Gzip dynamic compression (explicitly bypassing `text/event-stream`) plus `ServeDir::precompressed_br().precompressed_gzip()`
+- Precompressed static serving via `ServeDir::precompressed_br().precompressed_gzip()` (no redundant runtime compression crates)
+- Fast thin-LTO default `[profile.release]` (`opt-level = "s"`, `lto = "thin"`, `codegen-units = 4`) plus optional `--profile tiny` for minimal binaries
 - Graceful `SIGINT`/`SIGTERM` shutdown and in-process mock-upstream integration tests
 
 ## Quick Start & Full Verification

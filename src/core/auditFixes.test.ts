@@ -584,5 +584,131 @@ test('bidirectional sliding chat window keeps ~45 DOM slots across 100,000 messa
   assert.ok(jumpWin.end >= 125 && jumpWin.end <= 145);
 });
 
+test('messageDisplayCache caches macro/reasoning/regex display output and invalidates cleanly on edits or rule changes', async () => {
+  const {
+    getCachedMessageDisplay,
+    clearMessageDisplayCache,
+    getMessageDisplayCacheSize,
+  } = await import('./messageDisplayCache');
+
+  clearMessageDisplayCache();
+  const ctxA = { char: 'Lyra', user: 'Kael', persona: 'Kael', variables: {} } as any;
+  const rulesA = [
+    { id: '1', name: 'dash', pattern: '--', flags: 'g', replacement: '—', placements: ['display' as const], enabled: true },
+  ];
+
+  const first = getCachedMessageDisplay({
+    msgId: 'm1',
+    swipeIndex: 0,
+    rawText: 'Hello {{user}} -- <think>plan</think>world',
+    isUser: false,
+    macroCtx: ctxA,
+    reasoningEnabled: true,
+    autoParseReasoning: true,
+    reasoningPrefix: '<think>',
+    reasoningSuffix: '</think>',
+    regexRules: rulesA,
+  });
+  assert.equal(first.thinking, 'plan');
+  assert.equal(first.displayBody, 'Hello Kael — world');
+  assert.equal(getMessageDisplayCacheSize(), 1);
+
+  const second = getCachedMessageDisplay({
+    msgId: 'm1',
+    swipeIndex: 0,
+    rawText: 'Hello {{user}} -- <think>plan</think>world',
+    isUser: false,
+    macroCtx: ctxA,
+    reasoningEnabled: true,
+    autoParseReasoning: true,
+    reasoningPrefix: '<think>',
+    reasoningSuffix: '</think>',
+    regexRules: rulesA,
+  });
+  assert.equal(second, first, 'Exact repeat must return cached object reference');
+
+  const rulesB = [
+    { id: '1', name: 'dash', pattern: '--', flags: 'g', replacement: '::', placements: ['display' as const], enabled: true },
+  ];
+  const updated = getCachedMessageDisplay({
+    msgId: 'm1',
+    swipeIndex: 0,
+    rawText: 'Hello {{user}} -- <think>plan</think>world',
+    isUser: false,
+    macroCtx: ctxA,
+    reasoningEnabled: true,
+    autoParseReasoning: true,
+    reasoningPrefix: '<think>',
+    reasoningSuffix: '</think>',
+    regexRules: rulesB,
+  });
+  assert.equal(updated.displayBody, 'Hello Kael :: world');
+  assert.notEqual(updated, first);
+  clearMessageDisplayCache();
+});
+
+test('bounded 100k RAM paging preserves unloaded prefix page indices and merges earlier pages contiguously', async () => {
+  const {
+    THREAD_PAGE_SIZE,
+    computeTailWindowRange,
+    splitThreadWindowIntoPages,
+    prependWindowPages,
+  } = await import('./threadPages');
+
+  // Small thread (<= threshold) stays unwindowed
+  const small = computeTailWindowRange(8);
+  assert.equal(small.windowed, false);
+  assert.equal(small.startPage, 0);
+  assert.equal(small.unloadedEarlierCount, 0);
+
+  // 100k-message thread (~2083 sealed pages) loads only trailing 6 pages (~288+ msgs)
+  const huge = computeTailWindowRange(2083);
+  assert.equal(huge.windowed, true);
+  assert.equal(huge.startPage, 2077);
+  assert.equal(huge.endPage, 2083);
+  assert.equal(huge.unloadedEarlierCount, 2077 * THREAD_PAGE_SIZE);
+
+  // Splitting a windowed slice shifts page indices by loadedStartPage and preserves totalMessages
+  const mkMsg = (n: number) => ({
+    id: `m-${n}`,
+    role: (n % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    swipes: [`msg ${n}`],
+    activeSwipeIndex: 0,
+    createdAt: 1000 + n,
+  });
+  const sliceMsgs = Array.from({ length: THREAD_PAGE_SIZE * 2 + 5 }, (_, i) => mkMsg(2077 * THREAD_PAGE_SIZE + i));
+  const threadSlice = {
+    id: 't-huge',
+    characterId: 'c1',
+    personaId: 'p1',
+    branchName: 'Main',
+    messages: sliceMsgs,
+    updatedAt: 9999,
+  } as any;
+  const split = splitThreadWindowIntoPages(threadSlice, 2077);
+  assert.equal(split.pages.length, 2);
+  assert.equal(split.pages[0].pageIndex, 2077);
+  assert.equal(split.pages[0].id, 't-huge:p:2077');
+  assert.equal(split.pages[1].pageIndex, 2078);
+  assert.equal(split.tailRecord.pageCount, 2079);
+  assert.equal(split.tailRecord.totalMessages, 2077 * THREAD_PAGE_SIZE + sliceMsgs.length);
+  assert.equal(split.tailRecord.thread.messages.length, 5);
+
+  // Prepending contiguous older pages extends prefix safely
+  const older2076 = {
+    id: 't-huge:p:2076',
+    threadId: 't-huge',
+    pageIndex: 2076,
+    messages: Array.from({ length: THREAD_PAGE_SIZE }, (_, i) => mkMsg(2076 * THREAD_PAGE_SIZE + i)),
+  };
+  const merged = prependWindowPages(2077, sliceMsgs, [older2076] as any);
+  assert.equal(merged.nextLoadedStartPage, 2076);
+  assert.equal(merged.nextUnloadedEarlierCount, 2076 * THREAD_PAGE_SIZE);
+  assert.equal(merged.prependedCount, THREAD_PAGE_SIZE);
+  assert.equal(merged.nextMessages.length, THREAD_PAGE_SIZE + sliceMsgs.length);
+  assert.equal(merged.nextMessages[0].id, `m-${2076 * THREAD_PAGE_SIZE}`);
+});
+
+
 
 

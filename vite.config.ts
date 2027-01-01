@@ -23,13 +23,14 @@ function precompressDir(dir: string): void {
     if (!PRECOMPRESS_EXTS.has(ext) || entry.name === 'sw.js') continue;
     const raw = fs.readFileSync(full);
     if (raw.byteLength < PRECOMPRESS_MIN_BYTES) continue;
+    const maxMode = process.env.STABLE_PRECOMPRESS_LEVEL === 'max';
     const br = zlib.brotliCompressSync(raw, {
-      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 },
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: maxMode ? 9 : 5 },
     });
     if (br.byteLength < raw.byteLength) {
       fs.writeFileSync(`${full}.br`, br);
     }
-    const gz = zlib.gzipSync(raw, { level: 9 });
+    const gz = zlib.gzipSync(raw, { level: maxMode ? 9 : 6 });
     if (gz.byteLength < raw.byteLength) {
       fs.writeFileSync(`${full}.gz`, gz);
     }
@@ -113,8 +114,8 @@ export default defineConfig(() => {
           }
           const pkgJsonPath = path.resolve(ROOT_DIR, 'package.json');
           const version = fs.existsSync(pkgJsonPath)
-            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.1-alpha')
-            : '0.1.1-alpha';
+            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.1-beta')
+            : '0.1.1-beta';
           const buildHash = hasher.digest('hex').slice(0, 8);
           const cacheName = `stable-shell-v${version}-${buildHash}`;
 
@@ -126,7 +127,9 @@ export default defineConfig(() => {
               `const PRECACHE_URLS = ${JSON.stringify(precacheList, null, 2)};`
             );
           fs.writeFileSync(swPath, stampedSw, 'utf8');
-          precompressDir(distDir);
+          if (process.env.STABLE_FAST_BUILD !== '1') {
+            precompressDir(distDir);
+          }
         },
       },
       {

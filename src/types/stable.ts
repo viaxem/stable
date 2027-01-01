@@ -356,6 +356,12 @@ export interface ChatThread {
   lastMessagePreview?: string;
   /** Cached speaker label of the latest visible message for unhydrated threads */
   lastSpeakerName?: string;
+  /** First sealed page index currently loaded in RAM when using bounded paging */
+  _loadedStartPage?: number;
+  /** Total sealed page count persisted in IndexedDB for a windowed thread */
+  _totalPageCount?: number;
+  /** Exact count of archived messages before `messages[0]` when partially paged */
+  _unloadedEarlierCount?: number;
 }
 
 export interface ThreadSummary {

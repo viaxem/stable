@@ -1,6 +1,6 @@
 import net from 'net';
 
-export const APP_VERSION = '0.1.1-alpha';
+export const APP_VERSION = '0.1.1-beta';
 export const DEFAULT_HOST = '0.0.0.0';
 export const HOST = (process.env.HOST || DEFAULT_HOST).trim() || DEFAULT_HOST;
 

@@ -109,7 +109,7 @@ import {
   closeSableDB,
   getSecretVaultStatus,
   hydrateStoreFromIndexedDB,
-  idbGetThread,
+  idbGetThreadWindowed,
   idbGetThreadsBatch,
   hasPartiallyRecoveredThreads,
   idbScanThreadAssetRefs,
@@ -191,7 +191,6 @@ import { applyShellToDocument, normalizeShellId, normalizeShellPrefs } from './c
 import { applyLayoutPresetToSettings } from './services/storage';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
-import { HorseQuickstartModal, HorseSpotlightTour } from './components/HorseGuideModal';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
@@ -240,6 +239,12 @@ const TackRoomModal = lazy(() =>
 );
 const DiceSideTray = lazy(() =>
   import('./components/DiceSideTray').then((m) => ({ default: m.DiceSideTray }))
+);
+const HorseQuickstartModal = lazy(() =>
+  import('./components/HorseGuideModal').then((m) => ({ default: m.HorseQuickstartModal }))
+);
+const HorseSpotlightTour = lazy(() =>
+  import('./components/HorseGuideModal').then((m) => ({ default: m.HorseSpotlightTour }))
 );
 
 const LazyViewFallback: React.FC = () => (
@@ -770,7 +775,7 @@ export default function App() {
 
       const promise = (async () => {
         try {
-          const full = await idbGetThread(threadId, { onWarning: notify });
+          const full = await idbGetThreadWindowed(threadId, { onWarning: notify });
           if (!full) return null;
           const latest = latestStoreRef.current;
           const latestIdx = latest.threads.findIndex((t) => t.id === threadId);
@@ -5319,83 +5324,91 @@ export default function App() {
         </ErrorBoundary>
       )}
 
-      <HorseQuickstartModal
-        open={quickstartOpen}
-        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
-        config={store.backendConfig}
-        persona={activeChatPersona}
-        onSaveProvider={({ backend, apiKey, baseUrl }) => {
-          let secretId: string | undefined;
-          if (apiKey) {
-            const label =
-              backend === 'gemini'
-                ? 'Gemini Quickstart'
-                : backend === 'anthropic'
-                  ? 'Anthropic Quickstart'
-                  : backend === 'llamacpp'
-                    ? 'llama.cpp Quickstart'
-                    : 'OpenAI-compat Quickstart';
-            secretId = handleAddSecret(label, apiKey);
-          }
-          setStore((prev) => {
-            const nextCfg = { ...prev.backendConfig, activeBackend: backend };
-            if (backend === 'gemini') {
-              if (secretId) nextCfg.geminiSecretId = secretId;
-            } else if (backend === 'anthropic') {
-              nextCfg.anthropic = {
-                ...DEFAULT_ANTHROPIC_CONFIG,
-                ...nextCfg.anthropic,
-                ...(secretId ? { secretId } : {}),
-              };
-            } else if (backend === 'llamacpp') {
-              nextCfg.llamaCpp = {
-                ...nextCfg.llamaCpp,
-                ...(baseUrl ? { baseUrl } : {}),
-                ...(secretId ? { secretId } : {}),
-              };
-            } else {
-              nextCfg.openaiCompat = {
-                ...nextCfg.openaiCompat,
-                ...(baseUrl ? { baseUrl } : {}),
-                ...(secretId ? { secretId } : {}),
-              };
-            }
-            return { ...prev, backendConfig: nextCfg };
-          });
-        }}
-        onSavePersona={({ name, description }) => {
-          setStore((prev) => {
-            const targetId = prev.activePersonaId || prev.personas[0]?.id;
-            if (!targetId) return prev;
-            return {
-              ...prev,
-              personas: prev.personas.map((p) =>
-                p.id === targetId ? { ...p, name, description, updatedAt: Date.now() } : p
-              ),
-            };
-          });
-        }}
-        onFinishToTour={() => {
-          handleUpdateSettingsPatch({ onboardingSeen: true });
-          setQuickstartOpen(false);
-          setChatOpen(false);
-          setActiveTab('settings');
-          window.setTimeout(() => setTourOpen(true), 120);
-        }}
-        onSkip={() => {
-          handleUpdateSettingsPatch({ onboardingSeen: true });
-          setQuickstartOpen(false);
-        }}
-      />
+      {quickstartOpen && (
+        <Suspense fallback={null}>
+          <HorseQuickstartModal
+            open={quickstartOpen}
+            layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+            config={store.backendConfig}
+            persona={activeChatPersona}
+            onSaveProvider={({ backend, apiKey, baseUrl }) => {
+              let secretId: string | undefined;
+              if (apiKey) {
+                const label =
+                  backend === 'gemini'
+                    ? 'Gemini Quickstart'
+                    : backend === 'anthropic'
+                      ? 'Anthropic Quickstart'
+                      : backend === 'llamacpp'
+                        ? 'llama.cpp Quickstart'
+                        : 'OpenAI-compat Quickstart';
+                secretId = handleAddSecret(label, apiKey);
+              }
+              setStore((prev) => {
+                const nextCfg = { ...prev.backendConfig, activeBackend: backend };
+                if (backend === 'gemini') {
+                  if (secretId) nextCfg.geminiSecretId = secretId;
+                } else if (backend === 'anthropic') {
+                  nextCfg.anthropic = {
+                    ...DEFAULT_ANTHROPIC_CONFIG,
+                    ...nextCfg.anthropic,
+                    ...(secretId ? { secretId } : {}),
+                  };
+                } else if (backend === 'llamacpp') {
+                  nextCfg.llamaCpp = {
+                    ...nextCfg.llamaCpp,
+                    ...(baseUrl ? { baseUrl } : {}),
+                    ...(secretId ? { secretId } : {}),
+                  };
+                } else {
+                  nextCfg.openaiCompat = {
+                    ...nextCfg.openaiCompat,
+                    ...(baseUrl ? { baseUrl } : {}),
+                    ...(secretId ? { secretId } : {}),
+                  };
+                }
+                return { ...prev, backendConfig: nextCfg };
+              });
+            }}
+            onSavePersona={({ name, description }) => {
+              setStore((prev) => {
+                const targetId = prev.activePersonaId || prev.personas[0]?.id;
+                if (!targetId) return prev;
+                return {
+                  ...prev,
+                  personas: prev.personas.map((p) =>
+                    p.id === targetId ? { ...p, name, description, updatedAt: Date.now() } : p
+                  ),
+                };
+              });
+            }}
+            onFinishToTour={() => {
+              handleUpdateSettingsPatch({ onboardingSeen: true });
+              setQuickstartOpen(false);
+              setChatOpen(false);
+              setActiveTab('settings');
+              window.setTimeout(() => setTourOpen(true), 120);
+            }}
+            onSkip={() => {
+              handleUpdateSettingsPatch({ onboardingSeen: true });
+              setQuickstartOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <HorseSpotlightTour
-        open={tourOpen}
-        layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
-        onClose={() => {
-          handleUpdateSettingsPatch({ onboardingSeen: true });
-          setTourOpen(false);
-        }}
-      />
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <HorseSpotlightTour
+            open={tourOpen}
+            layoutId={activeLayoutPreset?.id ?? 'studio-classic'}
+            onClose={() => {
+              handleUpdateSettingsPatch({ onboardingSeen: true });
+              setTourOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
 
       {showUltraZenBlob && !isOutrider && (
         <UltraZenBlobNav

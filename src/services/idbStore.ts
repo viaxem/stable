@@ -20,12 +20,14 @@ import {
 import { broadcastDbEvent, withDbLock } from './crossTabSync';
 import {
   computeDirtyPageIndices,
+  computeTailWindowRange,
   isThreadPageKeyForThread,
   isThreadTailRecord,
   makeThreadPageKey,
   parseThreadPageKey,
   reassemblePagedThreadRecoverable,
   splitThreadIntoPages,
+  splitThreadWindowIntoPages,
   THREAD_PAGE_SIZE,
   type ThreadPageRecord,
   type ThreadTailRecord,
@@ -190,6 +192,7 @@ type MetaSnapshot = MetaSnapshotV2 | MetaSnapshotV3;
 
 interface ThreadPageCacheEntry {
   pageCount: number;
+  loadedStartPage?: number;
   sealedRefs: ChatThread['messages'];
 }
 
@@ -241,10 +244,18 @@ function resetPersistCache(): void {
 function recordThreadPageMeta(thread: ChatThread): void {
   if (thread._summaryOnly) return;
   const msgs = Array.isArray(thread.messages) ? thread.messages : [];
-  const pageCount = msgs.length <= THREAD_PAGE_SIZE ? 0 : Math.floor((msgs.length - 1) / THREAD_PAGE_SIZE);
+  const startPage =
+    typeof thread._loadedStartPage === 'number' &&
+    Number.isInteger(thread._loadedStartPage) &&
+    thread._loadedStartPage > 0
+      ? thread._loadedStartPage
+      : 0;
+  const localPageCount =
+    msgs.length <= THREAD_PAGE_SIZE ? 0 : Math.floor((msgs.length - 1) / THREAD_PAGE_SIZE);
   lastThreadPageMeta.set(thread.id, {
-    pageCount,
-    sealedRefs: pageCount > 0 ? msgs.slice(0, pageCount * THREAD_PAGE_SIZE) : [],
+    pageCount: startPage + localPageCount,
+    loadedStartPage: startPage,
+    sealedRefs: localPageCount > 0 ? msgs.slice(0, localPageCount * THREAD_PAGE_SIZE) : [],
   });
 }
 
@@ -284,11 +295,18 @@ function seedPersistCache(
     }
     if (!legacyUnpagedThreadIds.has(t.id)) {
       const msgs = Array.isArray(t.messages) ? t.messages : [];
-      const pageCount =
+      const startPage =
+        typeof t._loadedStartPage === 'number' &&
+        Number.isInteger(t._loadedStartPage) &&
+        t._loadedStartPage > 0
+          ? t._loadedStartPage
+          : 0;
+      const localPageCount =
         msgs.length <= THREAD_PAGE_SIZE ? 0 : Math.floor((msgs.length - 1) / THREAD_PAGE_SIZE);
       nextPageMeta.set(t.id, {
-        pageCount,
-        sealedRefs: pageCount > 0 ? msgs.slice(0, pageCount * THREAD_PAGE_SIZE) : [],
+        pageCount: startPage + localPageCount,
+        loadedStartPage: startPage,
+        sealedRefs: localPageCount > 0 ? msgs.slice(0, localPageCount * THREAD_PAGE_SIZE) : [],
       });
     }
   }
@@ -1153,6 +1171,277 @@ export async function idbGetThread(
   return idbGetThreadWithOptions(id, options);
 }
 
+/**
+ * Fetches a contiguous slice `[startPage, endPage)` of sealed archived pages
+ * directly by primary key so scrolling or jumping in a 100k-message thread
+ * never loads the entire history into RAM.
+ */
+export async function idbGetThreadPageRange(
+  threadId: string,
+  startPage: number,
+  endPage: number,
+  options?: { readOnly?: boolean; onWarning?: (msg: string) => void }
+): Promise<ThreadPageRecord[]> {
+  if (!hasIndexedDB() || !threadId) return [];
+  const safeStart = Math.max(0, Math.floor(startPage));
+  const safeEnd = Math.max(safeStart, Math.floor(endPage));
+  const count = safeEnd - safeStart;
+  if (count <= 0) return [];
+
+  const rawItems = await withFreshDbRetry(
+    (db) =>
+      new Promise<Array<{ pageIndex: number; key: string; value: StoredRecord<ThreadPageRecord> | undefined }>>(
+        (resolve, reject) => {
+          const tx = db.transaction(IDB_THREAD_PAGES_STORE, 'readonly');
+          const store = tx.objectStore(IDB_THREAD_PAGES_STORE);
+          const out = new Array<{
+            pageIndex: number;
+            key: string;
+            value: StoredRecord<ThreadPageRecord> | undefined;
+          }>(count);
+          for (let i = 0; i < count; i++) {
+            const pageIndex = safeStart + i;
+            const key = makeThreadPageKey(threadId, pageIndex);
+            const req = store.get(key);
+            req.onsuccess = () => {
+              out[i] = {
+                pageIndex,
+                key,
+                value: req.result as StoredRecord<ThreadPageRecord> | undefined,
+              };
+            };
+          }
+          tx.oncomplete = () => resolve(out);
+          tx.onerror = () => reject(tx.error ?? new Error('Failed to load archived page range.'));
+          tx.onabort = () => reject(tx.error ?? new Error('Archived page range read aborted.'));
+        }
+      )
+  );
+
+  const decoded = await mapWithConcurrency(
+    rawItems.filter((item) => Boolean(item?.value)),
+    IDB_DECODE_CONCURRENCY,
+    async (item) => {
+      try {
+        const page = await decodeRecordFromIdb<ThreadPageRecord>(item.value);
+        return page ?? null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'unreadable record';
+        options?.onWarning?.(
+          `Skipped a damaged archived page (${item.key}) in chat "${threadId}" (${msg}).`
+        );
+        return null;
+      }
+    }
+  );
+
+  return decoded
+    .filter((p): p is ThreadPageRecord => Boolean(p))
+    .sort((a, b) => a.pageIndex - b.pageIndex);
+}
+
+/**
+ * Streams sealed archived pages `[0, expectedPageCount)` sequentially (one decoded
+ * page in RAM at a time) for zero-bloat full-history Find-in-Chat and exports.
+ */
+export async function idbStreamThreadPages(
+  threadId: string,
+  expectedPageCount: number,
+  onPage: (pageIndex: number, messages: ChatThread['messages']) => void | boolean | Promise<void | boolean>,
+  options?: { signal?: AbortSignal; startPage?: number; endPage?: number }
+): Promise<{ scannedPages: number; aborted: boolean }> {
+  if (!hasIndexedDB() || !threadId || expectedPageCount <= 0) {
+    return { scannedPages: 0, aborted: false };
+  }
+  const startPage = Math.max(0, Math.floor(options?.startPage ?? 0));
+  const endPage = Math.min(
+    Math.floor(expectedPageCount),
+    Math.floor(options?.endPage ?? expectedPageCount)
+  );
+  let scannedPages = 0;
+
+  for (let p = startPage; p < endPage; p++) {
+    if (options?.signal?.aborted) {
+      return { scannedPages, aborted: true };
+    }
+    const key = makeThreadPageKey(threadId, p);
+    const raw = await withFreshDbRetry(
+      (db) =>
+        new Promise<StoredRecord<ThreadPageRecord> | undefined>((resolve, reject) => {
+          const tx = db.transaction(IDB_THREAD_PAGES_STORE, 'readonly');
+          const req = tx.objectStore(IDB_THREAD_PAGES_STORE).get(key);
+          req.onsuccess = () => resolve(req.result as StoredRecord<ThreadPageRecord> | undefined);
+          req.onerror = () => reject(req.error ?? new Error('Failed to stream archived page.'));
+        })
+    );
+    if (!raw) continue;
+    const decoded = await decodeRecordFromIdb<ThreadPageRecord>(raw).catch(() => undefined);
+    if (!decoded || !Array.isArray(decoded.messages)) continue;
+    scannedPages += 1;
+    const keepGoing = await onPage(p, decoded.messages);
+    if (keepGoing === false) {
+      return { scannedPages, aborted: false };
+    }
+  }
+  return { scannedPages, aborted: false };
+}
+
+export interface ArchivedSearchHit {
+  pageIndex: number;
+  messageId: string;
+  role: 'user' | 'assistant' | 'system';
+  snippet: string;
+}
+
+/**
+ * Searches archived sealed pages sequentially in IndexedDB without holding the
+ * full 100k-message history in JS memory.
+ */
+export async function idbSearchThreadPages(
+  threadId: string,
+  expectedPageCount: number,
+  query: string,
+  options?: {
+    caseSensitive?: boolean;
+    wholeWord?: boolean;
+    maxHits?: number;
+    signal?: AbortSignal;
+    onProgress?: (pageIndex: number, totalPages: number) => void;
+  }
+): Promise<ArchivedSearchHit[]> {
+  const q = query.trim();
+  if (!q || expectedPageCount <= 0) return [];
+  const maxHits = Math.max(1, Math.min(500, options?.maxHits ?? 150));
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = options?.wholeWord
+    ? `(?<![a-zA-Z0-9_])${escaped}(?![a-zA-Z0-9_])`
+    : escaped;
+  let re: RegExp | null = null;
+  try {
+    re = new RegExp(pattern, options?.caseSensitive ? '' : 'i');
+  } catch {
+    re = null;
+  }
+  const qLower = q.toLowerCase();
+  const hits: ArchivedSearchHit[] = [];
+
+  await idbStreamThreadPages(
+    threadId,
+    expectedPageCount,
+    (pageIndex, messages) => {
+      options?.onProgress?.(pageIndex + 1, expectedPageCount);
+      for (const msg of messages) {
+        const text = msg.swipes?.[msg.activeSwipeIndex ?? 0] ?? msg.swipes?.[0] ?? '';
+        const matched = re
+          ? re.test(text)
+          : options?.caseSensitive
+            ? text.includes(q)
+            : text.toLowerCase().includes(qLower);
+        if (!matched) continue;
+        const idx = options?.caseSensitive
+          ? text.indexOf(q)
+          : text.toLowerCase().indexOf(qLower);
+        const sStart = Math.max(0, (idx >= 0 ? idx : 0) - 28);
+        const sEnd = Math.min(text.length, (idx >= 0 ? idx : 0) + q.length + 52);
+        hits.push({
+          pageIndex,
+          messageId: msg.id,
+          role: msg.role,
+          snippet: text.slice(sStart, sEnd).replace(/\s+/g, ' ').trim(),
+        });
+        if (hits.length >= maxHits) return false;
+      }
+      return true;
+    },
+    { signal: options?.signal }
+  );
+
+  return hits;
+}
+
+/**
+ * Loads huge paged threads with only their trailing window of sealed pages + hot tail
+ * hydrated in RAM (keeps 100k-message chats under ~350 live message objects by default).
+ * Smaller threads (`<= PAGED_RAM_THRESHOLD_PAGES`) load in full with zero overhead.
+ */
+export async function idbGetThreadWindowed(
+  id: string,
+  options?: {
+    readOnly?: boolean;
+    onWarning?: (msg: string) => void;
+    thresholdPages?: number;
+    windowPages?: number;
+  }
+): Promise<ChatThread | null> {
+  if (!hasIndexedDB() || !id) return null;
+  const raw = await withFreshDbRetry(
+    (db) =>
+      new Promise<RawThreadOrTail | undefined>((resolve, reject) => {
+        const tx = db.transaction(IDB_THREADS_STORE, 'readonly');
+        const req = tx.objectStore(IDB_THREADS_STORE).get(id);
+        req.onsuccess = () => resolve(req.result as RawThreadOrTail | undefined);
+        req.onerror = () => reject(req.error ?? new Error('Failed to load chat thread.'));
+      })
+  );
+  if (!raw) return null;
+  const decoded = await decodeRecordFromIdb<ChatThread | ThreadTailRecord>(raw);
+  if (!decoded) return null;
+
+  if (!isThreadTailRecord(decoded)) {
+    legacyUnpagedThreadIds.add(decoded.id);
+    partiallyRecoveredThreadIds.delete(decoded.id);
+    return normalizeHydratedThread(decoded);
+  }
+
+  legacyUnpagedThreadIds.delete(decoded.id);
+  const range = computeTailWindowRange(decoded.pageCount, {
+    thresholdPages: options?.thresholdPages,
+    windowPages: options?.windowPages,
+  });
+
+  if (!range.windowed) {
+    return decodeStoredThread(raw, options);
+  }
+
+  const trailingPages = await idbGetThreadPageRange(decoded.id, range.startPage, range.endPage, {
+    readOnly: options?.readOnly,
+    onWarning: options?.onWarning,
+  });
+  const loadedMsgs: ChatThread['messages'] = [];
+  let contiguousStart = range.endPage;
+  const byIdx = new Map<number, ThreadPageRecord>(trailingPages.map((p) => [p.pageIndex, p]));
+  while (contiguousStart > range.startPage && byIdx.has(contiguousStart - 1)) {
+    contiguousStart -= 1;
+  }
+  for (let p = contiguousStart; p < range.endPage; p++) {
+    const page = byIdx.get(p);
+    if (page && Array.isArray(page.messages)) {
+      for (let i = 0; i < page.messages.length; i++) {
+        loadedMsgs.push(page.messages[i]);
+      }
+    }
+  }
+  const tailMsgs = Array.isArray(decoded.thread.messages) ? decoded.thread.messages : [];
+  for (let i = 0; i < tailMsgs.length; i++) {
+    loadedMsgs.push(tailMsgs[i]);
+  }
+
+  const normalized = normalizeHydratedThread({
+    ...decoded.thread,
+    messages: loadedMsgs,
+  });
+  return {
+    ...normalized,
+    _loadedStartPage: contiguousStart,
+    _totalPageCount: decoded.pageCount,
+    _unloadedEarlierCount: contiguousStart * THREAD_PAGE_SIZE,
+    messageCount:
+      typeof decoded.totalMessages === 'number' && decoded.totalMessages > 0
+        ? decoded.totalMessages
+        : contiguousStart * THREAD_PAGE_SIZE + loadedMsgs.length,
+  };
+}
+
 export async function idbGetThreadsBatch(ids: string[]): Promise<Map<string, ChatThread>> {
   const result = new Map<string, ChatThread>();
   if (!hasIndexedDB() || ids.length === 0) return result;
@@ -1376,7 +1665,7 @@ async function readV2OrV3Snapshot(
     let activeThread: ChatThread | null = null;
     if (activeId) {
       try {
-        activeThread = await idbGetThreadWithOptions(activeId, {
+        activeThread = await idbGetThreadWindowed(activeId, {
           readOnly,
           onWarning: pushWarning,
         });
@@ -1539,7 +1828,9 @@ function buildMetaSnapshotV3(
 async function writeFullV3State(state: SableStoreState, deleteLegacyBlob = false): Promise<void> {
   const { threads, characters, ...meta } = state;
   const compress = meta.settings.compressIdbStorage !== false;
-  const hasRemainingStubs = threads.some((t) => t._summaryOnly);
+  const hasRemainingStubs = threads.some(
+    (t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+  );
   const writtenPagedIds = new Set<string>();
 
   // Prepare compressed tail + sealed page records BEFORE acquiring/opening the IndexedDB handle
@@ -1547,7 +1838,12 @@ async function writeFullV3State(state: SableStoreState, deleteLegacyBlob = false
   const tailTasks: Array<Promise<StoredRecord<ThreadTailRecord>>> = [];
   const pageTasks: Array<Promise<StoredRecord<ThreadPageRecord>>> = [];
   for (const thread of threads) {
-    if (thread._summaryOnly) continue;
+    if (
+      thread._summaryOnly ||
+      (typeof thread._loadedStartPage === 'number' && thread._loadedStartPage > 0)
+    ) {
+      continue;
+    }
     const clean = stripThreadSummaryFields(thread);
     const { pages, tailRecord } = splitThreadIntoPages(clean);
     tailTasks.push(encodeRecordForIdb(tailRecord, compress));
@@ -1646,10 +1942,15 @@ async function writeFullV3State(state: SableStoreState, deleteLegacyBlob = false
  */
 export async function idbCompactRecords(state: SableStoreState): Promise<void> {
   await withDbLock('exclusive', async () => {
-    const fullState = state.threads.some((t) => t._summaryOnly)
-      ? await hydrateMissingThreadsInState(state)
-      : state;
-    if (fullState.threads.some((t) => t._summaryOnly)) {
+    const needsHydration = state.threads.some(
+      (t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+    );
+    const fullState = needsHydration ? await hydrateMissingThreadsInState(state) : state;
+    if (
+      fullState.threads.some(
+        (t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+      )
+    ) {
       throw new Error('Could not load every chat thread before compaction — aborted safely to protect your history.');
     }
     if (hasPartiallyRecoveredThreads(fullState.threads.map((t) => t.id))) {
@@ -1662,12 +1963,18 @@ export async function idbCompactRecords(state: SableStoreState): Promise<void> {
 }
 
 async function hydrateMissingThreadsInState(state: SableStoreState): Promise<SableStoreState> {
-  const missingIds = state.threads.filter((t) => t._summaryOnly).map((t) => t.id);
+  const missingIds = state.threads
+    .filter((t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0))
+    .map((t) => t.id);
   if (missingIds.length === 0) return state;
   const loaded = await idbGetThreadsBatch(missingIds);
   return {
     ...state,
-    threads: state.threads.map((t) => (t._summaryOnly ? (loaded.get(t.id) ?? t) : t)),
+    threads: state.threads.map((t) =>
+      t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+        ? (loaded.get(t.id) ?? t)
+        : t
+    ),
   };
 }
 
@@ -1693,7 +2000,11 @@ async function writeIncrementalV3State(
   dirtyHints?: PersistDirtyHints
 ): Promise<void> {
   if (!lastMetaCache) {
-    if (state.threads.some((t) => t._summaryOnly)) {
+    if (
+      state.threads.some(
+        (t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+      )
+    ) {
       const hydrated = await hydrateMissingThreadsInState(state);
       await writeFullV3State(hydrated, false);
     } else {
@@ -1803,23 +2114,52 @@ async function writeIncrementalV3State(
   const writtenPagedIds = new Set<string>();
 
   for (const t of dirtyThreads) {
+    const startPage =
+      typeof t._loadedStartPage === 'number' &&
+      Number.isInteger(t._loadedStartPage) &&
+      t._loadedStartPage > 0
+        ? t._loadedStartPage
+        : 0;
     const clean = stripThreadSummaryFields(t);
-    const { pages, tailRecord } = splitThreadIntoPages(clean);
+    const { pages, tailRecord } =
+      startPage > 0 ? splitThreadWindowIntoPages(clean, startPage) : splitThreadIntoPages(clean);
     const isLegacyUnpaged = legacyUnpagedThreadIds.has(t.id);
     const prevMeta = isLegacyUnpaged ? undefined : lastThreadPageMeta.get(t.id);
-    const { dirtyPageIndices, deletedPageIndices } = computeDirtyPageIndices(
-      prevMeta?.sealedRefs,
-      clean.messages,
-      prevMeta?.pageCount ?? 0,
-      pages.length
-    );
+    const prevStart = prevMeta?.loadedStartPage ?? 0;
 
-    tailTasks.push(encodeRecordForIdb(tailRecord, compress));
-    for (const pIdx of dirtyPageIndices) {
-      pageTasks.push(encodeRecordForIdb(pages[pIdx], compress));
-    }
-    for (const pIdx of deletedPageIndices) {
-      deletedPageKeys.push(makeThreadPageKey(t.id, pIdx));
+    if (startPage > 0 && prevMeta && prevStart === startPage) {
+      const prevLocalPageCount = Math.max(0, prevMeta.pageCount - prevStart);
+      const { dirtyPageIndices, deletedPageIndices } = computeDirtyPageIndices(
+        prevMeta.sealedRefs,
+        clean.messages,
+        prevLocalPageCount,
+        pages.length
+      );
+      tailTasks.push(encodeRecordForIdb(tailRecord, compress));
+      for (const localIdx of dirtyPageIndices) {
+        pageTasks.push(encodeRecordForIdb(pages[localIdx], compress));
+      }
+      for (const localIdx of deletedPageIndices) {
+        deletedPageKeys.push(makeThreadPageKey(t.id, startPage + localIdx));
+      }
+    } else if (startPage > 0) {
+      // Window boundary shifted (e.g. prepended archived pages from disk): persist tail safely
+      // and never delete unloaded prefix pages [0, startPage).
+      tailTasks.push(encodeRecordForIdb(tailRecord, compress));
+    } else {
+      const { dirtyPageIndices, deletedPageIndices } = computeDirtyPageIndices(
+        prevMeta?.sealedRefs,
+        clean.messages,
+        prevMeta?.pageCount ?? 0,
+        pages.length
+      );
+      tailTasks.push(encodeRecordForIdb(tailRecord, compress));
+      for (const pIdx of dirtyPageIndices) {
+        pageTasks.push(encodeRecordForIdb(pages[pIdx], compress));
+      }
+      for (const pIdx of deletedPageIndices) {
+        deletedPageKeys.push(makeThreadPageKey(t.id, pIdx));
+      }
     }
     writtenPagedIds.add(t.id);
   }

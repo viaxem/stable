@@ -101,7 +101,6 @@ import {
   normalizeChatLorebookMode,
 } from '../core/lorebook';
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
-import { NeuralRecallPanel } from './chat/NeuralRecallPanel';
 import {
   DEFAULT_TACK_ROOM_SETTINGS,
   getActiveDiceRollConfig,
@@ -160,7 +159,8 @@ import {
   TagChipEditor,
 } from './CharacterFieldsShared';
 import { ColorfulEditor } from './ColorfulEditor';
-import { ProseText, type FindHighlightOptions } from './ProseText';
+import { ProseText, parseProseBlocks, type FindHighlightOptions } from './ProseText';
+import { getCachedMessageDisplay } from '../core/messageDisplayCache';
 import { StreamingMessageBody } from './StreamingMessageBody';
 import {
   AttachmentThumb,
@@ -174,11 +174,19 @@ import {
   renderPortraitToPngBytes,
 } from './chat/chatUtils';
 import { MemoizedMessageRow } from './chat/MessageRow';
-import {
-  ChangePersonaModal,
-  CompareSwipesModal,
-  ManageChatsModal,
-} from './chat/ChatModals';
+
+const ChangePersonaModal = lazy(() =>
+  import('./chat/ChatModals').then((m) => ({ default: m.ChangePersonaModal }))
+);
+const CompareSwipesModal = lazy(() =>
+  import('./chat/ChatModals').then((m) => ({ default: m.CompareSwipesModal }))
+);
+const ManageChatsModal = lazy(() =>
+  import('./chat/ChatModals').then((m) => ({ default: m.ManageChatsModal }))
+);
+const NeuralRecallPanel = lazy(() =>
+  import('./chat/NeuralRecallPanel').then((m) => ({ default: m.NeuralRecallPanel }))
+);
 
 const ChatTreeCanvas = lazy(() =>
   import('./ChatTreeCanvas').then((m) => ({ default: m.ChatTreeCanvas }))
@@ -729,6 +737,23 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
   const [searchWholeWord, setSearchWholeWord] = useState(false);
   const [searchIdx, setSearchIdx] = useState(0);
+  const [loadingEarlierPages, setLoadingEarlierPages] = useState(false);
+  const [archiveSearchRunning, setArchiveSearchRunning] = useState(false);
+  const [archiveSearchProgress, setArchiveSearchProgress] = useState<string | null>(null);
+  const [archiveSearchHits, setArchiveSearchHits] = useState<
+    Array<{ pageIndex: number; messageId: string; role: 'user' | 'assistant' | 'system'; snippet: string }>
+  >([]);
+  const archiveSearchAbortRef = useRef<AbortController | null>(null);
+  const loadedStartPage =
+    typeof thread._loadedStartPage === 'number' &&
+    Number.isInteger(thread._loadedStartPage) &&
+    thread._loadedStartPage > 0
+      ? thread._loadedStartPage
+      : 0;
+  const unloadedEarlierCount =
+    loadedStartPage > 0
+      ? Math.max(0, thread._unloadedEarlierCount ?? loadedStartPage * 48)
+      : 0;
   const activeLayoutPreset = useMemo(
     () => findMatchingCssPresetMeta(settings.customCss || ''),
     [settings.customCss]
@@ -1014,6 +1039,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       topSpacerPxRef.current = 0;
       rawTopSpacerRef.current = 0;
       lastHeightVersionRef.current = chunkHeightVersion;
+      archiveSearchAbortRef.current?.abort();
+      archiveSearchAbortRef.current = null;
+      setArchiveSearchRunning(false);
+      setArchiveSearchProgress(null);
+      setArchiveSearchHits([]);
+      setLoadingEarlierPages(false);
       setPendingScrollMsgId(null);
       isNearBottomRef.current = true;
       const len = thread.messages.length;
@@ -1854,32 +1885,173 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     );
   };
 
-  const handleExportJsonl = () => {
+  const hydrateThreadForExport = async (source: ChatThread): Promise<ChatThread> => {
+    const startP =
+      typeof source._loadedStartPage === 'number' && source._loadedStartPage > 0
+        ? source._loadedStartPage
+        : 0;
+    if (startP === 0) return source;
+    const { idbStreamThreadPages } = await import('../services/idbStore');
+    const archived: ChatMessage[] = [];
+    await idbStreamThreadPages(source.id, startP, (_pageIdx, msgs) => {
+      for (let i = 0; i < msgs.length; i++) archived.push(msgs[i]);
+    });
+    return {
+      ...source,
+      messages: [...archived, ...source.messages],
+      _loadedStartPage: 0,
+      _unloadedEarlierCount: 0,
+    };
+  };
+
+  const handleLoadEarlierPages = async (pagesToLoad = 4, targetPageIndex?: number) => {
+    if (loadingEarlierPages || loadedStartPage <= 0) return;
+    setLoadingEarlierPages(true);
+    try {
+      const { idbGetThreadPageRange } = await import('../services/idbStore');
+      const { prependWindowPages } = await import('../core/threadPages');
+      const nextStart =
+        targetPageIndex !== undefined
+          ? Math.max(0, Math.min(loadedStartPage - 1, targetPageIndex - 1))
+          : Math.max(0, loadedStartPage - pagesToLoad);
+      const fetched = await idbGetThreadPageRange(thread.id, nextStart, loadedStartPage, {
+        onWarning: onNotify,
+      });
+      if (fetched.length === 0) {
+        onNotify('No additional archived pages found.');
+        return;
+      }
+      const el = messagesScrollRef.current;
+      const prevHeight = el?.scrollHeight ?? 0;
+      const prevTop = el?.scrollTop ?? 0;
+      const merged = prependWindowPages(loadedStartPage, thread.messages, fetched);
+      if (merged.prependedCount === 0) return;
+      onUpdateThread(thread.id, (prev) => ({
+        ...prev,
+        messages: merged.nextMessages,
+        _loadedStartPage: merged.nextLoadedStartPage,
+        _unloadedEarlierCount: merged.nextUnloadedEarlierCount,
+      }));
+      if (targetPageIndex === undefined && el) {
+        requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevHeight;
+          if (delta > 0) {
+            el.scrollTop = prevTop + delta;
+          }
+        });
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to load archived messages');
+    } finally {
+      setLoadingEarlierPages(false);
+    }
+  };
+
+  const handleSearchArchivedPages = async () => {
+    const q = searchQuery.trim();
+    if (!q || loadedStartPage <= 0) return;
+    archiveSearchAbortRef.current?.abort();
+    const ac = new AbortController();
+    archiveSearchAbortRef.current = ac;
+    setArchiveSearchRunning(true);
+    setArchiveSearchProgress(`0/${loadedStartPage}`);
+    setArchiveSearchHits([]);
+    try {
+      const { idbSearchThreadPages } = await import('../services/idbStore');
+      const hits = await idbSearchThreadPages(thread.id, loadedStartPage, q, {
+        caseSensitive: searchCaseSensitive,
+        wholeWord: searchWholeWord,
+        maxHits: 100,
+        signal: ac.signal,
+        onProgress: (done, total) => {
+          if (done === 1 || done % 4 === 0 || done === total) {
+            setArchiveSearchProgress(`${done}/${total}`);
+          }
+        },
+      });
+      if (!ac.signal.aborted) {
+        setArchiveSearchHits(hits);
+        setArchiveSearchProgress(null);
+      }
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        onNotify(err instanceof Error ? err.message : 'Archive search failed');
+        setArchiveSearchProgress(null);
+      }
+    } finally {
+      if (archiveSearchAbortRef.current === ac) {
+        archiveSearchAbortRef.current = null;
+        setArchiveSearchRunning(false);
+      }
+    }
+  };
+
+  const handleExportJsonl = async () => {
+    if (loadedStartPage > 0) {
+      onNotify('Streaming archived history for JSONL export…');
+      const full = await hydrateThreadForExport(thread);
+      const jsonl = exportThreadAsJsonl(full, character.name, persona.name);
+      deferredDownload(`${makeChatExportSlug()}.jsonl`, jsonl, 'application/x-ndjson;charset=utf-8');
+      onNotify('Exported full chat as JSONL');
+      return;
+    }
     const jsonl = exportThreadAsJsonl(thread, character.name, persona.name);
     deferredDownload(`${makeChatExportSlug()}.jsonl`, jsonl, 'application/x-ndjson;charset=utf-8');
     onNotify('Exported chat as JSONL');
   };
 
-  const handleExportMarkdown = () => {
+  const handleExportMarkdown = async () => {
+    if (loadedStartPage > 0) {
+      onNotify('Streaming archived history for Markdown export…');
+      const full = await hydrateThreadForExport(thread);
+      const md = exportThreadAsMarkdown(full, character.name, persona.name);
+      deferredDownload(`${makeChatExportSlug()}.md`, md, 'text/markdown;charset=utf-8');
+      onNotify('Exported full chat as Markdown');
+      return;
+    }
     const md = exportThreadAsMarkdown(thread, character.name, persona.name);
     deferredDownload(`${makeChatExportSlug()}.md`, md, 'text/markdown;charset=utf-8');
     onNotify('Exported chat as Markdown');
   };
 
-  const handleExportHtml = () => {
+  const handleExportHtml = async () => {
+    if (loadedStartPage > 0) {
+      onNotify('Streaming archived history for HTML export…');
+      const full = await hydrateThreadForExport(thread);
+      const html = exportThreadAsHtml(full, character.name, persona.name);
+      deferredDownload(`${makeChatExportSlug()}.html`, html, 'text/html;charset=utf-8');
+      onNotify('Exported full chat as standalone HTML');
+      return;
+    }
     const html = exportThreadAsHtml(thread, character.name, persona.name);
     deferredDownload(`${makeChatExportSlug()}.html`, html, 'text/html;charset=utf-8');
     onNotify('Exported chat as standalone HTML');
   };
 
-  const handleExportAllChatsBundle = () => {
+  const handleExportAllChatsBundle = async () => {
+    const needsFull = characterThreads.some(
+      (t) => t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)
+    );
+    let threadsToExport = characterThreads;
+    if (needsFull) {
+      onNotify('Loading archived pages for full bundle export…');
+      const { idbGetThread } = await import('../services/idbStore');
+      threadsToExport = await Promise.all(
+        characterThreads.map(async (t) => {
+          if (t._summaryOnly || (typeof t._loadedStartPage === 'number' && t._loadedStartPage > 0)) {
+            return (await idbGetThread(t.id)) ?? t;
+          }
+          return t;
+        })
+      );
+    }
     const payload = {
       format: 'stable-chats-bundle-v1',
       version: 1,
       characterName: character.name,
       exportedAt: new Date().toISOString(),
-      count: characterThreads.length,
-      threads: characterThreads,
+      count: threadsToExport.length,
+      threads: threadsToExport,
     };
     const stamp = new Date().toISOString().slice(0, 10);
     deferredDownload(
@@ -1887,7 +2059,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       JSON.stringify(payload, null, 2),
       'application/json'
     );
-    onNotify(`Exported ${characterThreads.length} chat${characterThreads.length === 1 ? '' : 's'} bundle`);
+    onNotify(`Exported ${threadsToExport.length} chat${threadsToExport.length === 1 ? '' : 's'} bundle`);
   };
 
   const handleImportJsonlFiles = async (files: File[]) => {
@@ -2310,6 +2482,90 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     slidingEnabled,
     applyAnchorDeltaWithoutFlingCancel,
     scheduleIdleHeightRebuild,
+  ]);
+
+  // Idle pre-warm: parse +/- 8 adjacent chunks ahead of the sliding window so first-visit fast flicks hit warm LRU cache
+  useEffect(() => {
+    if (!slidingEnabled) return;
+    const prewarmRadius = 8;
+    const queue: ChatMessage[] = [];
+    const beforeStart = Math.max(0, effectiveStart - prewarmRadius);
+    for (let i = effectiveStart - 1; i >= beforeStart; i--) {
+      const c = displayChunks[i];
+      if (!c) continue;
+      if (c.kind === 'rp') queue.push(c.msg);
+      else for (const item of c.items) queue.push(item.msg);
+    }
+    const afterEnd = Math.min(totalChunks, effectiveEnd + prewarmRadius);
+    for (let i = effectiveEnd; i < afterEnd; i++) {
+      const c = displayChunks[i];
+      if (!c) continue;
+      if (c.kind === 'rp') queue.push(c.msg);
+      else for (const item of c.items) queue.push(item.msg);
+    }
+    if (queue.length === 0) return;
+
+    let cancelled = false;
+    let cursor = 0;
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+    const stripOocTags = Boolean(settings.stripOocTags);
+    const reasoningEnabled = reasoningCfg.requestReasoning !== false;
+
+    const runSlice = () => {
+      if (cancelled || cursor >= queue.length) return;
+      const limit = Math.min(queue.length, cursor + 2);
+      for (; cursor < limit; cursor++) {
+        const msg = queue[cursor];
+        const rawText = getActiveMessageText(msg);
+        if (!rawText || /\{\{\s*idle_duration\b/i.test(rawText)) continue;
+        const cached = getCachedMessageDisplay({
+          msgId: msg.id,
+          swipeIndex: msg.activeSwipeIndex ?? 0,
+          rawText,
+          isUser: msg.role === 'user',
+          macroCtx,
+          reasoningEnabled,
+          autoParseReasoning: Boolean(reasoningCfg.autoParse),
+          reasoningPrefix: reasoningCfg.prefix,
+          reasoningSuffix: reasoningCfg.suffix,
+          regexRules: effectiveRegexRules,
+        });
+        parseProseBlocks(cached.displayBody, stripOocTags);
+      }
+      if (!cancelled && cursor < queue.length) {
+        schedule();
+      }
+    };
+
+    const schedule = () => {
+      if (typeof window !== 'undefined' && typeof (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback === 'function') {
+        idleId = (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(runSlice, { timeout: 250 });
+      } else {
+        timerId = window.setTimeout(runSlice, 40);
+      }
+    };
+
+    schedule();
+    return () => {
+      cancelled = true;
+      if (idleId !== null && typeof window !== 'undefined' && typeof (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback === 'function') {
+        (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [
+    slidingEnabled,
+    effectiveStart,
+    effectiveEnd,
+    totalChunks,
+    displayChunks,
+    macroCtx,
+    reasoningCfg,
+    effectiveRegexRules,
+    settings.stripOocTags,
   ]);
 
   const syncSlidingWindowFromScroll = useCallback(() => {
@@ -3158,6 +3414,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => {
+                  archiveSearchAbortRef.current?.abort();
+                  setArchiveSearchHits([]);
+                  setArchiveSearchProgress(null);
                   setSearchBarOpen(false);
                   setSearchQuery('');
                 }}
@@ -3167,6 +3426,39 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
+            {loadedStartPage > 0 && searchQuery.trim() && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                <button
+                  type="button"
+                  disabled={archiveSearchRunning}
+                  onClick={() => void handleSearchArchivedPages()}
+                  className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 py-0.5 font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                >
+                  {archiveSearchRunning
+                    ? `Scanning archive (${archiveSearchProgress ?? '…'})`
+                    : `Search ${unloadedEarlierCount.toLocaleString()} archived`}
+                </button>
+                {archiveSearchHits.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {archiveSearchHits.slice(0, 8).map((hit) => (
+                      <button
+                        key={hit.messageId}
+                        type="button"
+                        onClick={() => {
+                          void handleLoadEarlierPages(4, hit.pageIndex).then(() => {
+                            setPendingScrollMsgId(hit.messageId);
+                          });
+                        }}
+                        className="rounded border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--text-primary)] hover:border-[var(--accent)] truncate max-w-[180px]"
+                        title={hit.snippet}
+                      >
+                        p.{hit.pageIndex + 1}: {hit.snippet}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -3274,6 +3566,24 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 className="flex items-center justify-center py-8 text-xs text-[var(--text-muted)]"
               >
                 Loading chat history...
+              </div>
+            )}
+
+            {!thread._summaryOnly && loadedStartPage > 0 && (
+              <div
+                data-sliding-spacer="true"
+                className="mb-3 flex items-center justify-center"
+              >
+                <button
+                  type="button"
+                  disabled={loadingEarlierPages}
+                  onClick={() => void handleLoadEarlierPages(4)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] disabled:opacity-50 transition-colors"
+                >
+                  {loadingEarlierPages
+                    ? 'Loading archived pages…'
+                    : `Load earlier (${unloadedEarlierCount.toLocaleString()} archived on disk)`}
+                </button>
               </div>
             )}
 
@@ -5912,23 +6222,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                         </div>
 
                         {recallMode !== 'off' && onUpdateSettings && (
-                          <NeuralRecallPanel
-                            digests={thread.sceneDigests ?? []}
-                            neuralSettings={settings.neuralEmbeddings}
-                            backendConfig={backendConfig}
-                            secrets={secrets}
-                            onUpdateNeuralSettings={(next) =>
-                              onUpdateSettings({ neuralEmbeddings: next })
-                            }
-                            onReplaceDigests={(nextDigests) =>
-                              onUpdateThread(thread.id, (t) => ({
-                                ...t,
-                                sceneDigests: nextDigests,
-                                updatedAt: Date.now(),
-                              }))
-                            }
-                            onNotify={onNotify}
-                          />
+                          <Suspense fallback={null}>
+                            <NeuralRecallPanel
+                              digests={thread.sceneDigests ?? []}
+                              neuralSettings={settings.neuralEmbeddings}
+                              backendConfig={backendConfig}
+                              secrets={secrets}
+                              onUpdateNeuralSettings={(next) =>
+                                onUpdateSettings({ neuralEmbeddings: next })
+                              }
+                              onReplaceDigests={(nextDigests) =>
+                                onUpdateThread(thread.id, (t) => ({
+                                  ...t,
+                                  sceneDigests: nextDigests,
+                                  updatedAt: Date.now(),
+                                }))
+                              }
+                              onNotify={onNotify}
+                            />
+                          </Suspense>
                         )}
 
                         {/* Build digest actions */}
@@ -6203,52 +6515,56 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
       {/* Change Persona Modal */}
       {personaModalOpen && (
-        <ChangePersonaModal
-          characterName={character.name}
-          persona={persona}
-          personas={personas}
-          personaFilter={personaFilter}
-          onPersonaFilterChange={setPersonaFilter}
-          settings={settings}
-          onSelectPersona={onSelectPersona}
-          onClose={() => setPersonaModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <ChangePersonaModal
+            characterName={character.name}
+            persona={persona}
+            personas={personas}
+            personaFilter={personaFilter}
+            onPersonaFilterChange={setPersonaFilter}
+            settings={settings}
+            onSelectPersona={onSelectPersona}
+            onClose={() => setPersonaModalOpen(false)}
+          />
+        </Suspense>
       )}
 
       {/* Manage Chats Modal (for this character) */}
       {chatsModalOpen && (
-        <ManageChatsModal
-          character={character}
-          allCharacters={allCharacters}
-          thread={thread}
-          characterThreads={characterThreads}
-          macroCtx={macroCtx}
-          chatsFilter={chatsFilter}
-          onChatsFilterChange={setChatsFilter}
-          newChatName={newChatName}
-          onNewChatNameChange={setNewChatName}
-          exportChatMenuOpen={exportChatMenuOpen}
-          onToggleExportChatMenu={() => setExportChatMenuOpen((v) => !v)}
-          onCloseExportChatMenu={() => setExportChatMenuOpen(false)}
-          confirmDeleteChatId={confirmDeleteChatId}
-          onConfirmDeleteChatIdChange={setConfirmDeleteChatId}
-          jsonlInputRef={jsonlInputRef}
-          hasImportJsonl={Boolean(onImportJsonl)}
-          onImportJsonlFiles={handleImportJsonlFiles}
-          onCreateNewChat={onCreateNewChat}
-          onSelectThread={onSelectThread}
-          onDeleteThread={onDeleteThread}
-          onExportJsonl={handleExportJsonl}
-          onExportMarkdown={handleExportMarkdown}
-          onExportHtml={handleExportHtml}
-          onExportAllChatsBundle={handleExportAllChatsBundle}
-          onEnsureMessageVisible={ensureMessageVisible}
-          onRespawnCheckpoint={onRespawnCheckpoint}
-          onClose={() => {
-            setChatsModalOpen(false);
-            setConfirmDeleteChatId(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ManageChatsModal
+            character={character}
+            allCharacters={allCharacters}
+            thread={thread}
+            characterThreads={characterThreads}
+            macroCtx={macroCtx}
+            chatsFilter={chatsFilter}
+            onChatsFilterChange={setChatsFilter}
+            newChatName={newChatName}
+            onNewChatNameChange={setNewChatName}
+            exportChatMenuOpen={exportChatMenuOpen}
+            onToggleExportChatMenu={() => setExportChatMenuOpen((v) => !v)}
+            onCloseExportChatMenu={() => setExportChatMenuOpen(false)}
+            confirmDeleteChatId={confirmDeleteChatId}
+            onConfirmDeleteChatIdChange={setConfirmDeleteChatId}
+            jsonlInputRef={jsonlInputRef}
+            hasImportJsonl={Boolean(onImportJsonl)}
+            onImportJsonlFiles={handleImportJsonlFiles}
+            onCreateNewChat={onCreateNewChat}
+            onSelectThread={onSelectThread}
+            onDeleteThread={onDeleteThread}
+            onExportJsonl={handleExportJsonl}
+            onExportMarkdown={handleExportMarkdown}
+            onExportHtml={handleExportHtml}
+            onExportAllChatsBundle={handleExportAllChatsBundle}
+            onEnsureMessageVisible={ensureMessageVisible}
+            onRespawnCheckpoint={onRespawnCheckpoint}
+            onClose={() => {
+              setChatsModalOpen(false);
+              setConfirmDeleteChatId(null);
+            }}
+          />
+        </Suspense>
       )}
       {/* Full-Screen Field Editor Modal for Sidebar */}
       {expandedField && (
@@ -6427,15 +6743,17 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
       {/* Side-by-Side Swipe Compare Modal */}
       {compareSwipeMsg && (
-        <CompareSwipesModal
-          message={compareSwipeMsg}
-          compareOtherIdx={compareOtherIdx}
-          onCompareOtherIdxChange={setCompareOtherIdx}
-          macroCtx={macroCtx}
-          settings={settings}
-          onImageClick={handleZoomImageUrl}
-          onClose={() => setCompareSwipeMsg(null)}
-        />
+        <Suspense fallback={null}>
+          <CompareSwipesModal
+            message={compareSwipeMsg}
+            compareOtherIdx={compareOtherIdx}
+            onCompareOtherIdxChange={setCompareOtherIdx}
+            macroCtx={macroCtx}
+            settings={settings}
+            onImageClick={handleZoomImageUrl}
+            onClose={() => setCompareSwipeMsg(null)}
+          />
+        </Suspense>
       )}
 
 

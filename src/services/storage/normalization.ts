@@ -164,15 +164,30 @@ export function stripThreadSummaryFields(thread: ChatThread): ChatThread {
     thread._summaryOnly === undefined &&
     thread.messageCount === undefined &&
     thread.lastMessagePreview === undefined &&
-    thread.lastSpeakerName === undefined
+    thread.lastSpeakerName === undefined &&
+    thread._loadedStartPage === undefined &&
+    thread._totalPageCount === undefined &&
+    thread._unloadedEarlierCount === undefined
   ) {
     return thread;
   }
-  const { _summaryOnly, messageCount, lastMessagePreview, lastSpeakerName, ...clean } = thread;
+  const {
+    _summaryOnly,
+    messageCount,
+    lastMessagePreview,
+    lastSpeakerName,
+    _loadedStartPage,
+    _totalPageCount,
+    _unloadedEarlierCount,
+    ...clean
+  } = thread;
   void _summaryOnly;
   void messageCount;
   void lastMessagePreview;
   void lastSpeakerName;
+  void _loadedStartPage;
+  void _totalPageCount;
+  void _unloadedEarlierCount;
   return clean;
 }
 

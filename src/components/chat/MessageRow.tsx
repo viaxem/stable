@@ -29,8 +29,7 @@ import type {
   UserSettings,
 } from '../../types/sable';
 import { getActiveMessageText } from '../../core/coreUtils';
-import { resolveMacros } from '../../core/macros';
-import { applyRegexRules, splitReasoning } from '../../core/prose';
+import { getCachedMessageDisplay } from '../../core/messageDisplayCache';
 import { DEFAULT_REASONING_CONFIG } from '../../core/seedData';
 import { getActiveDiceRollConfig, type TackRoomSettings } from '../../core/tackRoom';
 import { mergeRegexRules } from '../../core/tackRoomRuntime';
@@ -175,16 +174,6 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     const isOoc = Boolean(msg.ooc);
     const isUser = msg.role === 'user';
     const rawText = getActiveMessageText(msg);
-    const resolvedText = useMemo(
-      () =>
-        resolveMacros(
-          rawText,
-          lastMessageAt !== undefined
-            ? { ...macroCtx, lastMessageAt, seed: msg.id }
-            : { ...macroCtx, seed: msg.id }
-        ),
-      [rawText, macroCtx, lastMessageAt, msg.id]
-    );
     const isSwipeStarred = Boolean(msg.starredSwipes?.includes(msg.activeSwipeIndex));
     const activeStats = msg.swipesStats?.[msg.activeSwipeIndex];
 
@@ -212,26 +201,49 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
       !isUser && reasoningEnabled
         ? (msg.swipesReasoning?.[msg.activeSwipeIndex] ?? '').trim()
         : '';
-    const parsed = useMemo(
-      () =>
-        !isUser && reasoningEnabled && reasoningCfg.autoParse
-          ? splitReasoning(resolvedText, reasoningCfg.prefix, reasoningCfg.suffix)
-          : { thinking: '', content: resolvedText, isUnclosed: false },
-      [isUser, reasoningEnabled, reasoningCfg.autoParse, reasoningCfg.prefix, reasoningCfg.suffix, resolvedText]
-    );
-
-    const combinedThinking = [storedReasoning, parsed.thinking].filter(Boolean).join('\n\n').trim();
-    const rawDisplayBody =
-      !isUser && reasoningEnabled && reasoningCfg.autoParse ? parsed.content : resolvedText;
     const resolvedTackRoom = effectiveTackRoom ?? settings.tackRoom;
     const effectiveRegexRules = useMemo(
       () => effectiveRegexRulesProp ?? mergeRegexRules(settings.regexRules, resolvedTackRoom),
       [effectiveRegexRulesProp, settings.regexRules, resolvedTackRoom]
     );
-    const displayBody = useMemo(
-      () => applyRegexRules(rawDisplayBody, effectiveRegexRules, 'display'),
-      [rawDisplayBody, effectiveRegexRules]
+    const displayCache = useMemo(
+      () =>
+        getCachedMessageDisplay({
+          msgId: msg.id,
+          swipeIndex: msg.activeSwipeIndex ?? 0,
+          rawText,
+          isUser,
+          macroCtx,
+          lastMessageAt,
+          reasoningEnabled,
+          autoParseReasoning: Boolean(reasoningCfg.autoParse),
+          reasoningPrefix: reasoningCfg.prefix,
+          reasoningSuffix: reasoningCfg.suffix,
+          regexRules: effectiveRegexRules,
+        }),
+      [
+        msg.id,
+        msg.activeSwipeIndex,
+        rawText,
+        isUser,
+        macroCtx,
+        lastMessageAt,
+        reasoningEnabled,
+        reasoningCfg.autoParse,
+        reasoningCfg.prefix,
+        reasoningCfg.suffix,
+        effectiveRegexRules,
+      ]
     );
+    const resolvedText = displayCache.resolvedText;
+    const parsed = {
+      thinking: displayCache.thinking,
+      content: displayCache.content,
+      isUnclosed: displayCache.isUnclosed,
+    };
+    const combinedThinking = [storedReasoning, parsed.thinking].filter(Boolean).join('\n\n').trim();
+    const rawDisplayBody = displayCache.content;
+    const displayBody = displayCache.displayBody;
     const activeDiceRolls = !isOoc && resolvedTackRoom?.enabled
       ? msg.swipesDiceRolls?.[msg.activeSwipeIndex] ?? null
       : null;

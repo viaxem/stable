@@ -26,13 +26,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tower_http::{
-    compression::{
-        predicate::{DefaultPredicate, NotForContentType, Predicate},
-        CompressionLayer,
-    },
-    services::{ServeDir, ServeFile},
-};
+use tower_http::services::{ServeDir, ServeFile};
 use url::Url;
 
 use audio::{proxy_audio_speech, proxy_audio_transcriptions};
@@ -127,9 +121,6 @@ pub(crate) fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
     let spa_index = ServeFile::new(format!("{dist_dir}/index.html"))
         .precompressed_br()
         .precompressed_gzip();
-    let compression_layer = CompressionLayer::new().compress_when(
-        DefaultPredicate::new().and(NotForContentType::const_new("text/event-stream")),
-    );
     let sw_service = ServeFile::new(format!("{dist_dir}/sw.js"));
     let static_service = ServeDir::new(dist_dir)
         .precompressed_br()
@@ -138,8 +129,7 @@ pub(crate) fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
     let static_router = Router::new()
         .route_service("/sw.js", sw_service)
         .nest_service("/assets", assets_service)
-        .fallback_service(static_service)
-        .layer(compression_layer);
+        .fallback_service(static_service);
 
     let standard_api_routes = Router::new()
         .route("/api/health", get(health))

@@ -260,3 +260,151 @@ export function reassemblePagedThread(
   }
   return res.thread;
 }
+
+// ---------------------------------------------------------------------------
+// Bounded RAM paging helpers (100k-message memory ceiling)
+// ---------------------------------------------------------------------------
+
+/** Threads with <= 10 sealed pages (~480 messages) load fully into RAM with zero paging overhead. */
+export const PAGED_RAM_THRESHOLD_PAGES = 10;
+/** Trailing sealed pages loaded immediately when opening a huge thread. */
+export const PAGED_RAM_WINDOW_PAGES = 6;
+/** Maximum sealed pages kept in RAM simultaneously before trimming far-end pages. */
+export const PAGED_RAM_MAX_LOADED_PAGES = 16;
+
+export interface TailPageWindowRange {
+  windowed: boolean;
+  startPage: number;
+  endPage: number;
+  pageCount: number;
+  unloadedEarlierCount: number;
+}
+
+/**
+ * Determines whether a thread should open in bounded-RAM windowed mode
+ * and computes the trailing `[startPage, endPage)` sealed page range.
+ */
+export function computeTailWindowRange(
+  pageCount: number,
+  options?: {
+    thresholdPages?: number;
+    windowPages?: number;
+    pageSize?: number;
+  }
+): TailPageWindowRange {
+  const safeCount = Number.isInteger(pageCount) && pageCount > 0 ? pageCount : 0;
+  const threshold = options?.thresholdPages ?? PAGED_RAM_THRESHOLD_PAGES;
+  const windowPages = Math.max(1, options?.windowPages ?? PAGED_RAM_WINDOW_PAGES);
+  const pageSize = options?.pageSize ?? THREAD_PAGE_SIZE;
+
+  if (safeCount <= threshold) {
+    return {
+      windowed: false,
+      startPage: 0,
+      endPage: safeCount,
+      pageCount: safeCount,
+      unloadedEarlierCount: 0,
+    };
+  }
+  const startPage = Math.max(0, safeCount - windowPages);
+  return {
+    windowed: true,
+    startPage,
+    endPage: safeCount,
+    pageCount: safeCount,
+    unloadedEarlierCount: startPage * pageSize,
+  };
+}
+
+/**
+ * Splits a windowed thread slice whose `messages[0]` corresponds to global
+ * page index `loadedStartPage` into globally indexed sealed pages + tail record,
+ * preserving all unloaded prefix pages `[0, loadedStartPage)` untouched on disk.
+ */
+export function splitThreadWindowIntoPages(
+  thread: ChatThread,
+  loadedStartPage: number,
+  pageSize = THREAD_PAGE_SIZE
+): { pages: ThreadPageRecord[]; tailRecord: ThreadTailRecord } {
+  const safeStart = Number.isInteger(loadedStartPage) && loadedStartPage > 0 ? loadedStartPage : 0;
+  const allMessages = Array.isArray(thread.messages) ? thread.messages : [];
+  const localPageCount = computeSealedPageCount(allMessages.length, pageSize);
+  const pages: ThreadPageRecord[] = [];
+  for (let p = 0; p < localPageCount; p++) {
+    const start = p * pageSize;
+    const globalIndex = safeStart + p;
+    pages.push({
+      id: makeThreadPageKey(thread.id, globalIndex),
+      threadId: thread.id,
+      pageIndex: globalIndex,
+      messages: allMessages.slice(start, start + pageSize),
+    });
+  }
+  const tailMessages = allMessages.slice(localPageCount * pageSize);
+  const totalPageCount = safeStart + localPageCount;
+  const totalMessages = safeStart * pageSize + allMessages.length;
+  const tailRecord: ThreadTailRecord = {
+    id: thread.id,
+    _paged: 1,
+    pageCount: totalPageCount,
+    totalMessages,
+    thread: {
+      ...thread,
+      messages: tailMessages,
+    },
+  };
+  return { pages, tailRecord };
+}
+
+/**
+ * Prepends freshly loaded earlier pages to a windowed thread's message list,
+ * keeping `loadedStartPage` and `unloadedEarlierCount` strictly consistent.
+ */
+export function prependWindowPages(
+  currentLoadedStartPage: number,
+  currentMessages: ChatMessage[],
+  olderPages: ThreadPageRecord[],
+  pageSize = THREAD_PAGE_SIZE
+): {
+  nextLoadedStartPage: number;
+  nextUnloadedEarlierCount: number;
+  nextMessages: ChatMessage[];
+  prependedCount: number;
+} {
+  const safeStart = Math.max(0, Math.floor(currentLoadedStartPage));
+  const byIdx = new Map<number, ThreadPageRecord>();
+  for (const p of olderPages) {
+    if (p && Number.isInteger(p.pageIndex) && p.pageIndex >= 0 && p.pageIndex < safeStart) {
+      byIdx.set(p.pageIndex, p);
+    }
+  }
+  // Prepend only the contiguous suffix directly touching `safeStart`
+  const prefixMessages: ChatMessage[] = [];
+  let newStart = safeStart;
+  while (newStart > 0 && byIdx.has(newStart - 1)) {
+    newStart -= 1;
+  }
+  for (let p = newStart; p < safeStart; p++) {
+    const page = byIdx.get(p);
+    if (page && Array.isArray(page.messages)) {
+      for (let i = 0; i < page.messages.length; i++) {
+        prefixMessages.push(page.messages[i]);
+      }
+    }
+  }
+  if (prefixMessages.length === 0) {
+    return {
+      nextLoadedStartPage: safeStart,
+      nextUnloadedEarlierCount: safeStart * pageSize,
+      nextMessages: currentMessages,
+      prependedCount: 0,
+    };
+  }
+  return {
+    nextLoadedStartPage: newStart,
+    nextUnloadedEarlierCount: newStart * pageSize,
+    nextMessages: [...prefixMessages, ...currentMessages],
+    prependedCount: prefixMessages.length,
+  };
+}
+

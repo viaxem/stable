@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Download, Server } from 'lucide-react';
+import { Archive, ChevronDown, ChevronRight, Copy, Download, Server } from 'lucide-react';
+import { buildZipArchive } from '../core/zipExport';
 
 export interface RustBlueprintFileEntry {
   path: string;
@@ -36,6 +37,33 @@ export const RustBlueprintPanel: React.FC<RustBlueprintPanelProps> = ({
   const [payload, setPayload] = useState<RustBlueprintPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activePath, setActivePath] = useState<string>('Cargo.toml');
+  const [exportingZip, setExportingZip] = useState(false);
+
+  const handleExportAllZip = async () => {
+    const list = payload?.files ?? [];
+    if (list.length === 0 || exportingZip) return;
+    setExportingZip(true);
+    try {
+      const zipBytes = await buildZipArchive(
+        list.map((f) => ({ path: f.path, content: f.content })),
+        { rootFolder: 'stable-rust-server' }
+      );
+      const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'stable-rust-server.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      onNotify(`Exported ${list.length} files as stable-rust-server.zip`);
+    } catch {
+      onNotify('Could not build .zip archive in this browser.');
+    } finally {
+      setExportingZip(false);
+    }
+  };
 
   useEffect(() => {
     if (!open || payload || error) return;
@@ -125,11 +153,25 @@ export const RustBlueprintPanel: React.FC<RustBlueprintPanelProps> = ({
 
         {open && (
           <div className="border-t border-[var(--border-subtle)] p-4 bg-[var(--bg-input)] space-y-3">
-            <p className="text-xs text-[var(--text-muted)]">
-              Compile a tiny <code className="font-mono text-[var(--accent)]">axum</code> server
-              (~5 MB RAM) to serve Stable&apos;s built <code className="font-mono">dist/</code>{' '}
-              bundle and proxy endpoints with zero Node runtime.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-[var(--text-muted)]">
+                Compile a tiny <code className="font-mono text-[var(--accent)]">axum</code> server
+                (~5 MB RAM) to serve Stable&apos;s built <code className="font-mono">dist/</code>{' '}
+                bundle and proxy endpoints with zero Node runtime.
+              </p>
+              {files.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="export-rust-blueprint-zip"
+                  disabled={exportingZip}
+                  onClick={() => void handleExportAllZip()}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/60 bg-[var(--bg-active)] px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Archive className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  {exportingZip ? 'Packing...' : `Export all (.zip)`}
+                </button>
+              )}
+            </div>
 
             {error ? (
               <p className="text-xs text-[var(--text-muted)] py-2">{error}</p>

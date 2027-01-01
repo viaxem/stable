@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { BookOpen, MessageSquareText, PanelLeft, PanelRight, Plug, Settings, SlidersHorizontal, Sparkles, User, Users } from 'lucide-react';
+import { BookOpen, MessageSquareText, PanelLeft, PanelRight, Plug, Settings, SlidersHorizontal, User, Users } from 'lucide-react';
 import {
   appendDiceRollToActiveSwipe,
   appendSwipeAndSelect,
@@ -181,7 +181,6 @@ import { applyExperienceToDocument } from './core/experiences';
 import { applyShellToDocument, normalizeShellId, normalizeShellPrefs } from './core/shells';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
-import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { clearAllOfflineCaches, syncOfflineMediaCacheSetting } from './services/pwaMediaCache';
 import {
@@ -212,17 +211,14 @@ const SettingsView = lazy(() =>
 const SystemView = lazy(() =>
   import('./components/SystemView').then((m) => ({ default: m.SystemView }))
 );
-const ExtrasView = lazy(() =>
-  import('./components/ExtrasView').then((m) => ({ default: m.ExtrasView }))
-);
 const ChatboxStudioModal = lazy(() =>
   import('./components/ChatboxStudioModal').then((m) => ({ default: m.ChatboxStudioModal }))
 );
 const ThemePickerModal = lazy(() =>
   import('./components/ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
 );
-const CommandPalette = lazy(() =>
-  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+const KeyboardShortcutsModal = lazy(() =>
+  import('./components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
 const TackRoomModal = lazy(() =>
   import('./components/TackRoomModal').then((m) => ({ default: m.TackRoomModal }))
@@ -359,7 +355,7 @@ export default function App() {
   const [isImpersonating, setIsImpersonating] = useState(false);
   const [isSummarizing, setIsSummarizing] = useState(false);
   const summarizingRef = useRef(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [diceTrayOpen, setDiceTrayOpen] = useState(false);
   const [pendingDiceRoll, setPendingDiceRoll] = useState<PendingDiceRoll | null>(null);
@@ -487,25 +483,36 @@ export default function App() {
     };
   }, [notify]);
 
-  // Global Ctrl+K / Cmd+K Command Palette shortcut
+  // Global '?' shortcut to open Keyboard Shortcuts modal (outside text inputs & modals)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (tabStandbyRef.current) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== '?') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
       }
+      if (document.querySelector('[data-stable-region="modal"]')) return;
+      e.preventDefault();
+      setShortcutsModalOpen((prev) => !prev);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Auto-leave Extras tab if user disables it in Settings
+  // Extras is now a popup window in Settings; redirect any legacy 'extras' activeTab cleanly
   useEffect(() => {
-    if (!store.settings.showExtrasTab && activeTab === 'extras') {
+    if (activeTab === 'extras') {
       setActiveTab('settings');
     }
-  }, [store.settings.showExtrasTab, activeTab]);
+  }, [activeTab]);
 
   // Hydrate full workspace from IndexedDB (never overwrite existing IDB on read error)
   const latestStoreRef = useRef(store);
@@ -700,7 +707,7 @@ export default function App() {
         takingOverRef.current = false;
         clearTakeoverTimer();
         setTabStandbyReason('taken-over');
-        setPaletteOpen(false);
+        setShortcutsModalOpen(false);
         try {
           flushActivePartial();
         } catch {
@@ -4204,7 +4211,7 @@ export default function App() {
     [store.managedTags, store.characters]
   );
 
-  const handleOpenCommandPalette = useCallback(() => setPaletteOpen(true), []);
+
   const handleBackToCharacters = useCallback(() => {
     setZenMode(false);
     setChatOpen(false);
@@ -4436,16 +4443,6 @@ export default function App() {
       label: 'Settings',
       icon: <Settings className="w-4 h-4" />,
     },
-    ...(store.settings.showExtrasTab
-      ? [
-          {
-            id: 'extras' as AppTab,
-            label: 'Extras',
-            icon: <Sparkles className="w-4 h-4" />,
-            iconOnly: true,
-          },
-        ]
-      : []),
   ];
 
   // Switching tabs must keep the active chatbox persistent; only <- or deleting the chat/card closes it.
@@ -4457,7 +4454,7 @@ export default function App() {
   const swipeStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const handleShellTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     swipeStartRef.current = null;
-    if (!store.settings.enableSwipeTabSwitch || chatOpen || paletteOpen) return;
+    if (!store.settings.enableSwipeTabSwitch || chatOpen || shortcutsModalOpen) return;
     if (e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -4474,7 +4471,7 @@ export default function App() {
   const handleShellTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     const start = swipeStartRef.current;
     swipeStartRef.current = null;
-    if (!start || !store.settings.enableSwipeTabSwitch || chatOpen || paletteOpen) return;
+    if (!start || !store.settings.enableSwipeTabSwitch || chatOpen || shortcutsModalOpen) return;
     const touch = e.changedTouches[0];
     if (!touch) return;
     const dx = touch.clientX - start.x;
@@ -4614,7 +4611,6 @@ export default function App() {
           onToggleCollapsed={() => updateShellPrefs({ railCollapsed: !shellPrefs.railCollapsed })}
           onOpenCustomize={() => setGlobalCustomizeOpen(true)}
           onOpenChatbox={() => setChatboxStudioOpen(true)}
-          onOpenCommandPalette={handleOpenCommandPalette}
           onHorseClick={() => {
             handleHorseTap();
             setActiveTab('characters');
@@ -4647,7 +4643,6 @@ export default function App() {
           onSelectThread={handleShellSelectThread}
           onOpenChatbox={() => setChatboxStudioOpen(true)}
           onOpenCustomize={() => setGlobalCustomizeOpen(true)}
-          onOpenCommandPalette={handleOpenCommandPalette}
           rightSlot={<PWAInstallButton />}
         />
       )}
@@ -4683,7 +4678,9 @@ export default function App() {
           data-tour-target="nav-bar"
           data-stable-region="nav"
           aria-label="Primary workspace tabs"
-          className="stable-nav flex-1 min-w-0 flex items-center md:justify-center gap-0.5 sm:gap-1 overflow-x-auto"
+          className={`stable-nav flex-1 min-w-0 flex items-center ${
+            hideNavLabels ? 'justify-center' : 'md:justify-center'
+          } gap-0.5 sm:gap-1 overflow-x-auto`}
         >
           {tabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -4814,18 +4811,7 @@ export default function App() {
           </ErrorBoundary>
         )}
 
-        {activeTab === 'extras' && store.settings.showExtrasTab && (
-          <ErrorBoundary scope="Extras">
-          <Suspense fallback={<LazyViewFallback />}>
-            <ExtrasView
-              settings={store.settings}
-              onUpdateSettings={(next) => setStore((prev) => ({ ...prev, settings: next }))}
-              onNotify={notify}
-              isOutrider={isOutrider}
-            />
-          </Suspense>
-          </ErrorBoundary>
-        )}
+
 
         {activeTab === 'characters' && !chatOpen && (
           <CharactersView
@@ -4852,6 +4838,9 @@ export default function App() {
             onImportCardFile={handleImportCardFile}
             onImportCardFiles={handleImportCardFiles}
             managedTags={store.managedTags}
+            onChangeImportCardTags={(mode) =>
+              setStore((prev) => ({ ...prev, settings: { ...prev.settings, importCardTags: mode } }))
+            }
             onCreateTag={(tag) => {
               const clean = tag.trim();
               if (!clean) return;
@@ -4976,7 +4965,6 @@ export default function App() {
                 assembledPrompt={assembledPrompt}
                 onSelectPreset={handleChatSelectPreset}
                 onUpdateBackendConfig={handleChatUpdateBackendConfig}
-                onOpenCommandPalette={handleOpenCommandPalette}
                 onDeleteSwipe={handleDeleteSwipeMessage}
                 onToggleStarSwipe={handleToggleStarSwipeMessage}
                 onTogglePinMessage={handleTogglePinChatMessage}
@@ -5334,7 +5322,6 @@ export default function App() {
           onSelectPreset={handleChatSelectPreset}
           onOpenChatbox={() => setChatboxStudioOpen(true)}
           onOpenCustomize={() => setGlobalCustomizeOpen(true)}
-          onOpenCommandPalette={handleOpenCommandPalette}
           onOpenDice={() => setDiceTrayOpen((v) => !v)}
           onOpenTackRoom={() => setTackRoomModalOpen(true)}
           onEditCharacter={(card) => setEditorModal({ mode: 'edit', card })}
@@ -5666,167 +5653,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Global Ctrl+K Command Palette */}
-      {paletteOpen && (
-        <ErrorBoundary scope="Command Palette" compact onReset={() => setPaletteOpen(false)}>
-        <Suspense fallback={null}>
-          <CommandPalette
-            open={paletteOpen}
-            onClose={() => setPaletteOpen(false)}
-            searchThreads={store.threads
-              .filter((t) => !t._summaryOnly && t.messages.length > 0)
-              .map((t): PaletteSearchThread => ({
-                threadId: t.id,
-                title: getThreadDisplayName(t, store.characters),
-                messages: t.messages
-                  .filter((m) => m.role !== 'system')
-                  .map((m) => ({
-                    id: m.id,
-                    text: getActiveMessageText(m),
-                    speaker:
-                      m.role === 'user'
-                        ? store.personas.find((p) => p.id === t.personaId)?.name || 'You'
-                        : m.speakerName ||
-                          store.characters.find((c) => c.id === t.characterId)?.name ||
-                          'Assistant',
-                  })),
-              }))}
-            onJumpToMessage={(threadId) => {
-              const target = store.threads.find((t) => t.id === threadId);
-              if (!target) return;
-              if (target._summaryOnly) void ensureThreadHydrated(target.id);
-              setStore((prev) => ({
-                ...prev,
-                activeCharacterId: target.characterId,
-                activeThreadId: target.id,
-              }));
-              setActiveTab('characters');
-              setChatOpen(true);
-            }}
-            actions={[
-              ...store.characters.map((c): PaletteAction => ({
-                id: `char-${c.id}`,
-                group: 'Characters',
-                label: getCharacterDisplayTitle(c),
-                hint: c.tags[0] || 'Character',
-                onSelect: () => {
-                  const existing = store.threads.find((t) => !t.isGroup && t.characterId === c.id);
-                  if (existing?._summaryOnly) {
-                    void ensureThreadHydrated(existing.id);
-                  }
-                  setStore((prev) => ({
-                    ...prev,
-                    activeCharacterId: c.id,
-                    ...(existing ? { activeThreadId: existing.id } : {}),
-                  }));
-                  setActiveTab('characters');
-                  if (existing) setChatOpen(true);
-                },
-              })),
-              ...store.threads.slice(0, 20).map((t): PaletteAction => ({
-                id: `chat-${t.id}`,
-                group: 'Chats',
-                label: getThreadDisplayName(t, store.characters),
-                hint: `${t._summaryOnly ? (t.messageCount ?? 0) : t.messages.length} msgs`,
-                onSelect: () => {
-                  if (t._summaryOnly) void ensureThreadHydrated(t.id);
-                  setStore((prev) => ({
-                    ...prev,
-                    activeCharacterId: t.characterId,
-                    activeThreadId: t.id,
-                  }));
-                  setActiveTab('characters');
-                  setChatOpen(true);
-                },
-              })),
-              ...store.presets.map((p): PaletteAction => ({
-                id: `preset-${p.id}`,
-                group: 'Presets',
-                label: p.name,
-                hint: p.id === activePreset.id ? 'Active' : 'Switch',
-                onSelect: () => {
-                  setStore((prev) => ({ ...prev, activePresetId: p.id }));
-                  notify(`Preset: ${p.name}`);
-                },
-              })),
-              ...store.personas.map((p): PaletteAction => ({
-                id: `persona-${p.id}`,
-                group: 'Personas',
-                label: p.name,
-                hint: activeThread && p.id === activeThread.personaId ? 'Active' : 'Use',
-                onSelect: () => {
-                  if (activeThread) {
-                    updateThread(activeThread.id, (t) => ({ ...t, personaId: p.id }));
-                    notify(`Switched chat persona to ${p.name}`);
-                  } else {
-                    setStore((prev) => ({ ...prev, activePersonaId: p.id }));
-                  }
-                },
-              })),
-              ...store.standaloneBooks.map((b): PaletteAction => ({
-                id: `book-${b.id}`,
-                group: 'Lorebooks',
-                label: b.name || 'Lorebook',
-                hint: b.format === 'script' ? 'Script' : 'Lorebook',
-                onSelect: () => setActiveTab('lorebooks'),
-              })),
-              {
-                id: 'act-toggle-avatar-place',
-                group: 'Actions',
-                label: `Avatar Placement → ${(store.settings.avatarPlacement ?? 'above') === 'above' ? 'Side' : 'Above'}`,
-                onSelect: () => {
-                  const next = (store.settings.avatarPlacement ?? 'above') === 'above' ? 'side' : 'above';
-                  setStore((prev) => ({ ...prev, settings: { ...prev.settings, avatarPlacement: next } }));
-                  notify(`Avatar placement: ${next}`);
-                },
-              },
-              {
-                id: 'act-toggle-colorful',
-                group: 'Actions',
-                label: `Colorful Editing → ${store.settings.colorfulEditing !== false ? 'Off' : 'On'}`,
-                onSelect: () =>
-                  setStore((prev) => ({
-                    ...prev,
-                    settings: { ...prev.settings, colorfulEditing: prev.settings.colorfulEditing === false },
-                  })),
-              },
-              {
-                id: 'act-toggle-genstats',
-                group: 'Actions',
-                label: `Generation Stats (tok/s) → ${store.settings.showGenStats ? 'Off' : 'On'}`,
-                onSelect: () =>
-                  setStore((prev) => ({
-                    ...prev,
-                    settings: { ...prev.settings, showGenStats: !prev.settings.showGenStats },
-                  })),
-              },
-              {
-                id: 'act-tab-settings',
-                group: 'Actions',
-                label: 'Open Settings',
-                onSelect: () => setActiveTab('settings'),
-              },
-              {
-                id: 'act-tab-api',
-                group: 'Actions',
-                label: 'Open Connections / API',
-                onSelect: () => setActiveTab('api'),
-              },
-              {
-                id: 'act-tab-lore',
-                group: 'Actions',
-                label: 'Open Lorebooks & Scripts',
-                onSelect: () => setActiveTab('lorebooks'),
-              },
-              {
-                id: 'act-tab-system',
-                group: 'Actions',
-                label: 'Open System & Prompts',
-                onSelect: () => setActiveTab('system'),
-              },
-            ]}
-          />
-        </Suspense>
+      {/* Global Keyboard Shortcuts Modal ('?') */}
+      {shortcutsModalOpen && (
+        <ErrorBoundary scope="Keyboard Shortcuts" compact onReset={() => setShortcutsModalOpen(false)}>
+          <Suspense fallback={null}>
+            <KeyboardShortcutsModal onClose={() => setShortcutsModalOpen(false)} />
+          </Suspense>
         </ErrorBoundary>
       )}
 

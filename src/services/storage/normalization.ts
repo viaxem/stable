@@ -100,21 +100,115 @@ export function createInitialState(): SableStoreState {
 }
 
 function normalizeAvatarShape(shape: unknown): AvatarShape {
-  if (
-    shape === 'square' ||
-    shape === 'circle' ||
-    shape === 'rounded' ||
-    shape === 'squircle' ||
-    shape === 'rectangle' ||
-    shape === 'diamond' ||
-    shape === 'hexagon' ||
-    shape === 'octagon' ||
-    shape === 'arch' ||
-    shape === 'none'
-  ) {
-    return shape;
+  if (shape === 'none') return 'none';
+  if (shape === 'rectangle' || shape === 'arch') return 'rectangle';
+  return 'square';
+}
+
+function normalizeAvatarCornerRadius(rawRadius: unknown, legacyShape: unknown): number {
+  const n = Number(rawRadius);
+  if (typeof rawRadius === 'number' && Number.isFinite(n)) {
+    return Math.max(0, Math.min(50, Math.round(n)));
   }
-  return 'rounded';
+  switch (legacyShape) {
+    case 'circle':
+      return 50;
+    case 'square':
+      return 0;
+    case 'squircle':
+      return 30;
+    case 'rectangle':
+      return 12;
+    case 'arch':
+      return 28;
+    case 'diamond':
+    case 'hexagon':
+    case 'octagon':
+      return 18;
+    case 'rounded':
+    default:
+      return 20;
+  }
+}
+
+function sanitizeHexToken(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return undefined;
+}
+
+function normalizeThemeColorOverrides(
+  raw: unknown
+): Record<string, { primary?: string; secondary?: string; tertiary?: string; surface?: string; text?: string }> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = stripPrototypeKeys(raw as Record<string, unknown>);
+  const out: Record<
+    string,
+    { primary?: string; secondary?: string; tertiary?: string; surface?: string; text?: string }
+  > = {};
+  for (const [themeKey, entry] of Object.entries(src)) {
+    if (!/^[a-z0-9-]{1,48}$/i.test(themeKey)) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const clean: {
+      primary?: string;
+      secondary?: string;
+      tertiary?: string;
+      surface?: string;
+      text?: string;
+    } = {};
+    const primary = sanitizeHexToken(obj.primary);
+    const secondary = sanitizeHexToken(obj.secondary);
+    const tertiary = sanitizeHexToken(obj.tertiary);
+    const surface = sanitizeHexToken(obj.surface);
+    const text = sanitizeHexToken(obj.text);
+    if (primary) clean.primary = primary;
+    if (secondary) clean.secondary = secondary;
+    if (tertiary) clean.tertiary = tertiary;
+    if (surface) clean.surface = surface;
+    if (text) clean.text = text;
+    if (Object.keys(clean).length > 0) {
+      out[themeKey] = clean;
+    }
+  }
+  return out;
+}
+
+const VALID_FORMAT_COLOR_KEYS = new Set([
+  'proseColor',
+  'quoteColor',
+  'actionColor',
+  'boldColor',
+  'codeColor',
+]);
+
+function normalizeCustomFormatSwatches(
+  raw: unknown
+): Partial<Record<'proseColor' | 'quoteColor' | 'actionColor' | 'boldColor' | 'codeColor', string[]>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = stripPrototypeKeys(raw as Record<string, unknown>);
+  const out: Partial<
+    Record<'proseColor' | 'quoteColor' | 'actionColor' | 'boldColor' | 'codeColor', string[]>
+  > = {};
+  for (const [k, list] of Object.entries(src)) {
+    if (!VALID_FORMAT_COLOR_KEYS.has(k) || !Array.isArray(list)) continue;
+    const seen = new Set<string>();
+    const cleanList: string[] = [];
+    for (const item of list) {
+      const hex = sanitizeHexToken(item);
+      if (!hex || seen.has(hex)) continue;
+      seen.add(hex);
+      cleanList.push(hex);
+      if (cleanList.length >= 12) break;
+    }
+    if (cleanList.length > 0) {
+      out[k as 'proseColor' | 'quoteColor' | 'actionColor' | 'boldColor' | 'codeColor'] = cleanList;
+    }
+  }
+  return out;
 }
 
 function normalizeAvatarPlacement(placement: unknown): AvatarPlacement {
@@ -627,6 +721,12 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         avatarShape: normalizeAvatarShape(rawSettings.avatarShape),
         avatarFitMode: normalizeAvatarFitMode(rawSettings.avatarFitMode),
         avatarBorderStyle: normalizeAvatarBorderStyle(rawSettings.avatarBorderStyle),
+        avatarCornerRadius: normalizeAvatarCornerRadius(
+          rawSettings.avatarCornerRadius,
+          rawSettings.avatarShape
+        ),
+        themeColorOverrides: normalizeThemeColorOverrides(rawSettings.themeColorOverrides),
+        customFormatSwatches: normalizeCustomFormatSwatches(rawSettings.customFormatSwatches),
         avatarPlacement: normalizeAvatarPlacement(rawSettings.avatarPlacement),
         avatarScale: clampAvatarScale(rawSettings.avatarScale),
         shellId: normalizeShellId(rawSettings.shellId),

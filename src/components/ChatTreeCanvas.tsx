@@ -282,10 +282,10 @@ export const ChatTreeCanvas: React.FC<ChatTreeCanvasProps> = ({
 
   const singleCount = scopedThreads.filter((t) => !t.isGroup).length;
   const roomCount = scopedThreads.filter((t) => t.isGroup).length;
-  const regenCount = activeThread.messages.reduce(
-    (sum, m) => sum + Math.max(0, m.swipes.length - 1),
-    0
-  );
+  const regenCount = activeThread.messages.reduce((sum, m, idx) => {
+    if (idx === 0 && m.role === 'assistant') return sum;
+    return sum + Math.max(0, m.swipes.length - 1);
+  }, 0);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col w-full h-full">

@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { CharacterCard } from '../types/sable';
+import type { CharacterCard, ImportTagMode } from '../types/sable';
 import { stripPrototypeKeys } from '../core/coreUtils';
 import { getCharacterDisplayTitle } from '../core/characters';
 import { deferredDownload } from '../core/media';
@@ -33,12 +33,21 @@ interface TagsModalProps {
   onDeleteTag: (tag: string) => void;
   onToggleTagOnCharacter: (charId: string, tag: string) => void;
   onImportTagsPayload: (tags: string[], assignmentsByName: Record<string, string[]>) => void;
+  importCardTags?: ImportTagMode;
+  onChangeImportCardTags?: (mode: ImportTagMode) => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
 }
 
 const MAX_TAG_LENGTH = 48;
 const MAX_IMPORTED_TAGS = 500;
+
+const IMPORT_TAG_MODES: Array<{ id: ImportTagMode; label: string; hint: string }> = [
+  { id: 'none', label: 'Ignore', hint: 'Do not import' },
+  { id: 'ask', label: 'Ask', hint: 'Prompt per card' },
+  { id: 'all', label: 'All', hint: 'Auto-add all' },
+  { id: 'existing', label: 'Existing', hint: 'Only matched' },
+];
 
 export const TagsModal: React.FC<TagsModalProps> = ({
   characters,
@@ -48,6 +57,8 @@ export const TagsModal: React.FC<TagsModalProps> = ({
   onDeleteTag,
   onToggleTagOnCharacter,
   onImportTagsPayload,
+  importCardTags,
+  onChangeImportCardTags,
   onNotify,
   onClose,
 }) => {
@@ -306,6 +317,35 @@ export const TagsModal: React.FC<TagsModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Merged Import Card Tags Mode */}
+        {onChangeImportCardTags && (
+          <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+              Import Card Tags
+            </div>
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
+              {IMPORT_TAG_MODES.map((opt) => {
+                const active = (importCardTags ?? 'ask') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    title={opt.hint}
+                    onClick={() => onChangeImportCardTags(opt.id)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-[var(--bg-active)] text-[var(--accent)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Create new tag bar */}
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-input)]/50 space-y-2 shrink-0">

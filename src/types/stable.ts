@@ -693,6 +693,21 @@ export interface RegexRule {
   enabled: boolean;
 }
 
+export interface ThemeColorOverride {
+  primary?: string;
+  secondary?: string;
+  tertiary?: string;
+  surface?: string;
+  text?: string;
+}
+
+export type FormatColorFieldKey =
+  | 'proseColor'
+  | 'quoteColor'
+  | 'actionColor'
+  | 'boldColor'
+  | 'codeColor';
+
 export interface UserSettings {
   theme: ThemeId;
   hasChosenTheme: boolean;
@@ -702,6 +717,10 @@ export interface UserSettings {
   proseColor: string;
   codeColor: string;
   italicizeActions: boolean;
+  /** Per-theme custom palette overrides (primary/accent, secondary/bg, tertiary/surface, text) */
+  themeColorOverrides?: Record<string, ThemeColorOverride>;
+  /** Saved custom color swatches per formatting role */
+  customFormatSwatches?: Partial<Record<FormatColorFieldKey, string[]>>;
   /** Tracks whether prose colors/font follow a layout preset or persistent 'custom' overrides */
   formattingPresetId?: string;
   /** Master toggle for Cross-Device Sync section in Settings */
@@ -711,6 +730,8 @@ export interface UserSettings {
   proseFontSize: number;
   proseLineHeight: number;
   avatarShape: AvatarShape;
+  /** Continuous corner rounding percentage (0 = sharp, 50 = circle/pill) */
+  avatarCornerRadius?: number;
   /** How portrait images fit inside avatar borders ('fill' crops to fill, 'fit' preserves full image) */
   avatarFitMode?: AvatarFitMode;
   /** Outer border treatment around avatars ('subtle' | 'accent' | 'bold' | 'none') */

@@ -13,6 +13,7 @@ import {
   Edit3,
   EyeOff,
   GitBranch,
+  MoreHorizontal,
   Pin,
   RotateCcw,
   Star,
@@ -142,6 +143,8 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
   }) => {
     const [confirmDelete, setConfirmDelete] = useState(false);
     const deleteConfirmRef = useRef<HTMLDivElement>(null);
+    const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+    const moreMenuBtnRef = useRef<HTMLButtonElement>(null);
     const [gestureMenuAnchor, setGestureMenuAnchor] = useState<{
       el: HTMLElement | null;
       point: { x: number; y: number } | null;
@@ -552,14 +555,14 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
               </div>
 
               {!isGesturesMode && (
-              <div className="stable-msg-actions flex items-center gap-0.5 sm:opacity-75 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
-                {settings.enableTts && onToggleSpeak && (
+              <div className="stable-msg-actions flex items-center gap-0.5 sm:opacity-80 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                {Boolean(settings.enableVoiceAndAudio) && onToggleSpeak && (
                   <button
                     type="button"
                     onClick={() => onToggleSpeak(msg.id, displayBody || resolvedText)}
                     aria-label={isSpeaking ? 'Stop reading aloud' : 'Read message aloud'}
                     title={isSpeaking ? 'Stop TTS' : 'Read aloud'}
-                    className={`p-1 rounded-md hover:bg-[var(--bg-hover)] ${
+                    className={`min-h-[32px] min-w-[32px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1 rounded-md hover:bg-[var(--bg-hover)] ${
                       isSpeaking
                         ? 'text-[var(--accent)]'
                         : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -597,118 +600,182 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
                     <span className="hidden sm:inline">Persist</span>
                   </button>
                 )}
-                {!isOoc && onTogglePinMessage && (
-                  <button
-                    type="button"
-                    onClick={() => onTogglePinMessage(msg.id)}
-                    aria-label={msg.pinned ? 'Unpin message' : 'Pin message'}
-                    title={msg.pinned ? 'Unpin message' : 'Pin message'}
-                    className={`p-1 rounded-md hover:bg-[var(--bg-hover)] ${
-                      msg.pinned
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--accent)]'
-                    }`}
-                  >
-                    <Pin className={`w-3.5 h-3.5 ${msg.pinned ? 'fill-current' : ''}`} />
-                  </button>
-                )}
-                {!isOoc && onDraftLore && (
-                  <button
-                    type="button"
-                    onClick={() => onDraftLore(displayBody || resolvedText)}
-                    aria-label="Draft lorebook entry from message"
-                    title="Add to Lorebook"
-                    className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)]"
-                  >
-                    <BookPlus className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={isStreamingRow}
-                  onClick={() => onStartEdit(msg.id, rawText)}
-                  aria-label="Edit message"
-                  className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                </button>
-                {!isOoc && (
-                  <button
-                    type="button"
-                    disabled={isStreamingRow}
-                    onClick={() => onForkAtMessage(msg.id)}
-                    aria-label="Fork branch from this message"
-                    className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                  >
-                    <GitBranch className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                {!isOoc && onCreateCheckpoint && (
-                  <button
-                    type="button"
-                    disabled={isStreamingRow}
-                    onClick={() =>
-                      checkpoint && onRemoveCheckpoint
-                        ? onRemoveCheckpoint(checkpoint.id)
-                        : onCreateCheckpoint(msg.id)
-                    }
-                    aria-label={checkpoint ? 'Remove checkpoint from this message' : 'Save checkpoint at this message'}
-                    title={checkpoint ? 'Checkpoint set (click to clear)' : 'Set checkpoint here'}
-                    className={`p-1 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-40 ${
-                      checkpoint
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--text-muted)] hover:text-[var(--accent)]'
-                    }`}
-                  >
-                    <Bookmark className={`w-3.5 h-3.5 ${checkpoint ? 'fill-current' : ''}`} />
-                  </button>
-                )}
                 <button
                   type="button"
                   disabled={isStreamingRow}
                   onClick={() => onCopyMessage(resolvedText)}
                   aria-label="Copy message"
-                  className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                  title="Copy"
+                  className="min-h-[34px] min-w-[34px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1.5 sm:p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
-                {canDeleteMessage && (
-                  <div ref={deleteConfirmRef} className="relative inline-flex items-center">
-                    {confirmDelete ? (
-                      <div className="inline-flex items-center gap-1 rounded-md border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-1.5 py-0.5 text-[10px]">
-                        <span className="font-medium text-[var(--danger)]">Delete?</span>
-                        <button
-                          type="button"
-                          aria-label="Confirm delete message"
-                          onClick={() => {
-                            setConfirmDelete(false);
-                            onDeleteMessage(msg.id);
-                          }}
-                          className="rounded bg-[var(--danger)] px-1.5 py-0.5 font-semibold text-white hover:opacity-90"
-                        >
-                          Yes
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Cancel delete message"
-                          onClick={() => setConfirmDelete(false)}
-                          className="rounded px-1 py-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isStreamingRow}
-                        onClick={() => setConfirmDelete(true)}
-                        aria-label="Delete message"
-                        className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                <button
+                  type="button"
+                  disabled={isStreamingRow}
+                  onClick={() => onStartEdit(msg.id, rawText)}
+                  aria-label="Edit message"
+                  title="Edit"
+                  className="min-h-[34px] min-w-[34px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1.5 sm:p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                {(!isOoc || canDeleteMessage) && (
+                  <>
+                    <button
+                      ref={moreMenuBtnRef}
+                      type="button"
+                      disabled={isStreamingRow}
+                      aria-label="More message actions"
+                      aria-haspopup="menu"
+                      aria-expanded={moreMenuOpen}
+                      title="More actions"
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setMoreMenuOpen((v) => !v);
+                      }}
+                      className={`min-h-[34px] min-w-[34px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center p-1.5 sm:p-1 rounded-md hover:bg-[var(--bg-hover)] disabled:opacity-40 ${
+                        moreMenuOpen
+                          ? 'text-[var(--accent)] bg-[var(--bg-hover)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                    {moreMenuOpen && (
+                      <PortalMenu
+                        anchorEl={moreMenuBtnRef.current}
+                        open={moreMenuOpen}
+                        ariaLabel="More message actions"
+                        onClose={() => {
+                          setMoreMenuOpen(false);
+                          setConfirmDelete(false);
+                        }}
+                        align="end"
+                        widthHint={184}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <div className="p-1 text-xs space-y-0.5">
+                          {!isOoc && onTogglePinMessage && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                onTogglePinMessage(msg.id);
+                              }}
+                              className="w-full min-h-[38px] flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                            >
+                              <Pin
+                                className={`w-3.5 h-3.5 ${
+                                  msg.pinned
+                                    ? 'text-[var(--accent)] fill-current'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                              <span>{msg.pinned ? 'Unpin' : 'Pin'}</span>
+                            </button>
+                          )}
+                          {!isOoc && onCreateCheckpoint && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                if (checkpoint && onRemoveCheckpoint) {
+                                  onRemoveCheckpoint(checkpoint.id);
+                                } else {
+                                  onCreateCheckpoint(msg.id);
+                                }
+                              }}
+                              className="w-full min-h-[38px] flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                            >
+                              <Bookmark
+                                className={`w-3.5 h-3.5 ${
+                                  checkpoint
+                                    ? 'text-[var(--accent)] fill-current'
+                                    : 'text-[var(--text-muted)]'
+                                }`}
+                              />
+                              <span>{checkpoint ? 'Remove Checkpoint' : 'Checkpoint'}</span>
+                            </button>
+                          )}
+                          {!isOoc && onDraftLore && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                onDraftLore(displayBody || resolvedText);
+                              }}
+                              className="w-full min-h-[38px] flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                            >
+                              <BookPlus className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                              <span>Add to Lorebook</span>
+                            </button>
+                          )}
+                          {!isOoc && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setMoreMenuOpen(false);
+                                onForkAtMessage(msg.id);
+                              }}
+                              className="w-full min-h-[38px] flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                            >
+                              <GitBranch className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                              <span>Branch</span>
+                            </button>
+                          )}
+                          {canDeleteMessage && (
+                            <>
+                              <div className="my-1 h-px bg-[var(--border-subtle)]" />
+                              {confirmDelete ? (
+                                <div className="flex items-center justify-between gap-1.5 rounded-lg bg-[var(--danger-bg)] px-2.5 py-1.5">
+                                  <span className="font-medium text-[var(--danger)] text-[11px]">
+                                    Delete?
+                                  </span>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      aria-label="Confirm delete message"
+                                      onClick={() => {
+                                        setConfirmDelete(false);
+                                        setMoreMenuOpen(false);
+                                        onDeleteMessage(msg.id);
+                                      }}
+                                      className="rounded bg-[var(--danger)] px-2 py-1 text-[10px] font-semibold text-white hover:opacity-90"
+                                    >
+                                      Yes
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label="Cancel delete message"
+                                      onClick={() => setConfirmDelete(false)}
+                                      className="rounded px-1.5 py-1 text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                    >
+                                      No
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  aria-label="Delete message"
+                                  onClick={() => setConfirmDelete(true)}
+                                  className="w-full min-h-[38px] flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </PortalMenu>
                     )}
-                  </div>
+                  </>
                 )}
               </div>
               )}
@@ -1013,7 +1080,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
               <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span>Copy</span>
             </button>
-            {settings.enableTts && onToggleSpeak && (
+            {Boolean(settings.enableVoiceAndAudio) && onToggleSpeak && (
               <button
                 type="button"
                 role="menuitem"

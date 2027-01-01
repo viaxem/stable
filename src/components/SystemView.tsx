@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -8,6 +8,7 @@ import {
   ListOrdered,
   Lock,
   Plus,
+  Regex,
   RotateCcw,
   SlidersHorizontal,
   Trash2,
@@ -16,7 +17,6 @@ import {
 } from 'lucide-react';
 import type {
   BackendConfig,
-  ImportTagMode,
   PromptBlock,
   PromptProfile,
   PromptRole,
@@ -25,6 +25,7 @@ import type {
 } from '../types/sable';
 import { DEFAULT_PROMPT_MANAGER } from '../core/seedData';
 import { SegmentedToggle } from './SegmentedToggle';
+import { BetaLabel } from './BetaLabel';
 import { stripPrototypeKeys } from '../core/coreUtils';
 import { deferredDownload } from '../core/media';
 import {
@@ -33,6 +34,10 @@ import {
 } from '../services/storage';
 import { getSupportedThinkingLevelsForModel } from '../core/providerUtils';
 import { getCachedModelCatalog } from '../services/modelCatalog';
+
+const RegexModal = lazy(() =>
+  import('./RegexModal').then((m) => ({ default: m.RegexModal }))
+);
 
 interface SystemViewProps {
   config: BackendConfig;
@@ -51,13 +56,6 @@ interface SystemViewProps {
   outriderTab?: import('../types/stable').OutriderSystemTab;
   onChangeOutriderTab?: (tab: import('../types/stable').OutriderSystemTab) => void;
 }
-
-const IMPORT_TAG_MODES: Array<{ id: ImportTagMode; label: string; hint: string }> = [
-  { id: 'none', label: 'None', hint: 'Ignore tags' },
-  { id: 'ask', label: 'Ask', hint: 'Pick on import' },
-  { id: 'all', label: 'All', hint: 'Import every tag' },
-  { id: 'existing', label: 'Existing', hint: 'Match library' },
-];
 
 const DEPTH_LABELS: Record<'minimal' | 'low' | 'medium' | 'high' | 'xhigh', string> = {
   minimal: 'Minimal (Fastest)',
@@ -251,6 +249,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
   const [creatingPmProfile, setCreatingPmProfile] = useState(false);
   const [newPmProfileName, setNewPmProfileName] = useState('');
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [regexModalOpen, setRegexModalOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [preHistoryOpen, setPreHistoryOpen] = useState(false);
   const [impersonateOpen, setImpersonateOpen] = useState(false);
@@ -1423,33 +1422,34 @@ export const SystemView: React.FC<SystemViewProps> = ({
           </h2>
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4">
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[var(--text-primary)]">
-                Import Card Tags
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Regex className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                    <span>Regex Rules &amp; Tester</span>
+                    <BetaLabel title="ReDoS-guarded find and replace rules with live test sandbox." />
+                    <span className="font-mono-tabular text-[11px] font-normal text-[var(--text-muted)]">
+                      · {(settings.regexRules ?? []).length}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    Find &amp; replace rules for input, output, prompt, or display prose.
+                  </div>
+                </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {IMPORT_TAG_MODES.map((opt) => {
-                  const active = settings.importCardTags === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onUpdateSettings({ ...settings, importCardTags: opt.id })}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <div className="text-xs font-medium">{opt.label}</div>
-                      <div className="text-[10px] opacity-75">{opt.hint}</div>
-                    </button>
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                data-testid="open-regex-modal-btn"
+                onClick={() => setRegexModalOpen(true)}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Regex className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Open Regex...
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-2 border-t border-[var(--border-subtle)]">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
               <label className="flex items-start justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[var(--text-primary)]">
@@ -1853,6 +1853,16 @@ export const SystemView: React.FC<SystemViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {regexModalOpen && (
+        <Suspense fallback={null}>
+          <RegexModal
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onNotify={onNotify}
+            onClose={() => setRegexModalOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

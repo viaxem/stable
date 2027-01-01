@@ -1939,9 +1939,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
               )
             : PROVIDER_PRESETS;
           const groups = [
+            { key: 'other', title: 'Managed & Custom' },
             { key: 'cloud', title: 'Cloud APIs' },
             { key: 'local', title: 'Local & Self-Hosted' },
-            { key: 'other', title: 'Managed & Custom' },
           ] as const;
 
           return (

@@ -440,9 +440,45 @@ export function computeExperienceCssVars(config: ExperienceConfig): Record<strin
   return vars;
 }
 
+export function resolveLegacyAvatarCornerRadius(
+  shape: AvatarShape | undefined,
+  explicitRadius: number | undefined
+): number {
+  if (typeof explicitRadius === 'number' && Number.isFinite(explicitRadius)) {
+    return Math.max(0, Math.min(50, Math.round(explicitRadius)));
+  }
+  switch (shape) {
+    case 'circle':
+      return 50;
+    case 'square':
+      return 0;
+    case 'squircle':
+      return 30;
+    case 'rectangle':
+      return 12;
+    case 'arch':
+      return 28;
+    case 'diamond':
+    case 'hexagon':
+    case 'octagon':
+      return 18;
+    case 'rounded':
+    default:
+      return 20;
+  }
+}
+
 export function applyExperienceToDocument(
   root: HTMLElement,
-  settings: Pick<UserSettings, 'experiencePresetId' | 'experienceConfig'>
+  settings: Pick<
+    UserSettings,
+    | 'experiencePresetId'
+    | 'experienceConfig'
+    | 'theme'
+    | 'themeColorOverrides'
+    | 'avatarShape'
+    | 'avatarCornerRadius'
+  >
 ): void {
   const cfg = getEffectiveExperienceConfig(settings);
   const presetId = matchingExperiencePresetId(cfg);
@@ -456,6 +492,42 @@ export function applyExperienceToDocument(
   root.dataset.expComposer = cfg.compactComposer ? 'compact' : 'standard';
 
   const vars = computeExperienceCssVars(cfg);
+  const themeOverride = settings.theme
+    ? settings.themeColorOverrides?.[settings.theme]
+    : undefined;
+  if (themeOverride) {
+    const primary = sanitizeHexColor(themeOverride.primary);
+    const secondary = sanitizeHexColor(themeOverride.secondary);
+    const tertiary = sanitizeHexColor(themeOverride.tertiary);
+    const surface = sanitizeHexColor(themeOverride.surface);
+    const text = sanitizeHexColor(themeOverride.text);
+    if (primary) {
+      vars['--accent'] = primary;
+      vars['--accent-hover'] = `color-mix(in srgb, ${primary} 84%, white)`;
+      vars['--accent-soft'] = `color-mix(in srgb, ${primary} 70%, white)`;
+    }
+    if (secondary) {
+      vars['--bg-app'] = secondary;
+      vars['--bg-header'] = `color-mix(in srgb, ${secondary} 88%, ${tertiary || '#18181b'})`;
+      vars['--bg-input'] = secondary;
+    }
+    if (tertiary) {
+      vars['--bg-surface'] = tertiary;
+    }
+    if (surface) {
+      vars['--bg-surface-2'] = surface;
+    }
+    if (text) {
+      vars['--text-primary'] = text;
+    }
+  }
+
+  const avatarRadius = resolveLegacyAvatarCornerRadius(
+    settings.avatarShape,
+    settings.avatarCornerRadius
+  );
+  vars['--avatar-corner-radius'] = `${avatarRadius}%`;
+
   const managedProps = [
     '--exp-measure',
     '--exp-msg-gap',
@@ -465,6 +537,13 @@ export function applyExperienceToDocument(
     '--accent',
     '--accent-hover',
     '--accent-soft',
+    '--bg-app',
+    '--bg-header',
+    '--bg-input',
+    '--bg-surface',
+    '--bg-surface-2',
+    '--text-primary',
+    '--avatar-corner-radius',
   ];
   for (const prop of managedProps) {
     const val = vars[prop];

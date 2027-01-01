@@ -14,18 +14,10 @@ export function isPolygonAvatarShape(
   return shape === 'diamond' || shape === 'hexagon' || shape === 'octagon';
 }
 
-export function getAvatarShapeClass(shape: AvatarShape = 'rounded'): string {
+export function getAvatarShapeClass(shape: AvatarShape = 'square'): string {
   switch (shape) {
     case 'circle':
       return 'rounded-full';
-    case 'squircle':
-      return 'rounded-[28%]';
-    case 'rectangle':
-      return 'rounded-lg';
-    case 'arch':
-      return 'rounded-t-full rounded-b-lg';
-    case 'square':
-      return 'rounded-none';
     case 'diamond':
       return '[clip-path:polygon(50%_2%,98%_50%,50%_98%,2%_50%)]';
     case 'hexagon':
@@ -34,9 +26,13 @@ export function getAvatarShapeClass(shape: AvatarShape = 'rounded'): string {
       return '[clip-path:polygon(30%_2%,70%_2%,98%_30%,98%_70%,70%_98%,30%_98%,2%_70%,2%_30%)]';
     case 'none':
       return 'hidden';
+    case 'rectangle':
+    case 'arch':
+    case 'squircle':
+    case 'square':
     case 'rounded':
     default:
-      return 'rounded-xl';
+      return '';
   }
 }
 
@@ -153,6 +149,7 @@ interface AvatarPortraitProps {
   src?: string;
   name: string;
   shape?: AvatarShape;
+  cornerRadius?: number;
   fitMode?: AvatarFitMode;
   borderStyle?: AvatarBorderStyle;
   className?: string;
@@ -165,7 +162,8 @@ interface AvatarPortraitProps {
 export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   src,
   name,
-  shape = 'rounded',
+  shape = 'square',
+  cornerRadius,
   fitMode = 'fill',
   borderStyle = 'subtle',
   className = '',
@@ -217,13 +215,26 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   const borderSpec = getAvatarBorderStroke(borderStyle);
   const cleanClassName = isPolygon ? stripClippedRingClasses(className) : className;
 
-  const fixedScaledStyle: React.CSSProperties | undefined = useInlineScale
-    ? {
-        width: `${scaledWidth}px`,
-        height: `${scaledHeight}px`,
-        maxWidth: 'min(100%, 240px)',
-      }
-    : undefined;
+  const radiusValue =
+    !isPolygon && shape !== 'circle'
+      ? typeof cornerRadius === 'number' && Number.isFinite(cornerRadius)
+        ? `${Math.max(0, Math.min(50, Math.round(cornerRadius)))}%`
+        : 'var(--avatar-corner-radius, 20%)'
+      : undefined;
+
+  const fixedScaledStyle: React.CSSProperties | undefined =
+    useInlineScale || radiusValue !== undefined
+      ? {
+          ...(useInlineScale
+            ? {
+                width: `${scaledWidth}px`,
+                height: `${scaledHeight}px`,
+                maxWidth: 'min(100%, 240px)',
+              }
+            : {}),
+          ...(radiusValue !== undefined ? { borderRadius: radiusValue } : {}),
+        }
+      : undefined;
   const boxClass = useInlineScale ? '' : getAvatarBoxClass(shape, size);
 
   // Fallback initials / icon container keeps subtle surface so text remains legible
@@ -327,6 +338,7 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     const fitStyle: React.CSSProperties = {
       maxWidth: `min(100%, ${maxW}px)`,
       maxHeight: `${maxH}px`,
+      ...(radiusValue !== undefined ? { borderRadius: radiusValue } : {}),
     };
     return (
       <div
@@ -369,6 +381,7 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
 interface StackedRoomAvatarsProps {
   members: Array<{ id: string; name: string; avatar?: string }>;
   shape?: AvatarShape;
+  cornerRadius?: number;
   fitMode?: AvatarFitMode;
   borderStyle?: AvatarBorderStyle;
   size?: 'xs' | 'sm';
@@ -377,7 +390,8 @@ interface StackedRoomAvatarsProps {
 
 export const StackedRoomAvatars: React.FC<StackedRoomAvatarsProps> = ({
   members,
-  shape = 'rounded',
+  shape = 'square',
+  cornerRadius,
   fitMode = 'fill',
   borderStyle = 'subtle',
   size = 'sm',
@@ -399,6 +413,7 @@ export const StackedRoomAvatars: React.FC<StackedRoomAvatarsProps> = ({
             src={m.avatar}
             name={m.name}
             shape={shape}
+            cornerRadius={cornerRadius}
             fitMode={fitMode}
             borderStyle={borderStyle}
             size={size}

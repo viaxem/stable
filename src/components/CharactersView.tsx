@@ -125,6 +125,7 @@ interface CharactersViewProps {
   onDeleteTag?: (tag: string) => void;
   onToggleTagOnCharacter?: (charId: string, tag: string) => void;
   onImportTagsPayload?: (tags: string[], assignmentsByName: Record<string, string[]>) => void;
+  onChangeImportCardTags?: (mode: import('../types/stable').ImportTagMode) => void;
   onChangeViewMode?: (mode: CharacterViewMode) => void;
   onNotify?: (msg: string) => void;
   onOpenChatboxStudio?: () => void;
@@ -156,6 +157,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
   onDeleteTag,
   onToggleTagOnCharacter,
   onImportTagsPayload,
+  onChangeImportCardTags,
   onChangeViewMode,
   onNotify,
   onOpenChatboxStudio,
@@ -1224,6 +1226,8 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
               }}
               onToggleTagOnCharacter={(charId, tag) => onToggleTagOnCharacter?.(charId, tag)}
               onImportTagsPayload={(tags, assignments) => onImportTagsPayload?.(tags, assignments)}
+              importCardTags={settings.importCardTags}
+              onChangeImportCardTags={onChangeImportCardTags}
               onNotify={(msg) => onNotify?.(msg)}
               onClose={() => setTagsModalOpen(false)}
             />
@@ -2139,6 +2143,8 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
             }}
             onToggleTagOnCharacter={(charId, tag) => onToggleTagOnCharacter?.(charId, tag)}
             onImportTagsPayload={(tags, assignments) => onImportTagsPayload?.(tags, assignments)}
+            importCardTags={settings.importCardTags}
+            onChangeImportCardTags={onChangeImportCardTags}
             onNotify={(msg) => onNotify?.(msg)}
             onClose={() => setTagsModalOpen(false)}
           />

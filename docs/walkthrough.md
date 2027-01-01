@@ -406,3 +406,52 @@ cargo build --release
   4. **Full STscript & Native Sampler Parity** (nested `/if`/`/while`/`/ask` control flow, closure macros, DRY, Smoothing Factor, Mirostat, Dynamic Temperature).
   5. **Voice Pipeline & Auxiliary Extensions** (ElevenLabs/XTTS/Silero voice cloning, per-character auto-play TTS routing, hands-free VAD push-to-talk, and inline auto-translation).
 
+---
+
+### 16. Pinned `v0.1.2+` UI Revamp, Customize Chatbox Overhaul & Feature Spec
+
+#### A. UI & Workflow Revamp
+- **System → Character Handling**:
+  - Merge `"Import Card Tags"` into **Tags Manager**.
+  - Move **Regex** out of Extras into System above **Prompt Order**; clicking opens a dedicated Regex modal/window with live test sandbox.
+- **Characters → Chatbox, Bubbles & Sidebar**:
+  - **Chatbox burger menu**: Hide/remove the **Scratchpad** menu entry whenever Scratchpad is disabled (rather than showing it greyed out), and remove **Command Palette** (`Ctrl+K` / burger button / composer chrome — review shortcut retention vs. full removal).
+  - **Chat bubble actions (mobile ergonomics)**: Keep only **Copy** and **Edit** visible inline; move remaining actions behind a right-aligned horizontal `...` dropdown in exact order: **Pin**, **Checkpoint**, **Add to Lorebook**, **Branch**.
+  - **Sidebar → Chat Tree (`ChatTreeCanvas`)**: Stop counting alternative greetings (`messages[0].swipes.length - 1`) in the `"regens"` total.
+- **Provider → Provider List**:
+  - Move **Managed / Custom** to the top of the list, above **Cloud APIs**.
+- **Settings & Extras Cleanup**:
+  - Replace the **Extras tab** toggle with a clean popup modal trigger in Settings, using concise description: `"Stuff i dont know where to put yet"`.
+  - Center the **icon-only navigation bar** tabs when icon-only mode is active.
+  - Move `"Cache viewed external images offline"` into **Backup & Stats**.
+  - Remove the standalone **Read-aloud (TTS)** toggle and couple it directly to **Voice & Audio** (enabled → Read-Aloud shown; disabled → hidden).
+  - Move **Sidebar** and **Messages & Bubbles** controls out of Extras into **Customize Chatbox**, decluttered and restructured.
+  - **Rust Server Blueprint**: Add an **Export all as `.zip`** button.
+
+#### B. Customize Chatbox Studio (`1a` & `1b`) & Renderer Setting (`2`)
+- **1a. Theme Color Dropdown & Custom Color Picker**:
+  - Move **Accent Tint** into **Customize Chatbox**.
+  - Selecting a Theme reveals an expandable palette showing its theme tokens (**Primary**, **Secondary**, **Tertiary/Surface**, etc.) for direct customization.
+  - Build a custom cross-browser **ultra-charged color picker** (HSV/OKLCH square + hue/alpha sliders + hex input + custom saved swatches) so behavior and touch UX are consistent across mobile and desktop browsers.
+- **1b. Dual-Window Split Modal + Avatars + Typography & Formatting Colors + Ultra Zen**:
+  - Split **Customize Chatbox** into two stacked/docked panes: a **pinned upper preview window** (sample message bubble + avatar + prose formatting) remaining visible while scrolling through controls in the **lower window**.
+  - Remove presets inside Customize Chatbox and consolidate:
+    - **Avatars**: Remove `rounded`, `squircle`, `arch`, `diamond`, `hexagon`, and `octagon` shapes; keep **Square** and **Rectangle** paired with a continuous corner-rounding slider (sharp `0px` → soft/pill `full`).
+    - **Fonts & Formatting Colors**: Keep all formatting color presets except `"Default"`, and add a **`+`** button per formatting role (`Narration`, `Dialogue`, `Actions`, `Bold`, `Code`, etc.) to save custom colors from the custom picker.
+    - **Ultra Zen Mode** toggle moved inside Customize Chatbox.
+- **2. Visible Messages per Chat (`chatWindowSize`)**:
+  - Evaluate whether the Extras `"Visible messages per chat"` selector is redundant now that `computeTailChatWindow` + `computeSlidingChatWindow` virtualize long chats dynamically (`chatWindow.ts`).
+
+#### C. Pinned Target Features (`v0.1.2+`)
+1. **Exact Model Tokenizers** (real BPE/SentencePiece WASM/lazy vocab matching per model family instead of heuristic estimation alone).
+2. **Visual Novel Expression** (expression sprites/layers mapped to character emotions/tags).
+3. **Defer Third-Party Extension API & External RAG** (keep core light and zero-bloat for now).
+4. **Full STscript (Turbocharged)** (real nested control flow, variables/closures, macros, zero-overhead pipeline).
+5. **Smart Voice Pipeline + Opt-In Browser Neural TTS Worker** (*explicitly exclude* SAM-style formant synthesis).
+   - **TTS Model Research Notes (In-Progress Evaluation)**:
+     - **Piper** (VITS/ONNX): small voice packs, very fast on mobile CPU WASM, solid voices; flatter prosody.
+     - **Kokoro** (82M StyleTTS2-derived ONNX/WebGPU): strong natural expressiveness & multi-voice quality in ~80–90 MB q8, great WebGPU/WASM candidate.
+     - **Chatterbox** (Resemble AI): high emotional range & cloning potential, heavier runtime (better suited as a self-hosted server adapter than low-RAM mobile WASM).
+     - **Qwen-3-TTS**: ruled out for in-browser worker due to model size.
+
+

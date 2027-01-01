@@ -3,7 +3,6 @@ import {
   Bookmark,
   BookOpen,
   ChevronsUpDown,
-  Command,
   Dices,
   Menu,
   MessageSquareText,
@@ -48,7 +47,6 @@ interface OutriderRailProps {
   onToggleCollapsed: () => void;
   onOpenCustomize: () => void;
   onOpenChatbox: () => void;
-  onOpenCommandPalette: () => void;
   onHorseClick: () => void;
 }
 
@@ -63,7 +61,6 @@ export const OutriderRail: React.FC<OutriderRailProps> = React.memo(({
   onToggleCollapsed,
   onOpenCustomize,
   onOpenChatbox,
-  onOpenCommandPalette,
   onHorseClick,
 }) => {
   const renderContent = (isMobile: boolean) => {
@@ -176,20 +173,7 @@ export const OutriderRail: React.FC<OutriderRailProps> = React.memo(({
               <PanelLeft className="w-3.5 h-3.5" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              onOpenCommandPalette();
-              if (isMobile) onCloseMobile();
-            }}
-            title="Command palette"
-            className={`w-full flex items-center gap-2.5 rounded-lg h-8 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors whitespace-nowrap ${
-              isSlim ? 'justify-center px-0' : 'px-2.5'
-            }`}
-          >
-            <Command className="w-3.5 h-3.5 shrink-0" />
-            {!isSlim && <span>Palette</span>}
-          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -276,7 +260,6 @@ interface OutriderSessionBarProps {
   onSelectThread: (threadId: string) => void;
   onOpenChatbox: () => void;
   onOpenCustomize: () => void;
-  onOpenCommandPalette: () => void;
   rightSlot?: React.ReactNode;
 }
 
@@ -300,7 +283,6 @@ export const OutriderSessionBar: React.FC<OutriderSessionBarProps> = React.memo(
   onSelectThread,
   onOpenChatbox,
   onOpenCustomize,
-  onOpenCommandPalette,
   rightSlot,
 }) => {
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -549,15 +531,7 @@ export const OutriderSessionBar: React.FC<OutriderSessionBarProps> = React.memo(
           </>
         )}
 
-        <button
-          type="button"
-          onClick={onOpenCommandPalette}
-          title="Command palette"
-          aria-label="Open command palette"
-          className="hidden sm:inline-flex items-center justify-center h-7 w-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-        >
-          <Command className="w-3.5 h-3.5" />
-        </button>
+
 
         <button
           type="button"
@@ -865,7 +839,6 @@ interface OutriderChatInspectorProps {
   onSelectPreset: (presetId: string) => void;
   onOpenChatbox: () => void;
   onOpenCustomize: () => void;
-  onOpenCommandPalette: () => void;
   onOpenDice: () => void;
   onOpenTackRoom: () => void;
   onEditCharacter?: (card: CharacterCard) => void;
@@ -887,7 +860,6 @@ export const OutriderChatInspector: React.FC<OutriderChatInspectorProps> = React
   onSelectPreset,
   onOpenChatbox,
   onOpenCustomize,
-  onOpenCommandPalette,
   onOpenDice,
   onOpenTackRoom,
   onEditCharacter,
@@ -1088,14 +1060,7 @@ export const OutriderChatInspector: React.FC<OutriderChatInspectorProps> = React
             <Wrench className="w-3.5 h-3.5" />
             Tack Room
           </button>
-          <button
-            type="button"
-            onClick={onOpenCommandPalette}
-            className="col-span-2 flex items-center justify-center gap-1.5 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors whitespace-nowrap"
-          >
-            <Command className="w-3.5 h-3.5" />
-            Command Palette
-          </button>
+
         </div>
       </div>
     </div>

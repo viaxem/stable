@@ -8,47 +8,33 @@ import {
   Copy,
   Database,
   Download,
-  EyeOff,
+  Keyboard,
   Maximize2,
   MessageSquareText,
   Palette,
   RotateCcw,
-  Server,
   Sparkles,
   Store,
   Trash2,
-  Upload,
-  User,
-  Volume2,
 } from 'lucide-react';
-import type { AvatarPlacement, AvatarShape, CustomFontEntry, ThemeId, UserSettings } from '../types/sable';
+import { Volume2 } from 'lucide-react';
+import type { ThemeId, UserSettings } from '../types/sable';
 import type { OutriderSettingsCategory } from '../types/stable';
-import { BUILTIN_FONTS, detectFontFormat } from '../core/fonts';
 import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
 import { deferredDownload } from '../core/media';
-import { storeBlobAsAsset } from '../services/assetStore';
-import { normalizeHexColor } from '../core/prose';
 import {
   DEFAULT_CUSTOM_CSS,
-  DEFAULT_USER_SETTINGS,
   applyLayoutPresetToSettings,
-  getThemeProseDefaults,
-  isLightTheme,
   THEME_OPTIONS,
   type SableStoreState,
 } from '../services/storage';
-import { AvatarPortrait } from './AvatarPortrait';
 import { BetaLabel } from './BetaLabel';
-import { ProseText } from './ProseText';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
 const RustBlueprintPanel = lazy(() =>
   import('./RustBlueprintPanel').then((m) => ({ default: m.RustBlueprintPanel }))
 );
 import { SegmentedToggle } from './SegmentedToggle';
-import {
-  normalizeChatWindowSize,
-} from '../core/chatWindow';
 import { DEFAULT_TACK_ROOM_SETTINGS } from '../core/tackRoom';
 
 const BackupStatsModal = lazy(() =>
@@ -62,6 +48,12 @@ const ThemePickerModal = lazy(() =>
 );
 const ChatboxStudioModal = lazy(() =>
   import('./ChatboxStudioModal').then((m) => ({ default: m.ChatboxStudioModal }))
+);
+const ExtrasModal = lazy(() =>
+  import('./ExtrasModal').then((m) => ({ default: m.ExtrasModal }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import('./KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
 const ShellBlueprintPanel = lazy(() =>
   import('./ShellBlueprintPanel').then((m) => ({ default: m.ShellBlueprintPanel }))
@@ -90,37 +82,6 @@ interface SettingsViewProps {
   onChangeOutriderCategory?: (cat: OutriderSettingsCategory) => void;
 }
 
-const AVATAR_SHAPES: Array<{ id: AvatarShape; label: string; hint: string }> = [
-  { id: 'square', label: 'Square', hint: '1:1 sharp' },
-  { id: 'circle', label: 'Circle', hint: '1:1 round' },
-  { id: 'rounded', label: 'Rounded', hint: '1:1 soft' },
-  { id: 'squircle', label: 'Squircle', hint: 'Superellipse' },
-  { id: 'rectangle', label: 'Rectangle', hint: '3:4 portrait' },
-  { id: 'arch', label: 'Arch', hint: 'Tall arch' },
-  { id: 'diamond', label: 'Diamond', hint: 'Faceted' },
-  { id: 'hexagon', label: 'Hexagon', hint: '6-sided' },
-  { id: 'octagon', label: 'Octagon', hint: '8-sided' },
-  { id: 'none', label: 'None', hint: 'Hide avatars' },
-];
-
-type ColorFieldKey = 'proseColor' | 'quoteColor' | 'actionColor' | 'boldColor' | 'codeColor';
-
-interface ColorRuleSpec {
-  key: ColorFieldKey;
-  label: string;
-  defaultColor: string;
-  presets: Array<{ label: string; value: string }>;
-}
-
-function buildHexMap(s: UserSettings): Record<ColorFieldKey, string> {
-  return {
-    proseColor: s.proseColor,
-    quoteColor: s.quoteColor,
-    actionColor: s.actionColor,
-    boldColor: s.boldColor,
-    codeColor: s.codeColor,
-  };
-}
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   store,
@@ -191,190 +152,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ...settings,
     customCss: settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS,
   }));
-  const [hexInputs, setHexInputs] = useState<Record<ColorFieldKey, string>>(() =>
-    buildHexMap(settings)
-  );
   const [savePromptMsg, setSavePromptMsg] = useState<string | null>(null);
   const [customCssOpen, setCustomCssOpen] = useState(false);
   const [cssEditorExpanded, setCssEditorExpanded] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [chatboxModalOpen, setChatboxModalOpen] = useState(false);
+  const [extrasModalOpen, setExtrasModalOpen] = useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [backupStatsModalOpen, setBackupStatsModalOpen] = useState(false);
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [resetModalMode, setResetModalMode] = useState<null | 'settings' | 'factory'>(null);
-  const [avatarMoreOpen, setAvatarMoreOpen] = useState(false);
-  const [showMoreFonts, setShowMoreFonts] = useState(false);
 
   useEffect(() => {
     setDraft({
       ...settings,
       customCss: settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS,
     });
-    setHexInputs(buildHexMap(settings));
     setSavePromptMsg(null);
   }, [settings]);
-
-  const hexErrors: Partial<Record<ColorFieldKey, string>> = {};
-  (Object.keys(hexInputs) as ColorFieldKey[]).forEach((k) => {
-    if (!normalizeHexColor(hexInputs[k])) {
-      hexErrors[k] = 'Invalid hex (#RGB or #RRGGBB)';
-    }
-  });
-  const hasInvalidHex = Object.keys(hexErrors).length > 0;
 
   const committedCssComparable = settings.customCss?.trim()
     ? settings.customCss
     : DEFAULT_CUSTOM_CSS;
 
   const isDirty =
-    draft.avatarShape !== settings.avatarShape ||
-    (draft.avatarFitMode ?? 'fill') !== (settings.avatarFitMode ?? 'fill') ||
-    (draft.avatarBorderStyle ?? 'subtle') !== (settings.avatarBorderStyle ?? 'subtle') ||
-    (draft.avatarPlacement ?? 'above') !== (settings.avatarPlacement ?? 'above') ||
-    (draft.avatarScale ?? 100) !== (settings.avatarScale ?? 100) ||
-    (draft.bubbleAlignment ?? 'default') !== (settings.bubbleAlignment ?? 'default') ||
-    (draft.colorfulEditing !== false) !== (settings.colorfulEditing !== false) ||
-    (draft.stripSpeakerPrefix !== false) !== (settings.stripSpeakerPrefix !== false) ||
-    (draft.wrapCodeBlocks !== false) !== (settings.wrapCodeBlocks !== false) ||
-    Boolean(draft.formatInMonospace) !== Boolean(settings.formatInMonospace) ||
-    draft.fontFamily !== settings.fontFamily ||
-    draft.proseFontSize !== settings.proseFontSize ||
-    draft.proseLineHeight !== settings.proseLineHeight ||
-    draft.italicizeActions !== settings.italicizeActions ||
-    draft.showTimestamps !== settings.showTimestamps ||
-    Boolean(draft.showMessageIds) !== Boolean(settings.showMessageIds) ||
-    Boolean(draft.showGenStats) !== Boolean(settings.showGenStats) ||
     Boolean(draft.enableVoiceAndAudio) !== Boolean(settings.enableVoiceAndAudio) ||
-    (draft.formattingPresetId ?? '') !== (settings.formattingPresetId ?? '') ||
-    Boolean(draft.enableTts) !== Boolean(settings.enableTts) ||
-    Boolean(draft.showGuidedBeatBar) !== Boolean(settings.showGuidedBeatBar) ||
     (draft.ttsProvider ?? 'browser') !== (settings.ttsProvider ?? 'browser') ||
     (draft.ttsModel ?? 'tts-1') !== (settings.ttsModel ?? 'tts-1') ||
     (draft.ttsVoice ?? 'alloy') !== (settings.ttsVoice ?? 'alloy') ||
     (draft.sttModel ?? 'whisper-1') !== (settings.sttModel ?? 'whisper-1') ||
-    (draft.autoSummarizeEvery ?? 0) !== (settings.autoSummarizeEvery ?? 0) ||
-    normalizeChatWindowSize(draft.chatWindowSize) !== normalizeChatWindowSize(settings.chatWindowSize) ||
-    draft.customCss !== committedCssComparable ||
-    draft.autoScrollOnStream !== settings.autoScrollOnStream ||
-    draft.sendOnEnter !== settings.sendOnEnter ||
-    draft.stripOocTags !== settings.stripOocTags ||
-    draft.compactChatMode !== settings.compactChatMode ||
-    draft.forbidExternalMedia !== settings.forbidExternalMedia ||
-    Boolean(draft.cacheExternalImagesOffline) !== Boolean(settings.cacheExternalImagesOffline) ||
-    Boolean(draft.enableSwipeTabSwitch) !== Boolean(settings.enableSwipeTabSwitch) ||
-    (draft.showBrandLogo !== false) !== (settings.showBrandLogo !== false) ||
-    Boolean(draft.ultraZenMode) !== Boolean(settings.ultraZenMode) ||
-    Boolean(draft.showExtrasTab) !== Boolean(settings.showExtrasTab) ||
-    Boolean(draft.showExtrasScratchpad) !== Boolean(settings.showExtrasScratchpad) ||
-    (draft.showBubbleNames !== false) !== (settings.showBubbleNames !== false) ||
-    (draft.bubbleToolsMode ?? 'default') !== (settings.bubbleToolsMode ?? 'default') ||
-    (draft.showSidebarButton !== false) !== (settings.showSidebarButton !== false) ||
-    draft.customFonts.length !== settings.customFonts.length ||
-    draft.customFonts.some((f, i) => f.id !== settings.customFonts[i]?.id) ||
-    (Object.keys(hexInputs) as ColorFieldKey[]).some(
-      (k) => hexInputs[k].trim().toLowerCase() !== settings[k].trim().toLowerCase()
-    );
-
-  const lightMode = isLightTheme(draft.theme, draft.customCss);
-  const themeProseDefaults = getThemeProseDefaults(draft.theme, draft.customCss);
-
-  const colorControls: ColorRuleSpec[] = [
-    {
-      key: 'proseColor',
-      label: 'Plain',
-      defaultColor: themeProseDefaults.proseColor,
-      presets: [
-        { label: 'Warm Bone', value: '#e2d9d3' },
-        { label: 'Soft Ash', value: '#cbd5e1' },
-        { label: 'Parchment', value: '#f5efea' },
-        { label: 'Charcoal', value: '#3f3f46' },
-      ],
-    },
-    {
-      key: 'quoteColor',
-      label: '"Quotes"',
-      defaultColor: themeProseDefaults.quoteColor,
-      presets: [
-        { label: 'Sky Blue', value: '#7ab8f5' },
-        { label: 'Cobalt', value: '#3b82f6' },
-        { label: 'Rose Amber', value: '#f2b39d' },
-        { label: lightMode ? 'Deep Ink' : 'Pure White', value: lightMode ? '#1e293b' : '#ffffff' },
-      ],
-    },
-    {
-      key: 'actionColor',
-      label: '*Italics*',
-      defaultColor: themeProseDefaults.actionColor,
-      presets: [
-        { label: 'Stone Grey', value: '#9e9591' },
-        { label: 'Slate', value: '#64748b' },
-        { label: 'Silver', value: '#a1a1aa' },
-        { label: 'Warm Taupe', value: '#b89f93' },
-      ],
-    },
-    {
-      key: 'boldColor',
-      label: '**Bold**',
-      defaultColor: themeProseDefaults.boldColor,
-      presets: [
-        { label: 'Rose Gold', value: '#f2b39d' },
-        { label: 'Amber', value: '#fbbf24' },
-        { label: 'Mauve', value: '#cba6f7' },
-        { label: 'Ink Slate', value: lightMode ? '#0f172a' : '#e4e4e7' },
-      ],
-    },
-    {
-      key: 'codeColor',
-      label: '`Monospace`',
-      defaultColor: themeProseDefaults.codeColor,
-      presets: [
-        { label: 'Mint Green', value: '#22c55e' },
-        { label: 'Teal', value: '#2dd4bf' },
-        { label: 'Amber Term', value: '#f59e0b' },
-        { label: 'Ice Cyan', value: '#38bdf8' },
-      ],
-    },
-  ];
-
-  const sampleProse =
-    '*Character sets down the lantern.* **Hold steady.** "Fine, you *can* have it." `note: *mono*` <ooc: hidden> ~~~hidden note~~~';
-
-  const handleHexChange = (key: ColorFieldKey, rawVal: string) => {
-    setSavePromptMsg(null);
-    setHexInputs((prev) => ({ ...prev, [key]: rawVal }));
-    const normalized = normalizeHexColor(rawVal);
-    if (normalized) {
-      setDraft((prev) => ({ ...prev, [key]: normalized, formattingPresetId: 'custom' }));
-    }
-  };
-
-  const handleApplySwatch = (key: ColorFieldKey, hex: string) => {
-    setSavePromptMsg(null);
-    const normalized = normalizeHexColor(hex) ?? hex;
-    setHexInputs((prev) => ({ ...prev, [key]: normalized }));
-    setDraft((prev) => ({ ...prev, [key]: normalized, formattingPresetId: 'custom' }));
-  };
+    draft.customCss !== committedCssComparable;
 
   const handleSaveSettings = () => {
-    if (hasInvalidHex) {
-      setSavePromptMsg('Fix invalid hex color code(s) (#RGB or #RRGGBB) before saving.');
-      return;
-    }
-
-    const normalizedColors = (Object.keys(hexInputs) as ColorFieldKey[]).reduce(
-      (acc, k) => {
-        acc[k] = normalizeHexColor(hexInputs[k]) ?? draft[k];
-        return acc;
-      },
-      {} as Record<ColorFieldKey, string>
-    );
-
-    const committed: UserSettings = {
-      ...draft,
-      ...normalizedColors,
-    };
+    const committed: UserSettings = { ...draft };
     setDraft(committed);
-    setHexInputs(buildHexMap(committed));
     setSavePromptMsg(null);
     onUpdateSettings(committed);
     onNotify('Saved settings');
@@ -385,7 +196,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ...settings,
       customCss: settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS,
     });
-    setHexInputs(buildHexMap(settings));
     setSavePromptMsg(null);
   };
 
@@ -393,60 +203,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSavePromptMsg(null);
     setDraft((prev) => ({ ...prev, customCss: DEFAULT_CUSTOM_CSS }));
     onNotify('Reset custom CSS in draft — click Save Settings to apply');
-  };
-
-  const handleImportFont = async (file: File) => {
-    if (!/\.(ttf|otf|woff2?)$/i.test(file.name)) {
-      onNotify('Unsupported font format. Use .woff2, .woff, .ttf, or .otf.');
-      return;
-    }
-    if (file.size > 4_000_000) {
-      onNotify(
-        'Font file is larger than 4 MB — use a smaller .woff2 file to keep browser storage lean.'
-      );
-      return;
-    }
-    const format = detectFontFormat(file.name);
-    const mime =
-      format === 'woff2'
-        ? 'font/woff2'
-        : format === 'woff'
-          ? 'font/woff'
-          : format === 'otf'
-            ? 'font/otf'
-            : 'font/ttf';
-    try {
-      const ref = await storeBlobAsAsset(file, 'font', mime);
-      const baseName =
-        file.name.replace(/\.(ttf|otf|woff2?)$/i, '').replace(/[_-]+/g, ' ').trim() ||
-        'Custom Font';
-      const entry: CustomFontEntry = {
-        id: `font-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: baseName,
-        familyName: `StableCustom_${baseName.replace(/[^a-zA-Z0-9]/g, '')}_${Date.now().toString(36)}`,
-        dataUrl: ref,
-        format,
-      };
-      setDraft((prev) => ({
-        ...prev,
-        fontFamily: entry.id,
-        customFonts: [...prev.customFonts, entry],
-      }));
-      setSavePromptMsg(null);
-      onNotify(`Loaded "${entry.name}" — click Save Settings to apply`);
-    } catch {
-      onNotify('Could not store font — browser storage may be full.');
-    }
-  };
-
-  const handleDeleteCustomFont = (fontId: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      fontFamily: prev.fontFamily === fontId ? 'system-ui' : prev.fontFamily,
-      customFonts: prev.customFonts.filter((f) => f.id !== fontId),
-    }));
-    setSavePromptMsg(null);
-    onNotify('Removed custom font in draft — click Save Settings to apply');
   };
 
   const downloadFile = (filename: string, contents: string) => {
@@ -515,24 +271,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Sticky Save / Validation Prompt */}
-      {(isDirty || hasInvalidHex || savePromptMsg) && (
+      {(isDirty || savePromptMsg) && (
         <div
           role="status"
           data-testid="settings-save-banner"
           className={`sticky top-2 z-20 rounded-xl border px-3.5 py-2.5 shadow-lg flex flex-wrap items-center justify-between gap-2.5 backdrop-blur-md ${
-            hasInvalidHex || savePromptMsg
+            savePromptMsg
               ? 'border-[var(--danger)]/60 bg-[var(--danger-bg)] text-[var(--danger)]'
               : 'border-[var(--accent)]/60 bg-[var(--bg-surface)] text-[var(--text-primary)]'
           }`}
         >
           <div className="flex items-center gap-2 text-xs font-medium">
-            {hasInvalidHex || savePromptMsg ? (
+            {savePromptMsg ? (
               <>
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>
-                  {savePromptMsg ??
-                    'Invalid hex color detected — fix highlighted field(s) to save.'}
-                </span>
+                <span>{savePromptMsg}</span>
               </>
             ) : (
               <span>Unsaved settings changes — save to apply across chats.</span>
@@ -679,9 +432,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
 
 
-        {/* # Extras Tab (top most in Settings) */}
+        {/* # Extras & Shortcuts (popup windows) */}
         {showCat('appearance') && (
-        <section aria-label="Extras" className="pt-1">
+        <section aria-label="Extras and shortcuts" className="pt-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div
             data-tour-target="extras-tab"
             className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
@@ -690,22 +443,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                  <span>Extras Tab</span>
-                  <BetaLabel title="Experimental optional chatbox, sidebar, reading, formatting, regex, and Scratchpad features." />
+                  <span>Extras</span>
+                  <BetaLabel title="Experimental and miscellaneous workspace switches." />
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                  Reveals the Extras tab for optional chatbox, sidebar, icon-only top bar, formatting, media, gesture, and workspace toggles, plus custom *\ commands, Regex Rules, and Scratchpad.
+                  Stuff i dont know where to put yet
                 </div>
               </div>
             </div>
-            <SegmentedToggle
-              checked={Boolean(draft.showExtrasTab)}
-              onChange={(checked) => {
-                setSavePromptMsg(null);
-                setDraft((prev) => ({ ...prev, showExtrasTab: checked }));
-              }}
-              ariaLabel="Extras Tab"
-            />
+            <button
+              type="button"
+              data-testid="open-extras-modal-btn"
+              onClick={() => setExtrasModalOpen(true)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap shrink-0"
+            >
+              Open
+            </button>
+          </div>
+
+          <div
+            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Keyboard className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[var(--text-primary)]">
+                  Keyboard Shortcuts
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                  View keybinds across chats, composer, and canvases (or press ?).
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="open-shortcuts-modal-btn"
+              onClick={() => setShortcutsModalOpen(true)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap shrink-0"
+            >
+              View
+            </button>
           </div>
         </section>
         )}
@@ -749,653 +526,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                data-testid="open-chatbox-studio-btn"
+                onClick={() => setChatboxModalOpen(true)}
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap"
+              >
+                <MessageSquareText className="w-3.5 h-3.5" />
+                Customize Chatbox...
+              </button>
+              <button
+                type="button"
                 data-testid="open-customize-btn"
                 onClick={() => setThemeModalOpen(true)}
                 className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap"
               >
                 <Palette className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Customize...
+                Shell &amp; Layouts...
               </button>
             </div>
           </div>
 
-          {/* Ultra Zen Mode (moved under Customize since it reshapes appearance) */}
-          <div
-            data-tour-target="ultra-zen"
-            className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
-                <span>Ultra Zen Mode</span>
-                <BetaLabel title="Replaces the top bar outside chats with a draggable right-edge droplet navigator and condenses chat header actions into a skewer menu." />
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
-                Replaces the top bar with a draggable right-edge droplet navigator outside chats; inside chats, keeps Back, Title, and a skewer menu.
-              </div>
-            </div>
-            <SegmentedToggle
-              checked={Boolean(draft.ultraZenMode)}
-              onChange={(checked) => {
-                setSavePromptMsg(null);
-                setDraft((prev) => ({ ...prev, ultraZenMode: checked }));
-              }}
-              ariaLabel="Ultra Zen Mode"
-            />
-          </div>
-
-          {/* Avatars */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3.5">
-            <div className="text-xs font-semibold text-[var(--text-primary)]">Avatars</div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-              <div className="flex items-center justify-center shrink-0 min-w-[64px] min-h-[64px]">
-                {draft.avatarShape === 'none' ? (
-                  <div className="w-16 h-16 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-input)] flex flex-col items-center justify-center text-[10px] text-[var(--text-muted)] gap-1">
-                    <EyeOff className="w-4 h-4" />
-                    <span>Hidden</span>
-                  </div>
-                ) : (
-                  <AvatarPortrait
-                    src=""
-                    name="Preview"
-                    shape={draft.avatarShape}
-                    fitMode={draft.avatarFitMode ?? 'fill'}
-                    borderStyle={draft.avatarBorderStyle ?? 'subtle'}
-                    size="lg"
-                    scale={draft.avatarScale ?? 100}
-                    fallbackIcon={<User className="w-7 h-7 text-[var(--accent)]" />}
-                  />
-                )}
-              </div>
-              <div className="flex-1 grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {AVATAR_SHAPES.map((shape) => {
-                  const active = draft.avatarShape === shape.id;
-                  return (
-                    <button
-                      key={shape.id}
-                      type="button"
-                      onClick={() => {
-                        setSavePromptMsg(null);
-                        setDraft((prev) => ({ ...prev, avatarShape: shape.id }));
-                      }}
-                      className={`rounded-lg border py-2 px-2.5 text-left transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <div className="text-xs font-medium">{shape.label}</div>
-                      <div className="text-[10px] opacity-75">{shape.hint}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {draft.avatarShape !== 'none' && (
-              <div className="pt-2 border-t border-[var(--border-subtle)]">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="text-[var(--text-secondary)]">Avatar Scale</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-tabular text-[var(--text-primary)]">
-                      {(draft.avatarScale ?? 100) === 0 ? 'Off (0%)' : `${draft.avatarScale ?? 100}%`}
-                    </span>
-                    {(draft.avatarScale ?? 100) !== 100 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSavePromptMsg(null);
-                          setDraft((prev) => ({ ...prev, avatarScale: 100 }));
-                        }}
-                        className="text-[10px] text-[var(--accent)] hover:underline"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Avatar scale"
-                  min={0}
-                  max={500}
-                  step={10}
-                  value={draft.avatarScale ?? 100}
-                  onChange={(e) => {
-                    setSavePromptMsg(null);
-                    setDraft((prev) => ({ ...prev, avatarScale: Number(e.target.value) }));
-                  }}
-                  className="w-full accent-[var(--accent)]"
-                />
-                <div className="flex justify-between text-[10px] text-[var(--text-muted)] font-mono-tabular mt-0.5">
-                  <span>0% (Off)</span>
-                  <span>100%</span>
-                  <span>250%</span>
-                  <span>500%</span>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="toggle-avatar-more"
-                  aria-expanded={avatarMoreOpen}
-                  onClick={() => setAvatarMoreOpen((v) => !v)}
-                  className="mt-3 w-full flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-                >
-                  <span>Placement, framing, border &amp; alignment</span>
-                  {avatarMoreOpen ? (
-                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  )}
-                </button>
-
-                {avatarMoreOpen && (
-                <div>
-                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Avatar Placement
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      Show portrait above the message or pinned to the left side.
-                    </div>
-                  </div>
-                  <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
-                    {(
-                      [
-                        { id: 'above', label: 'Above' },
-                        { id: 'side', label: 'Side' },
-                      ] as Array<{ id: AvatarPlacement; label: string }>
-                    ).map((opt) => {
-                      const active = (draft.avatarPlacement ?? 'above') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setSavePromptMsg(null);
-                            setDraft((prev) => ({ ...prev, avatarPlacement: opt.id }));
-                          }}
-                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Avatar Framing
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      Fill crops cleanly toward faces; Fit preserves full image proportions without grey bars.
-                    </div>
-                  </div>
-                  <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
-                    {(
-                      [
-                        { id: 'fill', label: 'Fill Shape' },
-                        { id: 'fit', label: 'Fit Image' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = (draft.avatarFitMode ?? 'fill') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSavePromptMsg(null);
-                            setDraft((prev) => ({ ...prev, avatarFitMode: opt.id }));
-                          }}
-                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Avatar Border
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      Outer border drawn cleanly around every shape, including polygons.
-                    </div>
-                  </div>
-                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
-                    {(
-                      [
-                        { id: 'subtle', label: 'Subtle' },
-                        { id: 'accent', label: 'Accent' },
-                        { id: 'bold', label: 'Crisp' },
-                        { id: 'none', label: 'None' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = (draft.avatarBorderStyle ?? 'subtle') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSavePromptMsg(null);
-                            setDraft((prev) => ({ ...prev, avatarBorderStyle: opt.id }));
-                          }}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pt-3 mt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-medium text-[var(--text-secondary)]">
-                      Chat Bubble Alignment
-                    </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      Override message alignment or let the active layout decide.
-                    </div>
-                  </div>
-                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5">
-                    {(
-                      [
-                        { id: 'default', label: 'Layout' },
-                        { id: 'left', label: 'Left' },
-                        { id: 'split', label: 'Split' },
-                        { id: 'compact', label: 'Compact' },
-                      ] as const
-                    ).map((opt) => {
-                      const active = (draft.bubbleAlignment ?? 'default') === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setSavePromptMsg(null);
-                            setDraft((prev) => ({ ...prev, bubbleAlignment: opt.id }));
-                          }}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
-                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Live Preview (reflects Avatar Placement, Fonts, & Formatting Colors instantly) */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
-            <div
-              className={
-                (draft.avatarPlacement ?? 'above') === 'side' && draft.avatarShape !== 'none'
-                  ? 'flex items-start gap-2.5 min-w-0'
-                  : 'space-y-2 min-w-0'
-              }
-            >
-              {(draft.avatarPlacement ?? 'above') === 'side' && draft.avatarShape !== 'none' && (
-                <AvatarPortrait
-                  src=""
-                  name="Sample Character"
-                  shape={draft.avatarShape}
-                  fitMode={draft.avatarFitMode ?? 'fill'}
-                  borderStyle={draft.avatarBorderStyle ?? 'subtle'}
-                  size="sm"
-                  scale={draft.avatarScale ?? 100}
-                  className="shrink-0 mt-0.5"
-                />
-              )}
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {(draft.avatarPlacement ?? 'above') !== 'side' && (
-                      <AvatarPortrait
-                        src=""
-                        name="Sample Character"
-                        shape={draft.avatarShape}
-                        fitMode={draft.avatarFitMode ?? 'fill'}
-                        borderStyle={draft.avatarBorderStyle ?? 'subtle'}
-                        size="sm"
-                        scale={draft.avatarScale ?? 100}
-                        className="shrink-0"
-                      />
-                    )}
-                    <span className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                      Character
-                    </span>
-                    {draft.showMessageIds && (
-                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">#0</span>
-                    )}
-                    {draft.showTimestamps && (
-                      <span className="text-[11px] text-[var(--text-muted)]">12:00 PM</span>
-                    )}
-                    <span className="text-[11px] text-[var(--text-muted)]">Preview</span>
-                  </div>
-                  <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
-                    {draft.proseFontSize}px · {draft.proseLineHeight.toFixed(2)}x
-                  </span>
-                </div>
-                <ProseText text={sampleProse} settings={draft} />
-              </div>
-            </div>
-          </div>
-
-          {/* ## Fonts */}
-          <div className="space-y-2.5 pt-1">
-            <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">Fonts</h3>
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-4">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[var(--text-secondary)]">
-                    Font Family
-                  </span>
-                  <label className="cursor-pointer inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors">
-                    <Upload className="w-3 h-3 text-[var(--accent)]" />
-                    Import Font
-                    <input
-                      type="file"
-                      accept=".ttf,.otf,.woff,.woff2"
-                      className="hidden"
-                      aria-label="Import custom font file"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleImportFont(f);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                  {BUILTIN_FONTS.filter((f) => showMoreFonts || f.group !== 'more' || draft.fontFamily === f.id).map((f) => {
-                    const active = draft.fontFamily === f.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => {
-                          setSavePromptMsg(null);
-                          setDraft((prev) => ({ ...prev, fontFamily: f.id, formattingPresetId: 'custom' }));
-                        }}
-                        className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                          active
-                            ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <div className="text-xs font-medium truncate" style={{ fontFamily: f.family }}>
-                          {f.label}
-                        </div>
-                        <div className="text-[10px] opacity-75 truncate">{f.note}</div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <button
-                  type="button"
-                  data-testid="toggle-more-fonts-btn"
-                  onClick={() => setShowMoreFonts((v) => !v)}
-                  className="text-[11px] font-medium text-[var(--accent)] hover:underline"
-                >
-                  {showMoreFonts
-                    ? 'Show fewer fonts'
-                    : `More fonts (${BUILTIN_FONTS.filter((f) => f.group === 'more').length}+)`}
-                </button>
-
-                {draft.customFonts.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <div className="text-[11px] text-[var(--text-muted)]">Imported Fonts</div>
-                    <div className="flex flex-wrap gap-2">
-                      {draft.customFonts.map((cf) => {
-                        const active = draft.fontFamily === cf.id;
-                        return (
-                          <div
-                            key={cf.id}
-                            className={`inline-flex items-center gap-1 rounded-lg border pl-2.5 pr-1 py-1 text-xs ${
-                              active
-                                ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSavePromptMsg(null);
-                                setDraft((prev) => ({ ...prev, fontFamily: cf.id, formattingPresetId: 'custom' }));
-                              }}
-                              className="font-medium truncate max-w-[140px]"
-                              style={{ fontFamily: `"${cf.familyName}", system-ui, sans-serif` }}
-                            >
-                              {cf.name}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCustomFont(cf.id)}
-                              aria-label={`Delete font ${cf.name}`}
-                              className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)]"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-subtle)]">
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-secondary)]">Font Size</span>
-                    <span className="font-mono-tabular text-[var(--text-primary)]">
-                      {draft.proseFontSize}px
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Font size"
-                    min={13.5}
-                    max={19}
-                    step={0.5}
-                    value={draft.proseFontSize}
-                    onChange={(e) => {
-                      setSavePromptMsg(null);
-                      setDraft((prev) => ({ ...prev, proseFontSize: Number(e.target.value) }));
-                    }}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[var(--text-secondary)]">Line Height</span>
-                    <span className="font-mono-tabular text-[var(--text-primary)]">
-                      {draft.proseLineHeight.toFixed(2)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Line height"
-                    min={1.45}
-                    max={2.0}
-                    step={0.05}
-                    value={draft.proseLineHeight}
-                    onChange={(e) => {
-                      setSavePromptMsg(null);
-                      setDraft((prev) => ({ ...prev, proseLineHeight: Number(e.target.value) }));
-                    }}
-                    className="w-full accent-[var(--accent)]"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* ## Formatting Colors */}
-          <div className="space-y-2.5 pt-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-                  Formatting Colors
-                </h3>
-                {draft.formattingPresetId === 'custom' && (
-                  <span className="text-[11px] font-medium text-[var(--accent)]">
-                    · Custom (kept on layout change)
-                  </span>
-                )}
-              </div>
-              {draft.formattingPresetId === 'custom' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const defaults = getThemeProseDefaults(draft.theme, draft.customCss);
-                    const next: UserSettings = {
-                      ...draft,
-                      formattingPresetId: undefined,
-                      proseColor: defaults.proseColor,
-                      quoteColor: defaults.quoteColor,
-                      actionColor: defaults.actionColor,
-                      boldColor: defaults.boldColor,
-                      codeColor: defaults.codeColor,
-                    };
-                    setSavePromptMsg(null);
-                    setDraft(next);
-                    setHexInputs(buildHexMap(next));
-                  }}
-                  className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent)] transition-colors"
-                >
-                  Reset to theme defaults
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {colorControls.map((ctrl) => {
-                const rawHex = hexInputs[ctrl.key];
-                const normalized = normalizeHexColor(rawHex);
-                const errMsg = hexErrors[ctrl.key];
-                const swatchColor = normalized ?? draft[ctrl.key];
-                const isDefault =
-                  normalized !== null &&
-                  normalized.toLowerCase() === ctrl.defaultColor.toLowerCase();
-
-                return (
-                  <div
-                    key={ctrl.key}
-                    className={`rounded-xl border bg-[var(--bg-surface)] p-3.5 space-y-2.5 ${
-                      errMsg ? 'border-[var(--danger)]' : 'border-[var(--border-subtle)]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--text-primary)] font-mono">
-                        {ctrl.label}
-                      </span>
-
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          aria-hidden="true"
-                          className="h-6 w-6 rounded border border-[var(--border-strong)] shrink-0"
-                          style={{ backgroundColor: swatchColor }}
-                        />
-                        <input
-                          type="text"
-                          aria-label={`${ctrl.label} hex color`}
-                          value={rawHex}
-                          maxLength={7}
-                          placeholder="#ffffff"
-                          onChange={(e) => handleHexChange(ctrl.key, e.target.value)}
-                          className={`w-24 rounded-md border px-2 py-1 text-xs font-mono-tabular bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none ${
-                            errMsg
-                              ? 'border-[var(--danger)]'
-                              : 'border-[var(--border-strong)] focus:border-[var(--accent)]'
-                          }`}
-                        />
-                      </div>
-                    </div>
-
-                    {errMsg && (
-                      <p role="alert" className="text-[11px] text-[var(--danger)]">
-                        {errMsg}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleApplySwatch(ctrl.key, ctrl.defaultColor)}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                          isDefault
-                            ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full border border-black/25"
-                          style={{ backgroundColor: ctrl.defaultColor }}
-                        />
-                        Default
-                      </button>
-
-                      {ctrl.presets.map((p) => {
-                        const active =
-                          normalized !== null &&
-                          normalized.toLowerCase() === p.value.toLowerCase();
-                        return (
-                          <button
-                            key={p.label}
-                            type="button"
-                            onClick={() => handleApplySwatch(ctrl.key, p.value)}
-                            aria-label={`${ctrl.label} preset ${p.label}`}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors ${
-                              active
-                                ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--text-primary)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <span
-                              className="w-2.5 h-2.5 rounded-full border border-black/25"
-                              style={{ backgroundColor: p.value }}
-                            />
-                            {p.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <p className="text-[11px] text-[var(--text-muted)] px-1">
+            Theme palette colors, accent tint, avatars, corner rounding, fonts, formatting colors, bubbles, sidebar toggles, and Ultra Zen Mode all live inside <strong className="font-medium text-[var(--text-secondary)]">Customize Chatbox</strong> with a pinned live preview.
+          </p>
         </section>
         )}
 
@@ -1428,8 +580,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <p className="text-[11px] text-[var(--text-muted)]">
                 {!draft.enableVoiceAndAudio
-                  ? 'Disabled — microphone button is hidden from the chat composer.'
-                  : 'Choose Web Speech (zero setup) or OpenAI-compatible TTS & Whisper mic dictation.'}
+                  ? 'Disabled — microphone and Read-Aloud (TTS) controls are hidden in chat.'
+                  : 'Enabled — microphone and Read-Aloud (TTS) controls appear in chat.'}
               </p>
             </div>
 
@@ -1723,8 +875,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onUpdateSettings(nextSettings);
               if (notice) onNotify(notice);
             }}
+            onSelectTheme={onSelectTheme}
             onClose={() => setChatboxModalOpen(false)}
           />
+        </Suspense>
+      )}
+      {extrasModalOpen && (
+        <Suspense fallback={null}>
+          <ExtrasModal
+            settings={settings}
+            onUpdateSettings={(next) => {
+              setSavePromptMsg(null);
+              setDraft(next);
+              onUpdateSettings(next);
+            }}
+            onNotify={onNotify}
+            onClose={() => setExtrasModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {shortcutsModalOpen && (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal onClose={() => setShortcutsModalOpen(false)} />
         </Suspense>
       )}
 
@@ -1751,7 +923,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ...nextSettings,
                 customCss: nextCss.trim() ? nextCss : DEFAULT_CUSTOM_CSS,
               });
-              setHexInputs(buildHexMap(nextSettings));
               onUpdateSettings(nextSettings);
               onNotify(
                 keptCustom

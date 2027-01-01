@@ -1272,7 +1272,28 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
             </div>
 
             {/* Merged Offline Media & Font Cache */}
-            <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2.5">
+            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-3">
+              {onUpdateSettings && (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[var(--text-primary)]">
+                      Cache viewed external images offline
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Keep viewed external images in a bounded LRU offline cache when allowed.
+                    </p>
+                  </div>
+                  <SegmentedToggle
+                    checked={Boolean(store.settings.cacheExternalImagesOffline)}
+                    onChange={(checked) =>
+                      onUpdateSettings({ cacheExternalImagesOffline: checked })
+                    }
+                    ariaLabel="Cache viewed external images offline"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0 space-y-0.5">
                 <div className="text-xs font-medium text-[var(--text-primary)]">
                   Offline Cache
@@ -1337,6 +1358,7 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
                   <RotateCcw className="w-3.5 h-3.5" />
                   Clear All Caches
                 </button>
+              </div>
               </div>
             </div>
           </div>

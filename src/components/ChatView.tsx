@@ -17,7 +17,7 @@ import {
   Code2,
   Coins,
   Columns2,
-  Command,
+
   Compass,
   Copy,
   Dices,
@@ -133,12 +133,12 @@ import {
   getOverriddenCharacterKeys,
 } from '../core/characters';
 import {
+  DEFAULT_CHAT_WINDOW_SIZE,
   DEFAULT_ESTIMATED_ROW_HEIGHT_PX,
   SLIDING_ACTIVATE_CHUNK_COUNT,
   buildChunkOffsets,
   computeSlidingChatWindow,
   estimateMessageHeightPx,
-  normalizeChatWindowSize,
   resolveSlidingOverscan,
 } from '../core/chatWindow';
 import {
@@ -313,7 +313,7 @@ interface ChatViewProps {
   canDeleteCharacter: boolean;
   onBackToCharacters: () => void;
   onOpenApiProfile: () => void;
-  onOpenCommandPalette?: () => void;
+
   onSwitchToFlashLite: () => void;
   onOpenLorebooks: () => void;
   onNotify: (msg: string) => void;
@@ -414,7 +414,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   canDeleteCharacter,
   onBackToCharacters,
   onOpenApiProfile,
-  onOpenCommandPalette,
+
   onSwitchToFlashLite,
   onOpenLorebooks,
   onNotify,
@@ -733,6 +733,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   });
   const pendingWindowAnchorRef = useRef<{ key: string; prevOffsetTop: number } | null>(null);
   const [searchBarOpen, setSearchBarOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchFilter, setSearchFilter] = useState<'all' | 'pinned'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCaseSensitive, setSearchCaseSensitive] = useState(false);
@@ -1080,15 +1081,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     return () => cancelAnimationFrame(raf);
   }, [thread.id, thread._summaryOnly, thread.messages.length, pendingScrollMsgId]);
 
-  // Reset bottom-anchoring cleanly when chatWindowSize preset changes
-  const prevWindowSettingRef = useRef(normalizeChatWindowSize(settings.chatWindowSize));
-  useEffect(() => {
-    const nextSetting = normalizeChatWindowSize(settings.chatWindowSize);
-    if (prevWindowSettingRef.current !== nextSetting) {
-      prevWindowSettingRef.current = nextSetting;
-      pendingWindowAnchorRef.current = null;
-    }
-  }, [settings.chatWindowSize]);
+
 
   // Cancel TTS and active mic recording on unmount
   useEffect(() => {
@@ -1105,12 +1098,30 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     };
   }, []);
 
-  // Alt+Z toggles Reader / Zen Mode
+  // Alt+Z toggles Reader / Zen Mode; Ctrl+F / Cmd+F opens Stable's full-thread Find
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.altKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault();
         setZenMode((v) => !v);
+        return;
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        if (document.querySelector('[data-stable-region="modal"]')) return;
+        e.preventDefault();
+        setSearchBarOpen(true);
+        requestAnimationFrame(() => {
+          const el = searchInputRef.current;
+          if (el) {
+            el.focus();
+            el.select();
+          }
+        });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -2240,8 +2251,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   }, [displaySourceMessages, checkpointByMsgId, settings.compactChatMode, chunkGapPx]);
 
   const slidingOverscan = useMemo(
-    () => resolveSlidingOverscan(settings.chatWindowSize),
-    [settings.chatWindowSize]
+    () => resolveSlidingOverscan(DEFAULT_CHAT_WINDOW_SIZE),
+    []
   );
   const totalChunks = displayChunks.length;
   const slidingEnabled = slidingOverscan.enabled && totalChunks > SLIDING_ACTIVATE_CHUNK_COUNT;
@@ -3115,20 +3126,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                           <span>{oocMode ? 'Exit OOC Mode' : 'OOC Mode'}</span>
                         </button>
                       )}
-                      {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setHeaderSkewerOpen(false);
-                            onOpenCommandPalette();
-                          }}
-                          className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                        >
-                          <Command className="w-3.5 h-3.5 text-[var(--accent)]" />
-                          <span>Command Palette</span>
-                        </button>
-                      )}
                       {settings.showSidebarButton === false && (
                         <button
                           type="button"
@@ -3224,17 +3221,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       <span className="hidden md:inline">Chatbox</span>
                     </button>
                   )}
-                  {settings.showCommandPaletteButton !== false && onOpenCommandPalette && (
-                    <button
-                      type="button"
-                      onClick={onOpenCommandPalette}
-                      aria-label="Open command palette"
-                      title="Command Palette (Ctrl+K)"
-                      className="hidden sm:inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] min-w-[34px] min-h-[34px] p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
-                    >
-                      <Command className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                   {settings.showOocButton !== false && (
                     <button
                       type="button"
@@ -3311,12 +3297,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </div>
         )}
 
-        {/* In-Chat Search Bar */}
-        {!zenMode && settings.showFindButton !== false && searchBarOpen && (
+        {/* In-Chat Search Bar (Ctrl+F always opens even if header icon is hidden) */}
+        {searchBarOpen && (
           <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 sm:px-5 py-1.5">
             <div className="max-w-3xl mx-auto flex items-center gap-2">
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
               <input
+                ref={searchInputRef}
                 type="search"
                 autoFocus
                 value={searchQuery}
@@ -4152,25 +4139,21 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                       <span>Regenerate</span>
                     </button>
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={!settings.showExtrasScratchpad}
-                      onClick={() => {
-                        if (!settings.showExtrasScratchpad) return;
-                        setMenuOpen(false);
-                        setScratchpadOpen(true);
-                      }}
-                      title={
-                        settings.showExtrasScratchpad
-                          ? 'Open Scratchpad'
-                          : 'Enable Scratchpad inside Extras first'
-                      }
-                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-                    >
-                      <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
-                      <span>Scratchpad</span>
-                    </button>
+                    {settings.showExtrasScratchpad && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setScratchpadOpen(true);
+                        }}
+                        title="Open Scratchpad"
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                      >
+                        <PenTool className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>Scratchpad</span>
+                      </button>
+                    )}
 
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
 

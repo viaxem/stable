@@ -1,14 +1,130 @@
 /**
- * Zero-dependency audio utilities for Stable:
+ * Smart Audio Service for Stable:
  * - Browser-native Web Speech synthesis (per-character voice, pitch, rate)
- * - OpenAI-compatible TTS via `/api/audio/speech`
+ * - OpenAI-compatible & Chatterbox Remote TTS via SSRF-pinned `/api/audio/speech`
+ * - Dedicated lazy Neural TTS Worker (`ttsWorker.ts`) for opt-in Kokoro/Piper asset caching
+ * - Cascading smart voice pipeline (`kokoro` -> `piper` -> `chatterbox` -> `openai` -> `browser`)
+ *   with sentence-boundary chunking and immediate cancellation
+ * - Optional mic VAD silence auto-stop helper for dictation
  * - OpenAI-compatible STT dictation via `/api/audio/transcriptions`
  */
 
+import type { CharacterCard, TtsEngineId, UserSettings } from '../types/sable';
+import {
+  KOKORO_BASE_MODEL_URL,
+  KOKORO_VOICES,
+  PIPER_VOICES,
+  clampChatterboxExaggeration,
+  resolveVoiceCascade,
+  splitIntoSentences,
+} from '../core/voicePipeline';
+
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeAudioUrl: string | null = null;
+let activePipelineRunId = 0;
+let ttsWorkerInstance: Worker | null = null;
+const workerWaiters = new Map<string, (msg: Record<string, unknown>) => void>();
+
+function getTtsWorker(): Worker | null {
+  if (typeof Worker === 'undefined') return null;
+  if (!ttsWorkerInstance) {
+    try {
+      ttsWorkerInstance = new Worker(new URL('../workers/ttsWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      ttsWorkerInstance.onmessage = (ev: MessageEvent<Record<string, unknown>>) => {
+        const data = ev.data;
+        if (!data || typeof data.id !== 'string') return;
+        const waiter = workerWaiters.get(data.id);
+        if (waiter) waiter(data);
+      };
+      ttsWorkerInstance.onerror = () => {
+        for (const [id, fn] of workerWaiters.entries()) {
+          fn({ type: 'error', id, error: 'Neural TTS worker failed to start.' });
+        }
+        workerWaiters.clear();
+        ttsWorkerInstance = null;
+      };
+    } catch {
+      return null;
+    }
+  }
+  return ttsWorkerInstance;
+}
+
+export function downloadNeuralTtsAsset(options: {
+  url: string;
+  label: string;
+  onProgress?: (pct: number, received: number, total: number) => void;
+}): { promise: Promise<{ bytes: number; url: string }>; cancel: () => void } {
+  const id = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const worker = getTtsWorker();
+
+  if (!worker) {
+    // Fallback main-thread fetch into CacheStorage if Workers are unavailable
+    const controller = new AbortController();
+    const promise = (async () => {
+      const res = await fetch(options.url, { signal: controller.signal, mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${options.label}`);
+      const blob = await res.blob();
+      if (typeof caches !== 'undefined') {
+        const cache = await caches.open('stable-neural-tts-v1');
+        await cache.put(
+          options.url,
+          new Response(blob, {
+            headers: {
+              'Content-Type': blob.type || 'application/octet-stream',
+              'Content-Length': String(blob.size),
+            },
+          })
+        );
+      }
+      options.onProgress?.(100, blob.size, blob.size);
+      return { bytes: blob.size, url: options.url };
+    })();
+    return { promise, cancel: () => controller.abort() };
+  }
+
+  const promise = new Promise<{ bytes: number; url: string }>((resolve, reject) => {
+    workerWaiters.set(id, (msg) => {
+      if (msg.type === 'progress') {
+        options.onProgress?.(
+          Number(msg.pct || 0),
+          Number(msg.received || 0),
+          Number(msg.total || 0)
+        );
+      } else if (msg.type === 'download_done') {
+        workerWaiters.delete(id);
+        resolve({ bytes: Number(msg.bytes || 0), url: String(msg.url || options.url) });
+      } else if (msg.type === 'cancelled') {
+        workerWaiters.delete(id);
+        reject(new Error('Download cancelled.'));
+      } else if (msg.type === 'error') {
+        workerWaiters.delete(id);
+        reject(new Error(String(msg.error || 'Download failed.')));
+      }
+    });
+    worker.postMessage({ type: 'download', id, url: options.url, label: options.label });
+  });
+
+  return {
+    promise,
+    cancel: () => {
+      worker.postMessage({ type: 'cancel', id });
+      workerWaiters.delete(id);
+    },
+  };
+}
 
 export function stopAllSpeech(): void {
+  activePipelineRunId += 1;
+  if (ttsWorkerInstance) {
+    try {
+      ttsWorkerInstance.postMessage({ type: 'cancel' });
+    } catch {
+      // ignore
+    }
+  }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
@@ -75,6 +191,87 @@ export function speakWithBrowserTts(
   return true;
 }
 
+async function fetchProxySpeechBlob(options: {
+  baseUrl: string;
+  apiKey?: string;
+  model?: string;
+  voice?: string;
+  speed?: number;
+  text: string;
+  accessToken?: string;
+  dialect?: 'chatterbox';
+  exaggeration?: number;
+}): Promise<Blob> {
+  const clean = options.text.trim().slice(0, 4096);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (options.accessToken) headers['X-Stable-Token'] = options.accessToken;
+  const payload: Record<string, unknown> = {
+    baseUrl: options.baseUrl,
+    apiKey: options.apiKey || undefined,
+    model: options.model || 'tts-1',
+    voice: options.voice || 'alloy',
+    speed: options.speed ?? 1.0,
+    input: clean,
+    responseFormat: 'mp3',
+  };
+  if (options.dialect === 'chatterbox') {
+    payload.dialect = 'chatterbox';
+    payload.exaggeration = clampChatterboxExaggeration(options.exaggeration);
+  }
+  const res = await fetch('/api/audio/speech', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error || `Speech synthesis failed (${res.status}).`);
+  }
+  return res.blob();
+}
+
+async function playAudioBlob(blob: Blob, runId: number): Promise<void> {
+  if (runId !== activePipelineRunId) return;
+  const url = URL.createObjectURL(blob);
+  const audio = new Audio(url);
+  if (activeAudioUrl) {
+    try {
+      URL.revokeObjectURL(activeAudioUrl);
+    } catch {
+      // ignore
+    }
+  }
+  activeAudioUrl = url;
+  activeAudioEl = audio;
+
+  await new Promise<void>((resolve, reject) => {
+    audio.onended = () => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url);
+        activeAudioUrl = null;
+      }
+      if (activeAudioEl === audio) activeAudioEl = null;
+      resolve();
+    };
+    audio.onerror = () => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url);
+        activeAudioUrl = null;
+      }
+      if (activeAudioEl === audio) activeAudioEl = null;
+      reject(new Error('Could not play generated audio.'));
+    };
+    audio.play().catch((err) => {
+      if (activeAudioUrl === url) {
+        URL.revokeObjectURL(url);
+        activeAudioUrl = null;
+      }
+      if (activeAudioEl === audio) activeAudioEl = null;
+      reject(err);
+    });
+  });
+}
+
 export async function speakWithOpenAiTts(options: {
   baseUrl: string;
   apiKey?: string;
@@ -89,50 +286,282 @@ export async function speakWithOpenAiTts(options: {
   const clean = options.text.trim().slice(0, 4096);
   if (!clean) return;
   stopAllSpeech();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (options.accessToken) headers['X-Stable-Token'] = options.accessToken;
-  const res = await fetch('/api/audio/speech', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      baseUrl: options.baseUrl,
-      apiKey: options.apiKey || undefined,
-      model: options.model || 'tts-1',
-      voice: options.voice || 'alloy',
-      speed: options.speed ?? 1.0,
-      input: clean,
-      responseFormat: 'mp3',
-    }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    const msg = err?.error || `Speech synthesis failed (${res.status}).`;
-    options.onError?.(msg);
-    throw new Error(msg);
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const audio = new Audio(url);
-  activeAudioUrl = url;
-  activeAudioEl = audio;
-  audio.onended = () => {
-    stopAllSpeech();
-    options.onEnd?.();
-  };
-  audio.onerror = () => {
-    stopAllSpeech();
-    options.onError?.('Could not play generated audio.');
-  };
+  const runId = activePipelineRunId;
   try {
-    await audio.play();
+    const blob = await fetchProxySpeechBlob(options);
+    if (runId !== activePipelineRunId) return;
+    await playAudioBlob(blob, runId);
+    if (runId === activePipelineRunId) options.onEnd?.();
   } catch (err) {
-    if (activeAudioEl === audio) {
-      stopAllSpeech();
-    } else {
-      URL.revokeObjectURL(url);
-    }
+    const msg = err instanceof Error ? err.message : 'Speech synthesis failed.';
+    options.onError?.(msg);
     throw err;
   }
+}
+
+async function tryWorkerNeuralTts(
+  engine: 'kokoro' | 'piper',
+  text: string,
+  voiceId: string
+): Promise<{ ok: false; reason: string }> {
+  const worker = getTtsWorker();
+  if (!worker) return { ok: false, reason: 'Web Workers are unavailable in this browser.' };
+  const id = `syn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const voiceSpec =
+    engine === 'kokoro'
+      ? KOKORO_VOICES.find((v) => v.id === voiceId)
+      : PIPER_VOICES.find((v) => v.id === voiceId);
+
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      workerWaiters.delete(id);
+      resolve({ ok: false, reason: `${engine} worker timed out.` });
+    }, 3000);
+    workerWaiters.set(id, (msg) => {
+      window.clearTimeout(timer);
+      workerWaiters.delete(id);
+      resolve({ ok: false, reason: String(msg.reason || msg.error || `${engine} unavailable.`) });
+    });
+    worker.postMessage({
+      type: 'synthesize',
+      id,
+      engine,
+      text,
+      voiceId,
+      modelUrl: engine === 'kokoro' ? KOKORO_BASE_MODEL_URL : undefined,
+      voiceUrl: voiceSpec?.downloadUrl,
+    });
+  });
+}
+
+function speakSentenceBrowser(
+  sentence: string,
+  character?: CharacterCard,
+  runId?: number
+): Promise<void> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return Promise.reject(new Error('Browser speech synthesis is not supported.'));
+  }
+  return new Promise((resolve, reject) => {
+    if (runId !== undefined && runId !== activePipelineRunId) {
+      resolve();
+      return;
+    }
+    const utt = new SpeechSynthesisUtterance(sentence);
+    if (character?.ttsVoice) {
+      const match = listBrowserVoices().find((v) => v.voiceURI === character.ttsVoice);
+      if (match) utt.voice = match;
+    }
+    if (typeof character?.ttsPitch === 'number' && Number.isFinite(character.ttsPitch)) {
+      utt.pitch = Math.min(2, Math.max(0.5, character.ttsPitch));
+    }
+    if (typeof character?.ttsRate === 'number' && Number.isFinite(character.ttsRate)) {
+      utt.rate = Math.min(2, Math.max(0.5, character.ttsRate));
+    }
+    utt.onend = () => resolve();
+    utt.onerror = () => reject(new Error('Browser speech synthesis error.'));
+    window.speechSynthesis.speak(utt);
+  });
+}
+
+export interface SmartVoicePipelineOptions {
+  text: string;
+  settings: UserSettings;
+  character?: CharacterCard;
+  openAiBaseUrl?: string;
+  openAiApiKey?: string;
+  accessToken?: string;
+  onEngineUsed?: (engine: TtsEngineId, note?: string) => void;
+  onEnd?: () => void;
+  onError?: (err: string) => void;
+}
+
+/**
+ * Runs the cascading Smart Voice Pipeline across:
+ * Kokoro worker -> Piper fallback -> Chatterbox Remote -> OpenAI-Compat -> Browser Speech.
+ * Uses sentence-boundary chunking and lookahead pre-synthesis for remote engines.
+ */
+export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions): Promise<void> {
+  const sentences = options.settings.ttsSentenceChunking !== false
+    ? splitIntoSentences(options.text)
+    : [options.text.trim()].filter(Boolean);
+  if (sentences.length === 0) return;
+
+  stopAllSpeech();
+  const runId = activePipelineRunId;
+  const cascade = resolveVoiceCascade(options.settings);
+
+  const chatterboxUrl = (options.settings.chatterboxUrl ?? '').trim();
+  const chatterboxVoice = options.character?.chatterboxVoice || options.settings.chatterboxVoice || 'default';
+  const openAiUrl = (options.openAiBaseUrl ?? '').trim();
+  let lastError = 'No voice engine succeeded.';
+
+  for (const engine of cascade) {
+    if (runId !== activePipelineRunId) return;
+    try {
+      if (engine === 'kokoro' || engine === 'piper') {
+        const voiceId =
+          engine === 'kokoro'
+            ? (options.character?.kokoroVoice || options.settings.kokoroVoice || 'af_heart')
+            : (options.character?.piperVoice || options.settings.piperVoice || 'en_US-lessac-medium');
+        const res = await tryWorkerNeuralTts(engine, sentences[0], voiceId);
+        lastError = res.reason;
+        continue;
+      }
+
+      if (engine === 'chatterbox') {
+        if (!chatterboxUrl) {
+          lastError = 'Chatterbox Remote URL is not configured.';
+          continue;
+        }
+        options.onEngineUsed?.('chatterbox');
+        let nextBlobPromise: Promise<Blob> | null = fetchProxySpeechBlob({
+          baseUrl: chatterboxUrl,
+          apiKey: options.openAiApiKey,
+          model: 'chatterbox',
+          voice: chatterboxVoice,
+          speed: options.character?.ttsRate ?? 1.0,
+          text: sentences[0],
+          accessToken: options.accessToken,
+          dialect: 'chatterbox',
+          exaggeration: options.settings.chatterboxExaggeration ?? 0.5,
+        });
+        for (let i = 0; i < sentences.length; i++) {
+          if (runId !== activePipelineRunId) return;
+          const currentBlob = await nextBlobPromise!;
+          nextBlobPromise =
+            i + 1 < sentences.length
+              ? fetchProxySpeechBlob({
+                  baseUrl: chatterboxUrl,
+                  apiKey: options.openAiApiKey,
+                  model: 'chatterbox',
+                  voice: chatterboxVoice,
+                  speed: options.character?.ttsRate ?? 1.0,
+                  text: sentences[i + 1],
+                  accessToken: options.accessToken,
+                  dialect: 'chatterbox',
+                  exaggeration: options.settings.chatterboxExaggeration ?? 0.5,
+                })
+              : null;
+          await playAudioBlob(currentBlob, runId);
+        }
+        if (runId === activePipelineRunId) options.onEnd?.();
+        return;
+      }
+
+      if (engine === 'openai') {
+        if (!openAiUrl) {
+          lastError = 'OpenAI-compatible audio endpoint is not configured.';
+          continue;
+        }
+        options.onEngineUsed?.('openai');
+        let nextBlobPromise: Promise<Blob> | null = fetchProxySpeechBlob({
+          baseUrl: openAiUrl,
+          apiKey: options.openAiApiKey,
+          model: options.settings.ttsModel || 'tts-1',
+          voice: options.settings.ttsVoice || 'alloy',
+          speed: options.character?.ttsRate ?? 1.0,
+          text: sentences[0],
+          accessToken: options.accessToken,
+        });
+        for (let i = 0; i < sentences.length; i++) {
+          if (runId !== activePipelineRunId) return;
+          const currentBlob = await nextBlobPromise!;
+          nextBlobPromise =
+            i + 1 < sentences.length
+              ? fetchProxySpeechBlob({
+                  baseUrl: openAiUrl,
+                  apiKey: options.openAiApiKey,
+                  model: options.settings.ttsModel || 'tts-1',
+                  voice: options.settings.ttsVoice || 'alloy',
+                  speed: options.character?.ttsRate ?? 1.0,
+                  text: sentences[i + 1],
+                  accessToken: options.accessToken,
+                })
+              : null;
+          await playAudioBlob(currentBlob, runId);
+        }
+        if (runId === activePipelineRunId) options.onEnd?.();
+        return;
+      }
+
+      if (engine === 'browser') {
+        options.onEngineUsed?.('browser', cascade[0] !== 'browser' ? lastError : undefined);
+        for (let i = 0; i < sentences.length; i++) {
+          if (runId !== activePipelineRunId) return;
+          await speakSentenceBrowser(sentences[i], options.character, runId);
+        }
+        if (runId === activePipelineRunId) options.onEnd?.();
+        return;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : `${engine} failed.`;
+    }
+  }
+
+  if (runId === activePipelineRunId) {
+    options.onError?.(lastError);
+    throw new Error(lastError);
+  }
+}
+
+/**
+ * Lightweight Web Audio API silence detector for optional mic dictation auto-stop.
+ * Returns a cleanup function.
+ */
+export function createMicSilenceDetector(
+  stream: MediaStream,
+  options: { onSilence: () => void; silenceMs?: number; threshold?: number }
+): () => void {
+  if (typeof AudioContext === 'undefined') return () => {};
+  const silenceMs = options.silenceMs ?? 1800;
+  const threshold = options.threshold ?? 0.018;
+  let ctx: AudioContext | null = null;
+  let rafId = 0;
+  let stopped = false;
+  let sawSpeech = false;
+  let lastLoudAt = Date.now();
+
+  try {
+    ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+
+    const tick = () => {
+      if (stopped) return;
+      analyser.getByteTimeDomainData(buf);
+      let sumSq = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const norm = (buf[i] - 128) / 128;
+        sumSq += norm * norm;
+      }
+      const rms = Math.sqrt(sumSq / buf.length);
+      if (rms >= threshold) {
+        sawSpeech = true;
+        lastLoudAt = Date.now();
+      } else if (sawSpeech && Date.now() - lastLoudAt >= silenceMs) {
+        stopped = true;
+        options.onSilence();
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+  } catch {
+    return () => {};
+  }
+
+  return () => {
+    stopped = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (ctx) {
+      ctx.close().catch(() => {});
+      ctx = null;
+    }
+  };
 }
 
 export async function blobToBase64(blob: Blob): Promise<string> {

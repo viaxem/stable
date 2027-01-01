@@ -1249,6 +1249,127 @@ export const CharacterEditorModal: React.FC<CharacterEditorModalProps> = ({
                     </div>
                   )}
 
+                  {/* Per-character neural voice overrides */}
+                  {settings?.enableVoiceAndAudio && (
+                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[var(--border-subtle)]/70">
+                      <div>
+                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          Kokoro Voice
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.kokoroVoice ?? ''}
+                          placeholder="e.g. af_heart, bm_george"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              kokoroVoice: e.target.value.trim() || undefined,
+                            }))
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          Piper Voice
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.piperVoice ?? ''}
+                          placeholder="e.g. en_US-amy-medium"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              piperVoice: e.target.value.trim() || undefined,
+                            }))
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          Chatterbox Voice
+                        </label>
+                        <input
+                          type="text"
+                          value={draft.chatterboxVoice ?? ''}
+                          placeholder="default"
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              chatterboxVoice: e.target.value.trim() || undefined,
+                            }))
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Expressions & Stage (VN beta) */}
+                  <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                          <span>Expressions &amp; Stage</span>
+                          <span className="font-mono-tabular text-[10px] font-normal text-[var(--accent)]/85">(beta)</span>
+                        </h4>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Optional mood sprite URLs (`https://`, `idb-asset://`, or blank to reuse avatar) and default VN stage backdrop.
+                        </p>
+                      </div>
+                      <select
+                        value={draft.stageBackdrop ?? ''}
+                        onChange={(e) =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            stageBackdrop: e.target.value || undefined,
+                          }))
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="">Default backdrop</option>
+                        <option value="dusk">Dusk</option>
+                        <option value="parlor">Parlor</option>
+                        <option value="forest">Forest</option>
+                        <option value="rain">Rainy Glass</option>
+                        <option value="hearth">Hearth</option>
+                        <option value="starlight">Starlight</option>
+                        <option value="midnight">Midnight</option>
+                        <option value="minimal">Minimal</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(['neutral', 'happy', 'sad', 'angry', 'surprised', 'embarrassed', 'thinking', 'flirty'] as const).map(
+                        (mood) => (
+                          <label key={mood} className="flex items-center gap-2 text-xs">
+                            <span className="w-24 shrink-0 capitalize text-[11px] text-[var(--text-secondary)]">
+                              {mood}
+                            </span>
+                            <input
+                              type="text"
+                              value={draft.expressions?.[mood] ?? ''}
+                              placeholder="Sprite URL or idb-asset://..."
+                              onChange={(e) => {
+                                const val = e.target.value.trim();
+                                setDraft((prev) => {
+                                  const nextExpr = { ...(prev.expressions ?? {}) };
+                                  if (val) nextExpr[mood] = val;
+                                  else delete nextExpr[mood];
+                                  return {
+                                    ...prev,
+                                    expressions: Object.keys(nextExpr).length > 0 ? nextExpr : undefined,
+                                  };
+                                });
+                              }}
+                              className="min-w-0 flex-1 min-h-[32px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2 text-[11px] font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                            />
+                          </label>
+                        )
+                      )}
+                    </div>
+                  </div>
+
                     <div className="mt-4 pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div>

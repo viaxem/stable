@@ -50,7 +50,8 @@ export function registerAudioRoutes(app: express.Express): void {
       return;
     }
     try {
-      const { baseUrl, apiKey, model, input, voice, responseFormat, speed } = req.body ?? {};
+      const { baseUrl, apiKey, model, input, voice, responseFormat, speed, dialect, exaggeration } =
+        req.body ?? {};
       const cleanInput = typeof input === 'string' ? input.trim().slice(0, 4096) : '';
       if (!cleanInput) {
         res.status(400).json({ error: 'Speech input text is required.' });
@@ -71,13 +72,21 @@ export function registerAudioRoutes(app: express.Express): void {
         typeof speed === 'number' && Number.isFinite(speed)
           ? Math.min(4.0, Math.max(0.25, speed))
           : 1.0;
-      const payload = JSON.stringify({
+      const bodyObj: Record<string, unknown> = {
         model: typeof model === 'string' && model.trim() ? model.trim().slice(0, 128) : 'tts-1',
         input: cleanInput,
         voice: typeof voice === 'string' && voice.trim() ? voice.trim().slice(0, 64) : 'alloy',
         response_format: cleanFormat,
         speed: numSpeed,
-      });
+      };
+      if (dialect === 'chatterbox') {
+        const ex =
+          typeof exaggeration === 'number' && Number.isFinite(exaggeration)
+            ? Math.min(2.0, Math.max(0.25, Number(exaggeration.toFixed(2))))
+            : 0.5;
+        bodyObj.exaggeration = ex;
+      }
+      const payload = JSON.stringify(bodyObj);
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'audio/*, application/json',

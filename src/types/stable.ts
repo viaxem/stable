@@ -180,6 +180,16 @@ export interface CharacterCard {
   ttsRate?: number;
   /** Automatically speak new assistant replies for this character */
   autoSpeak?: boolean;
+  /** v0.1.2-alpha: Visual Novel expression sprites mapped by mood key (e.g. happy, sad, angry) */
+  expressions?: Record<string, string>;
+  /** v0.1.2-alpha: Optional default scene backdrop image for this character */
+  stageBackdrop?: string;
+  /** v0.1.2-alpha: Per-character Kokoro neural worker voice ID */
+  kokoroVoice?: string;
+  /** v0.1.2-alpha: Per-character Piper neural worker voice ID */
+  piperVoice?: string;
+  /** v0.1.2-alpha: Per-character Chatterbox remote voice ID / prompt label */
+  chatterboxVoice?: string;
   /** Optional pinned Tack Room modules and theme/layout overrides for this character */
   tackRoomPin?: import('../core/tackRoomVars').CharacterTackRoomPin;
   character_book: CharacterBook;
@@ -679,7 +689,14 @@ export interface QuickReplyItem {
   label: string;
   command: string;
   autoSend: boolean;
+  /** v0.1.2-alpha: Whether to surface this script in the chat Quick Replies strip */
+  showInBar?: boolean;
+  /** v0.1.2-alpha: Optional short description shown in Script Library */
+  description?: string;
 }
+
+export type TokenizerFamilyPreference = 'auto' | 'o200k' | 'cl100k' | 'llama3' | 'claude' | 'gemma';
+export type TtsEngineId = 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser';
 
 export type RegexPlacement = 'user_input' | 'ai_output' | 'prompt' | 'display';
 
@@ -853,14 +870,48 @@ export interface UserSettings {
   showChatLorebookPanel?: boolean;
   /** Show side-by-side Compare Swipes button on messages with multiple swipes */
   showCompareSwipesButton?: boolean;
-  /** TTS provider: 'browser' (Web Speech) or 'openai' (/api/audio/speech) */
-  ttsProvider?: 'browser' | 'openai';
+  /** TTS provider: 'kokoro', 'piper', 'chatterbox', 'openai', or 'browser' (Web Speech) */
+  ttsProvider?: TtsEngineId;
+  /** v0.1.2-alpha: Ordered engine cascade for Smart Voice Pipeline */
+  ttsCascade?: TtsEngineId[];
+  /** v0.1.2-alpha: Default Kokoro neural worker voice ID */
+  kokoroVoice?: string;
+  /** v0.1.2-alpha: Default Piper neural worker voice ID */
+  piperVoice?: string;
+  /** v0.1.2-alpha: Optional self-hosted Chatterbox remote TTS endpoint */
+  chatterboxUrl?: string;
+  /** v0.1.2-alpha: Default Chatterbox voice ID or reference label */
+  chatterboxVoice?: string;
+  /** v0.1.2-alpha: Chatterbox emotion exaggeration factor (0.25..2.0) */
+  chatterboxExaggeration?: number;
+  /** v0.1.2-alpha: Pre-synthesize replies sentence-by-sentence for zero-gap playback */
+  ttsSentenceChunking?: boolean;
+  /** v0.1.2-alpha: Automatically cascade to the next engine when primary fails or is uncached */
+  ttsAutoFallback?: boolean;
+  /** v0.1.2-alpha: Auto-stop mic dictation on sustained silence */
+  micVadAutoStop?: boolean;
   /** Default OpenAI-compatible TTS model (e.g. gpt-4o-mini-tts, tts-1) */
   ttsModel?: string;
   /** Default OpenAI-compatible TTS voice */
   ttsVoice?: string;
   /** Default OpenAI-compatible STT model (e.g. whisper-1, gpt-4o-mini-transcribe) */
   sttModel?: string;
+  /** v0.1.2-alpha: Preferred BPE tokenizer family ('auto' detects from active model ID) */
+  tokenizerFamily?: TokenizerFamilyPreference;
+  /** v0.1.2-alpha: Docked collapsible Visual Novel Expressions stage inside chats */
+  vnStageEnabled?: boolean;
+  /** v0.1.2-alpha: Whether the VN stage starts expanded */
+  vnStageExpanded?: boolean;
+  /** v0.1.2-alpha: Automatically detect mood cues from assistant replies */
+  vnStageAutoMood?: boolean;
+  /** v0.1.2-alpha: Global fallback backdrop preset ID or safe image ref */
+  vnStageBackdrop?: string;
+  /** v0.1.2-alpha: Backdrop scrim opacity percentage (0..80) */
+  vnStageDim?: number;
+  /** v0.1.2-alpha: Standing sprite scale percentage (60..140) */
+  vnStageSpriteScale?: number;
+  /** v0.1.2-alpha: Workspace-scoped global STscript variables */
+  globalScriptVars?: Record<string, string>;
   /** Opt-in Rust companion vault sync URL (same-origin relative or LAN/VPN URL) */
   vaultSyncUrl?: string;
   /** Optional last successful delta sync timestamp (ms since epoch) */
@@ -869,7 +920,7 @@ export interface UserSettings {
   syncDeviceId?: string;
   /** Cross-device deletion tombstones (record ID -> deletion timestamp ms) */
   syncTombstones?: SyncTombstones;
-  /** Deprecated v0.1.0 setting kept for storage backwards compatibility */
+  /** Toggle compact horizontal Quick Replies strip above the chat composer */
   showQuickRepliesBar?: boolean;
   quickReplies?: QuickReplyItem[];
   regexRules?: RegexRule[];

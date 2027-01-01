@@ -31,6 +31,15 @@ import {
 import { BetaLabel } from './BetaLabel';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
+import {
+  KOKORO_BASE_MODEL_URL,
+  KOKORO_VOICES,
+  PIPER_VOICES,
+  clearNeuralVoiceCache,
+  getNeuralVoiceCacheSummary,
+  type NeuralCacheSummary,
+} from '../core/voicePipeline';
+import { downloadNeuralTtsAsset } from '../services/audioService';
 const RustBlueprintPanel = lazy(() =>
   import('./RustBlueprintPanel').then((m) => ({ default: m.RustBlueprintPanel }))
 );
@@ -63,7 +72,7 @@ const TackRoomModal = lazy(() =>
 );
 import { getShellDefinition, normalizeShellId } from '../core/shells';
 
-export const APP_VERSION = 'v0.1.1';
+export const APP_VERSION = 'v0.1.2-alpha';
 
 interface SettingsViewProps {
   store: SableStoreState;
@@ -175,9 +184,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ? settings.customCss
     : DEFAULT_CUSTOM_CSS;
 
+  const [voiceCache, setVoiceCache] = useState<NeuralCacheSummary | null>(null);
+  const [voiceDlLabel, setVoiceDlLabel] = useState<string | null>(null);
+  const [voiceDlPct, setVoiceDlPct] = useState(0);
+
+  useEffect(() => {
+    if (!draft.enableVoiceAndAudio) return;
+    void getNeuralVoiceCacheSummary().then(setVoiceCache);
+  }, [draft.enableVoiceAndAudio]);
+
   const isDirty =
     Boolean(draft.enableVoiceAndAudio) !== Boolean(settings.enableVoiceAndAudio) ||
     (draft.ttsProvider ?? 'browser') !== (settings.ttsProvider ?? 'browser') ||
+    (draft.kokoroVoice ?? 'af_heart') !== (settings.kokoroVoice ?? 'af_heart') ||
+    (draft.piperVoice ?? 'en_US-lessac-medium') !== (settings.piperVoice ?? 'en_US-lessac-medium') ||
+    (draft.chatterboxUrl ?? '') !== (settings.chatterboxUrl ?? '') ||
+    (draft.chatterboxVoice ?? 'default') !== (settings.chatterboxVoice ?? 'default') ||
+    (draft.chatterboxExaggeration ?? 0.5) !== (settings.chatterboxExaggeration ?? 0.5) ||
+    Boolean(draft.ttsSentenceChunking !== false) !== Boolean(settings.ttsSentenceChunking !== false) ||
+    Boolean(draft.ttsAutoFallback !== false) !== Boolean(settings.ttsAutoFallback !== false) ||
+    Boolean(draft.micVadAutoStop) !== Boolean(settings.micVadAutoStop) ||
     (draft.ttsModel ?? 'tts-1') !== (settings.ttsModel ?? 'tts-1') ||
     (draft.ttsVoice ?? 'alloy') !== (settings.ttsVoice ?? 'alloy') ||
     (draft.sttModel ?? 'whisper-1') !== (settings.sttModel ?? 'whisper-1') ||
@@ -588,12 +614,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {Boolean(draft.enableVoiceAndAudio) && (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                  <span className="text-[11px] text-[var(--text-secondary)]">Audio Provider</span>
-                  <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5 shrink-0">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Primary TTS Engine</span>
+                  <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-0.5 shrink-0 gap-0.5">
                     {(
                       [
-                        { id: 'browser', label: 'Web Speech' },
+                        { id: 'kokoro', label: 'Kokoro' },
+                        { id: 'piper', label: 'Piper' },
+                        { id: 'chatterbox', label: 'Chatterbox' },
                         { id: 'openai', label: 'OpenAI Audio' },
+                        { id: 'browser', label: 'Web Speech' },
                       ] as const
                     ).map((opt) => {
                       const active = (draft.ttsProvider ?? 'browser') === opt.id;
@@ -605,7 +634,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             setSavePromptMsg(null);
                             setDraft((prev) => ({ ...prev, ttsProvider: opt.id }));
                           }}
-                          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                             active
                               ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                               : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -615,6 +644,176 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Neural Voice Pack Cache (Opt-in Kokoro / Piper) */}
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                      <span>Local Neural Voices (Opt-in CDN Cache)</span>
+                      <BetaLabel title="Assets are never auto-downloaded until you click Download." />
+                    </div>
+                    <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
+                      {voiceCache
+                        ? `${(voiceCache.totalBytes / (1024 * 1024)).toFixed(1)} MB cached · ${voiceCache.cachedVoices.length} voice(s)`
+                        : 'Checking cache...'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1">
+                        Kokoro Voice (Primary Worker)
+                      </label>
+                      <select
+                        value={draft.kokoroVoice ?? 'af_heart'}
+                        onChange={(e) => {
+                          setSavePromptMsg(null);
+                          setDraft((prev) => ({ ...prev, kokoroVoice: e.target.value }));
+                        }}
+                        className="w-full min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
+                      >
+                        {KOKORO_VOICES.map((v) => (
+                          <option key={v.id} value={v.id}>{v.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1">
+                        Piper Voice (Fallback Worker)
+                      </label>
+                      <select
+                        value={draft.piperVoice ?? 'en_US-lessac-medium'}
+                        onChange={(e) => {
+                          setSavePromptMsg(null);
+                          setDraft((prev) => ({ ...prev, piperVoice: e.target.value }));
+                        }}
+                        className="w-full min-h-[34px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)]"
+                      >
+                        {PIPER_VOICES.map((v) => (
+                          <option key={v.id} value={v.id}>{v.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(voiceDlLabel)}
+                      onClick={async () => {
+                        const voiceSpec = KOKORO_VOICES.find((v) => v.id === (draft.kokoroVoice ?? 'af_heart')) ?? KOKORO_VOICES[0];
+                        try {
+                          setVoiceDlLabel('Kokoro voice');
+                          setVoiceDlPct(0);
+                          await downloadNeuralTtsAsset({
+                            url: voiceSpec.downloadUrl,
+                            label: voiceSpec.label,
+                            onProgress: (pct) => setVoiceDlPct(pct),
+                          }).promise;
+                          setVoiceDlLabel('Kokoro model');
+                          setVoiceDlPct(0);
+                          await downloadNeuralTtsAsset({
+                            url: KOKORO_BASE_MODEL_URL,
+                            label: 'Kokoro-82M Quantized',
+                            onProgress: (pct) => setVoiceDlPct(pct),
+                          }).promise;
+                          setVoiceCache(await getNeuralVoiceCacheSummary());
+                          onNotify('Cached Kokoro voice pack locally.');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Download failed.');
+                        } finally {
+                          setVoiceDlLabel(null);
+                          setVoiceDlPct(0);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 font-mono-tabular"
+                    >
+                      <Download className="w-3 h-3 text-[var(--accent)]" />
+                      {voiceDlLabel ? `${voiceDlLabel} ${voiceDlPct}%` : 'Download Kokoro Pack'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(voiceDlLabel)}
+                      onClick={async () => {
+                        const voiceSpec = PIPER_VOICES.find((v) => v.id === (draft.piperVoice ?? 'en_US-lessac-medium')) ?? PIPER_VOICES[0];
+                        try {
+                          setVoiceDlLabel('Piper voice');
+                          setVoiceDlPct(0);
+                          await downloadNeuralTtsAsset({
+                            url: voiceSpec.downloadUrl,
+                            label: voiceSpec.label,
+                            onProgress: (pct) => setVoiceDlPct(pct),
+                          }).promise;
+                          setVoiceCache(await getNeuralVoiceCacheSummary());
+                          onNotify('Cached Piper fallback voice locally.');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Download failed.');
+                        } finally {
+                          setVoiceDlLabel(null);
+                          setVoiceDlPct(0);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                    >
+                      <Download className="w-3 h-3" />
+                      Download Piper
+                    </button>
+                    {voiceCache && voiceCache.cachedUrls.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await clearNeuralVoiceCache();
+                          setVoiceCache(await getNeuralVoiceCacheSummary());
+                          onNotify('Cleared cached neural TTS voices.');
+                        }}
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] text-red-400 hover:bg-red-500/10"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        Clear cache
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Chatterbox Remote Settings */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                      Chatterbox Remote URL (via proxy)
+                    </label>
+                    <input
+                      type="url"
+                      value={draft.chatterboxUrl ?? ''}
+                      onChange={(e) => {
+                        setSavePromptMsg(null);
+                        setDraft((prev) => ({ ...prev, chatterboxUrl: e.target.value }));
+                      }}
+                      placeholder="https://your-chatterbox-server/v1"
+                      className="w-full min-h-[36px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <label className="font-medium text-[var(--text-secondary)]">Exaggeration</label>
+                      <span className="font-mono-tabular text-[var(--text-muted)]">
+                        {(draft.chatterboxExaggeration ?? 0.5).toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.25}
+                      max={2}
+                      step={0.05}
+                      value={draft.chatterboxExaggeration ?? 0.5}
+                      onChange={(e) => {
+                        setSavePromptMsg(null);
+                        setDraft((prev) => ({
+                          ...prev,
+                          chatterboxExaggeration: Number(e.target.value),
+                        }));
+                      }}
+                      className="w-full accent-[var(--accent)] mt-2"
+                    />
                   </div>
                 </div>
 
@@ -664,6 +863,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="w-full min-h-[36px] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-2.5 text-xs font-mono text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                     />
                   </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-[var(--text-secondary)]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.ttsSentenceChunking !== false}
+                      onChange={(e) => {
+                        setSavePromptMsg(null);
+                        setDraft((prev) => ({ ...prev, ttsSentenceChunking: e.target.checked }));
+                      }}
+                      className="accent-[var(--accent)]"
+                    />
+                    Sentence chunking + lookahead
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draft.ttsAutoFallback !== false}
+                      onChange={(e) => {
+                        setSavePromptMsg(null);
+                        setDraft((prev) => ({ ...prev, ttsAutoFallback: e.target.checked }));
+                      }}
+                      className="accent-[var(--accent)]"
+                    />
+                    Auto-fallback cascade
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draft.micVadAutoStop)}
+                      onChange={(e) => {
+                        setSavePromptMsg(null);
+                        setDraft((prev) => ({ ...prev, micVadAutoStop: e.target.checked }));
+                      }}
+                      className="accent-[var(--accent)]"
+                    />
+                    Mic silence auto-stop (VAD)
+                  </label>
                 </div>
               </>
             )}

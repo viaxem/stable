@@ -174,13 +174,21 @@ pub(crate) async fn proxy_audio_speech(
         .map(|s| s.chars().take(64).collect())
         .unwrap_or_else(|| "alloy".to_string());
 
-    let payload = json!({
+    let mut payload = json!({
         "model": model,
         "input": clean_input,
         "voice": voice,
         "response_format": clean_format,
         "speed": num_speed,
     });
+    if req.dialect.as_deref() == Some("chatterbox") {
+        let ex = req
+            .exaggeration
+            .filter(|n| n.is_finite())
+            .map(|n| (n.clamp(0.25, 2.0) * 100.0).round() / 100.0)
+            .unwrap_or(0.5);
+        payload["exaggeration"] = json!(ex);
+    }
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(

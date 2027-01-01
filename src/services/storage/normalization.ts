@@ -419,9 +419,39 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
   try {
     const parsed = stripPrototypeKeys(parsedInput) as Partial<SableStoreState>;
     const characters = Array.isArray(parsed.characters)
-      ? parsed.characters.filter(
-          (c): c is CharacterCard => Boolean(c && typeof c === 'object' && typeof c.id === 'string')
-        )
+      ? parsed.characters
+          .filter(
+            (c): c is CharacterCard => Boolean(c && typeof c === 'object' && typeof c.id === 'string')
+          )
+          .map((c) => {
+            let next = c;
+            if (c.expressions !== undefined) {
+              const cleanExpr =
+                c.expressions && typeof c.expressions === 'object' && !Array.isArray(c.expressions)
+                  ? cloneSafeStringRecord(c.expressions as Record<string, unknown>)
+                  : undefined;
+              next = cleanExpr && Object.keys(cleanExpr).length > 0
+                ? { ...next, expressions: cleanExpr }
+                : { ...next, expressions: undefined };
+            }
+            if (typeof c.stageBackdrop === 'string') {
+              const trimmed = c.stageBackdrop.trim().slice(0, 512);
+              next = trimmed ? { ...next, stageBackdrop: trimmed } : { ...next, stageBackdrop: undefined };
+            }
+            if (typeof c.kokoroVoice === 'string') {
+              const trimmed = c.kokoroVoice.trim().slice(0, 64);
+              next = trimmed ? { ...next, kokoroVoice: trimmed } : { ...next, kokoroVoice: undefined };
+            }
+            if (typeof c.piperVoice === 'string') {
+              const trimmed = c.piperVoice.trim().slice(0, 80);
+              next = trimmed ? { ...next, piperVoice: trimmed } : { ...next, piperVoice: undefined };
+            }
+            if (typeof c.chatterboxVoice === 'string') {
+              const trimmed = c.chatterboxVoice.trim().slice(0, 64);
+              next = trimmed ? { ...next, chatterboxVoice: trimmed } : { ...next, chatterboxVoice: undefined };
+            }
+            return next;
+          })
       : fallback.characters;
     const personas = Array.isArray(parsed.personas)
       ? parsed.personas.filter(
@@ -856,7 +886,56 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         showCardGalleryButton: rawSettings.showCardGalleryButton !== false,
         showChatLorebookPanel: rawSettings.showChatLorebookPanel !== false,
         showCompareSwipesButton: rawSettings.showCompareSwipesButton !== false,
-        ttsProvider: rawSettings.ttsProvider === 'openai' ? 'openai' : 'browser',
+        ttsProvider: (['kokoro', 'piper', 'chatterbox', 'openai', 'browser'] as const).includes(
+          rawSettings.ttsProvider as 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser'
+        )
+          ? (rawSettings.ttsProvider as 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser')
+          : 'browser',
+        ttsCascade: (() => {
+          const valid = new Set(['kokoro', 'piper', 'chatterbox', 'openai', 'browser']);
+          const fallbackCascade: Array<'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser'> = [
+            'kokoro',
+            'piper',
+            'chatterbox',
+            'openai',
+            'browser',
+          ];
+          if (!Array.isArray(rawSettings.ttsCascade)) return fallbackCascade;
+          const out: Array<'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser'> = [];
+          for (const item of rawSettings.ttsCascade) {
+            if (typeof item === 'string' && valid.has(item) && !out.includes(item as 'kokoro')) {
+              out.push(item as 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser');
+            }
+          }
+          for (const def of fallbackCascade) {
+            if (!out.includes(def)) out.push(def);
+          }
+          return out;
+        })(),
+        kokoroVoice:
+          typeof rawSettings.kokoroVoice === 'string' && rawSettings.kokoroVoice.trim()
+            ? rawSettings.kokoroVoice.trim().slice(0, 64)
+            : 'af_heart',
+        piperVoice:
+          typeof rawSettings.piperVoice === 'string' && rawSettings.piperVoice.trim()
+            ? rawSettings.piperVoice.trim().slice(0, 80)
+            : 'en_US-lessac-medium',
+        chatterboxUrl:
+          typeof rawSettings.chatterboxUrl === 'string'
+            ? rawSettings.chatterboxUrl.trim().slice(0, 512)
+            : '',
+        chatterboxVoice:
+          typeof rawSettings.chatterboxVoice === 'string' && rawSettings.chatterboxVoice.trim()
+            ? rawSettings.chatterboxVoice.trim().slice(0, 64)
+            : 'default',
+        chatterboxExaggeration:
+          typeof rawSettings.chatterboxExaggeration === 'number' &&
+          Number.isFinite(rawSettings.chatterboxExaggeration)
+            ? Math.max(0.25, Math.min(2, Number(rawSettings.chatterboxExaggeration.toFixed(2))))
+            : 0.5,
+        ttsSentenceChunking: rawSettings.ttsSentenceChunking !== false,
+        ttsAutoFallback: rawSettings.ttsAutoFallback !== false,
+        micVadAutoStop: rawSettings.micVadAutoStop === true,
         ttsModel:
           typeof rawSettings.ttsModel === 'string' && rawSettings.ttsModel.trim()
             ? rawSettings.ttsModel.trim().slice(0, 128)
@@ -869,6 +948,44 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
           typeof rawSettings.sttModel === 'string' && rawSettings.sttModel.trim()
             ? rawSettings.sttModel.trim().slice(0, 128)
             : 'whisper-1',
+        tokenizerFamily: (['auto', 'o200k', 'cl100k', 'llama3', 'claude', 'gemma'] as const).includes(
+          rawSettings.tokenizerFamily as 'auto' | 'o200k' | 'cl100k' | 'llama3' | 'claude' | 'gemma'
+        )
+          ? (rawSettings.tokenizerFamily as 'auto' | 'o200k' | 'cl100k' | 'llama3' | 'claude' | 'gemma')
+          : 'auto',
+        vnStageEnabled: rawSettings.vnStageEnabled === true,
+        vnStageExpanded: rawSettings.vnStageExpanded !== false,
+        vnStageAutoMood: rawSettings.vnStageAutoMood !== false,
+        vnStageBackdrop:
+          typeof rawSettings.vnStageBackdrop === 'string' && rawSettings.vnStageBackdrop.trim()
+            ? rawSettings.vnStageBackdrop.trim().slice(0, 256)
+            : 'dusk',
+        vnStageDim:
+          typeof rawSettings.vnStageDim === 'number' && Number.isFinite(rawSettings.vnStageDim)
+            ? Math.max(0, Math.min(80, Math.round(rawSettings.vnStageDim)))
+            : 35,
+        vnStageSpriteScale:
+          typeof rawSettings.vnStageSpriteScale === 'number' &&
+          Number.isFinite(rawSettings.vnStageSpriteScale)
+            ? Math.max(60, Math.min(140, Math.round(rawSettings.vnStageSpriteScale)))
+            : 100,
+        globalScriptVars: (() => {
+          const out: Record<string, string> = {};
+          if (!rawSettings.globalScriptVars || typeof rawSettings.globalScriptVars !== 'object') {
+            return out;
+          }
+          const src = stripPrototypeKeys(rawSettings.globalScriptVars as Record<string, unknown>);
+          let count = 0;
+          for (const [k, v] of Object.entries(src)) {
+            if (count >= 256) break;
+            if (!k || k.length > 64) continue;
+            if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+              out[k] = String(v).slice(0, 4096);
+              count += 1;
+            }
+          }
+          return out;
+        })(),
         vaultSyncUrl:
           typeof rawSettings.vaultSyncUrl === 'string' && rawSettings.vaultSyncUrl.trim()
             ? rawSettings.vaultSyncUrl.trim().slice(0, 512)
@@ -884,15 +1001,26 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         syncTombstones: normalizeSyncTombstones(rawSettings.syncTombstones),
         showQuickRepliesBar: Boolean(rawSettings.showQuickRepliesBar),
         quickReplies: Array.isArray(rawSettings.quickReplies)
-          ? rawSettings.quickReplies.filter(
-              (q) =>
-                Boolean(
-                  q &&
-                    typeof q.id === 'string' &&
-                    typeof q.label === 'string' &&
-                    typeof q.command === 'string'
-                )
-            )
+          ? rawSettings.quickReplies
+              .filter(
+                (q) =>
+                  Boolean(
+                    q &&
+                      typeof q.id === 'string' &&
+                      typeof q.label === 'string' &&
+                      typeof q.command === 'string'
+                  )
+              )
+              .map((q) => ({
+                id: q.id,
+                label: q.label.slice(0, 48),
+                command: q.command.slice(0, 8000),
+                autoSend: Boolean(q.autoSend),
+                ...(typeof q.showInBar === 'boolean' ? { showInBar: q.showInBar } : {}),
+                ...(typeof q.description === 'string' && q.description.trim()
+                  ? { description: q.description.trim().slice(0, 200) }
+                  : {}),
+              }))
           : [],
         regexRules: Array.isArray(rawSettings.regexRules)
           ? rawSettings.regexRules.filter(

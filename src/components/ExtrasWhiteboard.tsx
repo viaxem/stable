@@ -1225,7 +1225,7 @@ export const ExtrasWhiteboard: React.FC<{ onNotify?: (msg: string) => void }> = 
   const handleExportJson = () => {
     const payload = {
       format: 'stable-scratchpad',
-      version: '0.1.1',
+      version: '0.1.2-alpha',
       exportedAt: new Date().toISOString(),
       bgMode: bgModeRef.current,
       cam: camRef.current,

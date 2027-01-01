@@ -455,3 +455,24 @@ cargo build --release
      - **Qwen-3-TTS**: ruled out for in-browser worker due to model size.
 
 
+
+
+## 17. `v0.1.2-alpha` — Phase 2 Features, Blast-Radius Matrix & Verification Snapshot
+
+- **Canonical Version**: `0.1.2-alpha` / `v0.1.2-alpha` (synced across `package.json`, `vite.config.ts`, `server/config.ts`, `server.test.ts`, `SettingsView.tsx`, `ExtrasWhiteboard.tsx`, `rust-server/Cargo.toml`, `rust-server/README.md`, and `README.md`).
+- **Deferred (by request)**: Third-party extension API & external RAG / Data Bank / Chroma/Qdrant.
+
+### Blast-Radius Matrix
+
+| Feature Area | Primary Modules Touched | Security / CSP / Size Boundary | Verified |
+| --- | --- | --- | --- |
+| Exact Model Tokenizers `(beta)` | `src/core/bpeTokenizer.ts`, `src/components/TokenizerCard.tsx`, `src/components/SystemView.tsx`, `src/components/ChatView.tsx` | Pure TypeScript BPE (zero WASM / zero `'wasm-unsafe-eval'`), compact offline starter merges, opt-in CacheStorage `.tiktoken` download, EWMA fallback | `bpeTokenizer` tests + build + `tsc` |
+| Turbocharged STscript `(beta)` | `src/core/stScript.ts`, `src/core/slashCommands.ts`, `src/components/ScriptLibraryModal.tsx`, `src/components/ChatView.tsx`, `src/components/SystemView.tsx` | Zero `eval`/`new Function`, prototype-key rejection, `isSafeRegexPattern` guard, bounded steps (`2000`), loop cap (`250`), nesting cap (`12`), `/delay` cap (`5000ms`), full v0.1.1 slash pipe compatibility | `phase2Alpha` + legacy `engines.test.ts` slash pipe test |
+| Visual Novel Expressions & Stage `(beta)` | `src/core/vnExpressions.ts`, `src/components/VnStageBar.tsx`, `src/components/CharacterEditorModal.tsx`, `src/components/ChatView.tsx`, `src/services/storage/normalization.ts` | `referrerPolicy="no-referrer"`, safe URL scheme filter (rejects `javascript:`), SVG/initial fallback, prototype-key sanitization on `expressions`, collapsible mobile-friendly strip | `phase2Alpha` + build + `tsc` |
+| Smart Voice Pipeline & Neural TTS Worker `(beta)` | `src/core/voicePipeline.ts`, `src/workers/ttsWorker.ts`, `src/services/audioService.ts`, `server/audio.ts`, `rust-server/src/config.rs`, `rust-server/src/audio.rs`, `src/components/SettingsView.tsx`, `src/components/CharacterEditorModal.tsx`, `src/components/ChatView.tsx` | Zero auto-download on load; opt-in CDN cache (`stable-neural-tts-v1`), SSRF-pinned proxy forwarding with clamped Chatterbox `exaggeration` (`0.25..2.0`), clean cascade fallback (`kokoro -> piper -> chatterbox -> openai -> browser`), optional Web Audio VAD auto-stop | `phase2Alpha` + Node build + `tsc` (Rust: run `cd rust-server && cargo test` locally) |
+
+### Hill-Climbing Verification Rounds
+- **Round 1**: 298/300 tests pass; caught `VnStageBar` import path (`../services/assetStore`), `ChatView` handler name (`handleToggleSpeak`), `/echo` quote stripping, and legacy `/setvar` verbatim quote test.
+- **Round 2**: 299/300 tests pass; `compile_applet` & `tsc --noEmit` green; caught `/getvar` notification guard mismatch with `engines.test.ts:7478`.
+- **Round 3**: **300/300 tests passing** (`0` failures), `vite build && bun run build:server` succeeded, `tsc --noEmit` exited 0.
+- **Rust Local Verification Reminder**: `cargo` is unavailable inside this container; run `cd rust-server && cargo test` locally to verify the optional `dialect`/`exaggeration` fields in `rust-server/src/config.rs` and `rust-server/src/audio.rs`.

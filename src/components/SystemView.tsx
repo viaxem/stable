@@ -11,6 +11,7 @@ import {
   Regex,
   RotateCcw,
   SlidersHorizontal,
+  Terminal,
   Trash2,
   Unlock,
   Upload,
@@ -35,8 +36,13 @@ import {
 import { getSupportedThinkingLevelsForModel } from '../core/providerUtils';
 import { getCachedModelCatalog } from '../services/modelCatalog';
 
+import { TokenizerCard } from './TokenizerCard';
+
 const RegexModal = lazy(() =>
   import('./RegexModal').then((m) => ({ default: m.RegexModal }))
+);
+const ScriptLibraryModal = lazy(() =>
+  import('./ScriptLibraryModal').then((m) => ({ default: m.ScriptLibraryModal }))
 );
 
 interface SystemViewProps {
@@ -250,6 +256,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
   const [newPmProfileName, setNewPmProfileName] = useState('');
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [regexModalOpen, setRegexModalOpen] = useState(false);
+  const [scriptLibraryOpen, setScriptLibraryOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [preHistoryOpen, setPreHistoryOpen] = useState(false);
   const [impersonateOpen, setImpersonateOpen] = useState(false);
@@ -1449,6 +1456,43 @@ export const SystemView: React.FC<SystemViewProps> = ({
               </button>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Terminal className="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                    <span>STscript Library &amp; Quick Replies</span>
+                    <BetaLabel title="Zero-eval turbocharged STscript runtime with closures, loops, vars, and stage controls." />
+                    <span className="font-mono-tabular text-[11px] font-normal text-[var(--text-muted)]">
+                      · {(settings.quickReplies ?? []).length}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    Manage slash pipelines, Quick Reply buttons, templates, and test sandbox.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="open-script-library-btn"
+                onClick={() => setScriptLibraryOpen(true)}
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Open Scripts...
+              </button>
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-subtle)]">
+              <TokenizerCard
+                preference={settings.tokenizerFamily ?? 'auto'}
+                onChangePreference={(pref) =>
+                  onUpdateSettings({ ...settings, tokenizerFamily: pref })
+                }
+                onNotify={onNotify}
+              />
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
               <label className="flex items-start justify-between gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] p-3 cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                 <div className="min-w-0">
@@ -1861,6 +1905,26 @@ export const SystemView: React.FC<SystemViewProps> = ({
             onUpdateSettings={onUpdateSettings}
             onNotify={onNotify}
             onClose={() => setRegexModalOpen(false)}
+          />
+        </Suspense>
+      )}
+      {scriptLibraryOpen && (
+        <Suspense fallback={null}>
+          <ScriptLibraryModal
+            open={scriptLibraryOpen}
+            items={settings.quickReplies ?? []}
+            showQuickRepliesBar={Boolean(settings.showQuickRepliesBar)}
+            onClose={() => setScriptLibraryOpen(false)}
+            onUpdateItems={(nextItems) =>
+              onUpdateSettings({ ...settings, quickReplies: nextItems })
+            }
+            onToggleBar={(show) =>
+              onUpdateSettings({ ...settings, showQuickRepliesBar: show })
+            }
+            onRunScript={() =>
+              onNotify('Switch to Chat to run scripts against an active thread.')
+            }
+            onNotify={onNotify}
           />
         </Suspense>
       )}

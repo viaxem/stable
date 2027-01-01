@@ -428,6 +428,8 @@ pub(crate) struct AudioSpeechReq {
     #[serde(alias = "response_format")]
     pub(crate) response_format: Option<String>,
     pub(crate) speed: Option<f64>,
+    pub(crate) dialect: Option<String>,
+    pub(crate) exaggeration: Option<f64>,
 }
 
 #[derive(Deserialize)]

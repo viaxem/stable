@@ -52,6 +52,8 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Terminal,
+  Theater,
   Undo2,
   Upload,
   User,
@@ -122,6 +124,14 @@ import {
 import { isLightTheme } from '../services/storage';
 import { formatDiceRollOutcomeText, type PendingDiceRoll } from '../core/diceEngine';
 import { estimateTokensCalibrated as estimateTokens } from '../core/tokenEstimator';
+import {
+  detectTokenizerFamily,
+  isExactTokenizerLoaded,
+  preloadCachedTokenizer,
+  resolveTokenizerFamily,
+} from '../core/bpeTokenizer';
+import { executeStScript, parseStScript } from '../core/stScript';
+import { detectMoodFromText } from '../core/vnExpressions';
 import { compressAvatarFileToBlob, deferredDownload } from '../core/media';
 import { resolveAssetToDataUrl, storeBlobAsAsset } from '../services/assetStore';
 import { getActiveMessageText } from '../core/coreUtils';
@@ -215,6 +225,12 @@ const StatusHudBar = lazy(() =>
 );
 const StatusHudOverlay = lazy(() =>
   import('./StatusHudOverlay').then((m) => ({ default: m.StatusHudOverlay }))
+);
+const VnStageBar = lazy(() =>
+  import('./VnStageBar').then((m) => ({ default: m.VnStageBar }))
+);
+const ScriptLibraryModal = lazy(() =>
+  import('./ScriptLibraryModal').then((m) => ({ default: m.ScriptLibraryModal }))
 );
 
 function renderTackRoomIcon(name: TackRoomIconName | undefined, className = 'w-3.5 h-3.5') {
@@ -878,9 +894,19 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [isTranscribingMic, setIsTranscribingMic] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const vadCleanupRef = useRef<(() => void) | null>(null);
   const prevWasStreamingRef = useRef<boolean>(false);
   const lastAutoSpokenMsgIdRef = useRef<string | null>(null);
   const stopAllSpeechRef = useRef<(() => void) | null>(null);
+  const [vnMoodOverride, setVnMoodOverride] = useState<string | null>(null);
+  const [vnBackdropOverride, setVnBackdropOverride] = useState<string | undefined>(undefined);
+  const [scriptLibraryOpen, setScriptLibraryOpen] = useState(false);
+  const [askModal, setAskModal] = useState<{
+    prompt: string;
+    defaultValue?: string;
+    resolve: (value: string | null) => void;
+  } | null>(null);
+  const [askInput, setAskInput] = useState('');
 
   const recallMode: MemoryRecallMode = settings.memoryRecallMode ?? 'hybrid';
   const recallTopK = settings.memoryRecallTopK ?? DEFAULT_RECALL_TOP_K;
@@ -1256,78 +1282,48 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         .trim();
       if (!cleaned) return;
 
-      if ((settings.ttsProvider ?? 'browser') === 'openai') {
-        const baseUrl = backendConfig.openaiCompat.baseUrl.trim();
-        if (!baseUrl) {
-          onNotify('Configure an OpenAI-compatible Base URL in Connections for OpenAI TTS.');
-          return;
-        }
-        const apiKey = resolveSecretKey(
-          secrets,
-          backendConfig.openaiCompat.secretId,
-          backendConfig.openaiCompat.apiKey
-        );
-        setSpeakingMsgId(msgId);
-        void import('../services/audioService')
-          .then(({ speakWithOpenAiTts, stopAllSpeech }) => {
-            stopAllSpeechRef.current = stopAllSpeech;
-            return speakWithOpenAiTts({
-              baseUrl,
-              apiKey,
-              model: settings.ttsModel || 'tts-1',
-              voice: character.ttsVoice || settings.ttsVoice || 'alloy',
-              speed: character.ttsRate ?? 1.0,
-              text: cleaned,
-              accessToken: getAccessToken(),
-              onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
-              onError: (msg) => {
-                setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-                onNotify(msg);
-              },
-            });
-          })
-          .catch((err) => {
-            setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-            onNotify(err instanceof Error ? err.message : 'OpenAI speech playback failed.');
-          });
-        return;
-      }
-
+      const openAiBaseUrl = backendConfig.openaiCompat.baseUrl.trim();
+      const openAiApiKey = resolveSecretKey(
+        secrets,
+        backendConfig.openaiCompat.secretId,
+        backendConfig.openaiCompat.apiKey
+      );
       setSpeakingMsgId(msgId);
       void import('../services/audioService')
-        .then(({ speakWithBrowserTts, stopAllSpeech }) => {
+        .then(({ speakWithSmartPipeline, stopAllSpeech }) => {
           stopAllSpeechRef.current = stopAllSpeech;
-          const started = speakWithBrowserTts(cleaned, {
-            voiceUri: character.voiceUri,
-            pitch: character.ttsPitch,
-            rate: character.ttsRate,
+          return speakWithSmartPipeline({
+            text: cleaned,
+            settings,
+            character,
+            openAiBaseUrl,
+            openAiApiKey,
+            accessToken: getAccessToken(),
+            onEngineUsed: (engine, note) => {
+              if (note && engine === 'browser' && settings.ttsProvider !== 'browser') {
+                onNotify(`Using Browser Speech fallback: ${note}`);
+              }
+            },
             onEnd: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
-            onError: () => setSpeakingMsgId((cur) => (cur === msgId ? null : cur)),
+            onError: (msg) => {
+              setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
+              onNotify(msg);
+            },
           });
-          if (!started) {
-            setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-            onNotify('Speech synthesis is unavailable in this browser.');
-          }
         })
-        .catch(() => {
+        .catch((err) => {
           setSpeakingMsgId((cur) => (cur === msgId ? null : cur));
-          onNotify('Speech synthesis is unavailable in this browser.');
+          onNotify(err instanceof Error ? err.message : 'Speech playback failed.');
         });
     },
     [
       backendConfig.openaiCompat.apiKey,
       backendConfig.openaiCompat.baseUrl,
       backendConfig.openaiCompat.secretId,
-      character.ttsPitch,
-      character.ttsRate,
-      character.ttsVoice,
-      character.voiceUri,
+      character,
       onNotify,
       secrets,
-      settings.stripOocTags,
-      settings.ttsModel,
-      settings.ttsProvider,
-      settings.ttsVoice,
+      settings,
     ]
   );
 
@@ -1396,6 +1392,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
         recorder.onstop = () => {
+          vadCleanupRef.current?.();
+          vadCleanupRef.current = null;
           setIsRecordingMic(false);
           stream.getTracks().forEach((tr) => tr.stop());
           mediaStreamRef.current = null;
@@ -1432,6 +1430,8 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             .finally(() => setIsTranscribingMic(false));
         };
         recorder.onerror = () => {
+          vadCleanupRef.current?.();
+          vadCleanupRef.current = null;
           setIsRecordingMic(false);
           stream.getTracks().forEach((tr) => tr.stop());
           mediaStreamRef.current = null;
@@ -1441,6 +1441,20 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         mediaRecorderRef.current = recorder;
         setIsRecordingMic(true);
         recorder.start();
+        if (settings.micVadAutoStop) {
+          void import('../services/audioService').then(({ createMicSilenceDetector }) => {
+            if (mediaRecorderRef.current === recorder && recorder.state === 'recording') {
+              vadCleanupRef.current = createMicSilenceDetector(stream, {
+                onSilence: () => {
+                  if (recorder.state === 'recording') {
+                    recorder.stop();
+                    onNotify('Auto-stopped recording on silence.');
+                  }
+                },
+              });
+            }
+          });
+        }
       })
       .catch(() => {
         onNotify('Microphone permission denied or unavailable.');
@@ -1453,6 +1467,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     isTranscribingMic,
     onNotify,
     secrets,
+    settings.micVadAutoStop,
     settings.sttModel,
   ]);
 
@@ -1714,6 +1729,140 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           ? backendConfig.llamaCpp.model
           : backendConfig.openaiCompat.model;
 
+  const activeTokenizerFamily = useMemo(
+    () => resolveTokenizerFamily(activeModelKey, settings.tokenizerFamily ?? 'auto'),
+    [activeModelKey, settings.tokenizerFamily]
+  );
+
+  useEffect(() => {
+    void preloadCachedTokenizer(activeTokenizerFamily);
+  }, [activeTokenizerFamily]);
+
+  const activeVnMood = useMemo(() => {
+    if (vnMoodOverride) return vnMoodOverride;
+    if (settings.vnStageAutoMood === false) return 'neutral';
+    const lastAssistant = [...thread.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant');
+    if (!lastAssistant) return 'neutral';
+    const txt = getActiveMessageText(lastAssistant);
+    return detectMoodFromText(txt, Object.keys(character.expressions ?? {}));
+  }, [vnMoodOverride, settings.vnStageAutoMood, thread.messages, character.expressions]);
+
+  const runStScriptCommand = useCallback(
+    async (rawText: string): Promise<boolean> => {
+      const parsed = parseStScript(rawText);
+      if (!parsed) return false;
+      const result = await executeStScript(parsed, {
+        send: async (msg) => {
+          onSendMessage(msg);
+        },
+        continueReply: async () => {
+          onContinueReply();
+        },
+        impersonate: async () => {
+          onImpersonate?.((draft) => composerHandleRef.current?.setText(draft));
+        },
+        setVar: (key, val) => {
+          onUpdateThread(thread.id, (t) => ({
+            ...t,
+            chatVariables: { ...(t.chatVariables ?? {}), [key]: val },
+            updatedAt: Date.now(),
+          }));
+        },
+        getVar: (key) => thread.chatVariables?.[key],
+        deleteVar: (key) => {
+          onUpdateThread(thread.id, (t) => {
+            const next = { ...(t.chatVariables ?? {}) };
+            delete next[key];
+            return { ...t, chatVariables: next, updatedAt: Date.now() };
+          });
+        },
+        setGlobalVar: (key, val) => {
+          onUpdateSettings?.({
+            globalScriptVars: { ...(settings.globalScriptVars ?? {}), [key]: val },
+          });
+        },
+        getGlobalVar: (key) => settings.globalScriptVars?.[key],
+        setNote: (noteText) => {
+          onUpdateThread(thread.id, (t) => ({
+            ...t,
+            authorNote: noteText,
+            updatedAt: Date.now(),
+          }));
+        },
+        swipe: (dir) => {
+          const lastAssistant = [...thread.messages].reverse().find((m) => m.role === 'assistant');
+          if (!lastAssistant) return;
+          if (dir === 'left') onSwipeMessage(lastAssistant.id, -1);
+          else if (dir === 'right') onSwipeMessage(lastAssistant.id, 1);
+          else {
+            const delta = dir - lastAssistant.activeSwipeIndex;
+            if (delta < 0) onSwipeMessage(lastAssistant.id, -1);
+            else if (delta > 0) onSwipeMessage(lastAssistant.id, 1);
+          }
+        },
+        searchLore: (query) => {
+          const q = query.trim().toLowerCase();
+          if (!q) return [];
+          const hits: string[] = [];
+          for (const book of standaloneBooks) {
+            for (const entry of book.entries) {
+              if (
+                (entry.keys ?? []).some((k) => k.toLowerCase().includes(q)) ||
+                (entry.comment ?? '').toLowerCase().includes(q)
+              ) {
+                hits.push(entry.comment || entry.keys?.[0] || 'entry');
+              }
+            }
+          }
+          return hits.slice(0, 12);
+        },
+        notify: onNotify,
+        askUser: (prompt, defaultValue) =>
+          new Promise<string | null>((resolve) => {
+            setAskInput(defaultValue ?? '');
+            setAskModal({ prompt, defaultValue, resolve });
+          }),
+        setMood: (mood) => {
+          setVnMoodOverride(mood);
+          if (!settings.vnStageEnabled) {
+            onUpdateSettings?.({ vnStageEnabled: true });
+          }
+        },
+        setBackdrop: (bg) => {
+          setVnBackdropOverride(bg || undefined);
+          if (!settings.vnStageEnabled) {
+            onUpdateSettings?.({ vnStageEnabled: true });
+          }
+        },
+        speak: async (line) => {
+          handleToggleSpeak(`script_${Date.now()}`, line);
+        },
+      });
+      if (result.abortedReason && result.abortedReason !== 'Cancelled.') {
+        onNotify(result.abortedReason);
+      }
+      return result.handled;
+    },
+    [
+      onContinueReply,
+      onImpersonate,
+      onNotify,
+      onSendMessage,
+      onSwipeMessage,
+      onUpdateSettings,
+      onUpdateThread,
+      settings.globalScriptVars,
+      settings.vnStageEnabled,
+      handleToggleSpeak,
+      standaloneBooks,
+      thread.chatVariables,
+      thread.id,
+      thread.messages,
+    ]
+  );
+
   const handleComposerSubmit = useCallback(
     (current: string, attachments?: MessageAttachment[]) => {
       if (oocMode) {
@@ -1721,11 +1870,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         if (!clean || oocBusy || !onSendOocMessage) return;
         setOocBusy(true);
         void onSendOocMessage(thread.id, clean, oocPersistNext).finally(() => setOocBusy(false));
+      } else if (!attachments?.length && current.trim().startsWith('/') && parseStScript(current)) {
+        void runStScriptCommand(current);
       } else {
         onSendMessage(current, attachments);
       }
     },
-    [onSendMessage, onSendOocMessage, oocMode, oocBusy, oocPersistNext, thread.id]
+    [onSendMessage, onSendOocMessage, oocMode, oocBusy, oocPersistNext, thread.id, runStScriptCommand]
   );
 
   const backendSummary =
@@ -3495,6 +3646,35 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           </Suspense>
         )}
 
+        {/* Docked collapsible Visual Novel Stage (beta) */}
+        {Boolean(settings.vnStageEnabled) && !zenMode && (
+          <Suspense fallback={null}>
+            <VnStageBar
+              character={character}
+              activeMood={activeVnMood}
+              expanded={settings.vnStageExpanded !== false}
+              backdropOverride={vnBackdropOverride ?? settings.vnStageBackdrop}
+              dimPercent={settings.vnStageDim ?? 35}
+              spriteScalePercent={settings.vnStageSpriteScale ?? 100}
+              autoMood={settings.vnStageAutoMood !== false}
+              onToggleExpanded={() =>
+                onUpdateSettings?.({ vnStageExpanded: settings.vnStageExpanded === false })
+              }
+              onCloseStage={() => onUpdateSettings?.({ vnStageEnabled: false })}
+              onSelectMood={(mood) => setVnMoodOverride(mood)}
+              onSelectBackdrop={(bg) => {
+                setVnBackdropOverride(bg);
+                onUpdateSettings?.({ vnStageBackdrop: bg });
+              }}
+              onToggleAutoMood={() => {
+                const next = settings.vnStageAutoMood === false;
+                if (next) setVnMoodOverride(null);
+                onUpdateSettings?.({ vnStageAutoMood: next });
+              }}
+            />
+          </Suspense>
+        )}
+
         {/* Message Stream */}
         <div
           ref={messagesScrollRef}
@@ -3976,6 +4156,49 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               </div>
             )}
 
+            {/* Quick Replies / STscript strip (beta) */}
+            {Boolean(settings.showQuickRepliesBar) && !oocMode && (settings.quickReplies ?? []).some((q) => q.showInBar !== false) && (
+              <div
+                aria-label="Quick Replies"
+                className="mb-1.5 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                {(settings.quickReplies ?? [])
+                  .filter((q) => q.showInBar !== false)
+                  .map((qr) => (
+                    <button
+                      key={qr.id}
+                      type="button"
+                      disabled={isStreaming}
+                      title={qr.description || qr.command}
+                      onClick={() => {
+                        if (qr.command.trim().startsWith('/') && parseStScript(qr.command)) {
+                          void runStScriptCommand(qr.command);
+                        } else if (qr.autoSend) {
+                          onSendMessage(qr.command);
+                        } else {
+                          composerHandleRef.current?.setText((prev) =>
+                            prev.trim() ? `${prev.trim()} ${qr.command}` : qr.command
+                          );
+                          composerHandleRef.current?.focus();
+                        }
+                      }}
+                      className="min-h-[34px] sm:min-h-[30px] shrink-0 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 transition-colors"
+                    >
+                      {qr.label}
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  onClick={() => setScriptLibraryOpen(true)}
+                  title="Open STscript Library"
+                  className="min-h-[34px] sm:min-h-[30px] shrink-0 flex items-center gap-1 rounded-lg border border-dashed border-[var(--border-subtle)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+                >
+                  <Terminal className="w-3 h-3" />
+                  <span className="hidden sm:inline">Scripts</span>
+                </button>
+              </div>
+            )}
+
             <ChatComposer
               ref={composerHandleRef}
               threadId={thread.id}
@@ -4091,6 +4314,38 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     >
                       <MessageSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
                       <span>Manage Chats</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onUpdateSettings?.({ vnStageEnabled: !settings.vnStageEnabled });
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Theater className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>{settings.vnStageEnabled ? 'Hide VN Stage' : 'Visual Novel Stage'}</span>
+                      </span>
+                      <BetaLabel />
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setScriptLibraryOpen(true);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>Script Library</span>
+                      </span>
+                      <BetaLabel />
                     </button>
 
                     <div className="my-1 h-px bg-[var(--border-subtle)]" />
@@ -4243,10 +4498,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                   </span>
                 </button>
                 {settings.showTokensTab !== false && (
-                  <span className="font-mono-tabular text-[var(--accent)]">
+                  <span
+                    className="font-mono-tabular text-[var(--accent)] inline-flex items-center gap-1"
+                    title={`Tokenizer: ${activeTokenizerFamily || detectTokenizerFamily(activeModelKey)} (${isExactTokenizerLoaded(activeTokenizerFamily) ? 'exact cached BPE' : 'starter BPE / EWMA fallback'})`}
+                  >
                     {hasBudget
                       ? `~${assembledPrompt.totalTokens} / ${preset.contextTokenBudget} tok (${tokenPercent}%)`
                       : `~${assembledPrompt.totalTokens} / Model Max tok`}
+                    <span className="text-[10px] text-[var(--text-muted)]">
+                      · {activeTokenizerFamily}
+                    </span>
                   </span>
                 )}
               </div>
@@ -6801,6 +7062,82 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               >
                 <ExtrasWhiteboard onNotify={onNotify} />
               </Suspense>
+            </div>
+          </div>
+        </div>
+      )}
+      {scriptLibraryOpen && (
+        <Suspense fallback={null}>
+          <ScriptLibraryModal
+            open={scriptLibraryOpen}
+            items={settings.quickReplies ?? []}
+            showQuickRepliesBar={Boolean(settings.showQuickRepliesBar)}
+            onClose={() => setScriptLibraryOpen(false)}
+            onUpdateItems={(nextItems) => onUpdateSettings?.({ quickReplies: nextItems })}
+            onToggleBar={(show) => onUpdateSettings?.({ showQuickRepliesBar: show })}
+            onRunScript={(cmd, autoSend) => {
+              if (cmd.trim().startsWith('/') && parseStScript(cmd)) {
+                void runStScriptCommand(cmd);
+              } else if (autoSend) {
+                onSendMessage(cmd);
+              } else {
+                composerHandleRef.current?.setText(cmd);
+                composerHandleRef.current?.focus();
+              }
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
+      )}
+      {askModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 shadow-2xl space-y-3">
+            <div className="text-xs font-semibold text-[var(--text-primary)]">{askModal.prompt}</div>
+            <input
+              type="text"
+              autoFocus
+              value={askInput}
+              onChange={(e) => setAskInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const res = askModal.resolve;
+                  setAskModal(null);
+                  res(askInput);
+                } else if (e.key === 'Escape') {
+                  const res = askModal.resolve;
+                  setAskModal(null);
+                  res(null);
+                }
+              }}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const res = askModal.resolve;
+                  setAskModal(null);
+                  res(null);
+                }}
+                className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = askModal.resolve;
+                  setAskModal(null);
+                  res(askInput);
+                }}
+                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--bg-primary)]"
+              >
+                Submit
+              </button>
             </div>
           </div>
         </div>

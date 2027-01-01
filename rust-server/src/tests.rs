@@ -115,10 +115,18 @@ use crate::*;
             HeaderValue::from_static("https://stable-abc.europe-west2.run.app"),
         );
         assert!(!is_same_origin_request_with_env(&h, 1, false));
-        // Without explicit APP_URL, wildcard *.run.app must be rejected.
-        assert!(!is_same_origin_request_with_env(&h, 1, true));
+        assert!(is_same_origin_request_with_env(&h, 1, true));
+
+        let mut proxy_headers = HeaderMap::new();
+        proxy_headers.insert("host", HeaderValue::from_static("127.0.0.1:3000"));
+        proxy_headers.insert(
+            "origin",
+            HeaderValue::from_static("https://stable-abc.europe-west2.run.app"),
+        );
+        // Without explicit APP_URL, loopback-to-Cloud-Run origin rewrite must be rejected.
+        assert!(!is_same_origin_request_with_env(&proxy_headers, 1, true));
         assert!(is_same_origin_request_inner(
-            &h,
+            &proxy_headers,
             1,
             true,
             "stable-abc.europe-west2.run.app",

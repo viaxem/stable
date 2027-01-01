@@ -1,18 +1,58 @@
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json},
 };
-use reqwest::header::{HeaderValue, CONTENT_TYPE};
+use futures_util::stream;
+use reqwest::header::{HeaderValue, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
+use tokio::io::AsyncReadExt;
 use crate::config::*;
 use crate::http::{AppState, json_error};
+
+struct CachedVaultMeta {
+    meta_path: PathBuf,
+    mtime_ms: u128,
+    size: u64,
+    meta: VaultMetaRecord,
+}
+
+static VAULT_META_CACHE: OnceLock<Mutex<Option<CachedVaultMeta>>> = OnceLock::new();
+
+fn vault_meta_cache() -> &'static Mutex<Option<CachedVaultMeta>> {
+    VAULT_META_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn make_vault_etag(revision: u64, updated_at: u64, size_bytes: u64) -> String {
+    format!("\"v{revision}-{updated_at}-{size_bytes}\"")
+}
+
+fn if_none_match_matches(header_val: Option<&HeaderValue>, etag: &str) -> bool {
+    let Some(raw) = header_val.and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    if raw.trim() == "*" {
+        return true;
+    }
+    let bare = etag.strip_prefix("W/").unwrap_or(etag);
+    for part in raw.split(',') {
+        let token = part.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let token_bare = token.strip_prefix("W/").unwrap_or(token);
+        if token == etag || token_bare == bare {
+            return true;
+        }
+    }
+    false
+}
 
 pub(crate) fn epoch_ms_now() -> u64 {
     SystemTime::now()
@@ -67,8 +107,42 @@ pub(crate) async fn resolve_effective_vault_paths(
 }
 
 pub(crate) async fn read_vault_meta(meta_path: &Path) -> Option<VaultMetaRecord> {
+    let stat = match tokio::fs::metadata(meta_path).await {
+        Ok(s) if s.is_file() => s,
+        _ => {
+            if let Ok(mut guard) = vault_meta_cache().lock() {
+                if guard.as_ref().map(|c| c.meta_path == meta_path).unwrap_or(false) {
+                    *guard = None;
+                }
+            }
+            return None;
+        }
+    };
+    let mtime_ms = stat
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let size = stat.len();
+    if let Ok(guard) = vault_meta_cache().lock() {
+        if let Some(c) = guard.as_ref() {
+            if c.meta_path == meta_path && c.mtime_ms == mtime_ms && c.size == size {
+                return Some(c.meta.clone());
+            }
+        }
+    }
     let raw = tokio::fs::read_to_string(meta_path).await.ok()?;
-    serde_json::from_str::<VaultMetaRecord>(&raw).ok()
+    let meta = serde_json::from_str::<VaultMetaRecord>(&raw).ok()?;
+    if let Ok(mut guard) = vault_meta_cache().lock() {
+        *guard = Some(CachedVaultMeta {
+            meta_path: meta_path.to_path_buf(),
+            mtime_ms,
+            size,
+            meta: meta.clone(),
+        });
+    }
+    Some(meta)
 }
 
 pub(crate) async fn vault_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -209,14 +283,16 @@ pub(crate) async fn vault_push(
         );
     }
     let had_prev_snap = tokio::fs::metadata(&snap_path).await.is_ok();
-    if had_prev_snap && tokio::fs::copy(&snap_path, &bak_snap).await.is_err() {
-        let _ = tokio::fs::remove_file(&tmp_snap).await;
-        let _ = tokio::fs::remove_file(&tmp_meta).await;
-        let _ = tokio::fs::remove_file(&bak_snap).await;
-        return json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to store encrypted vault snapshot.",
-        );
+    if had_prev_snap && tokio::fs::hard_link(&snap_path, &bak_snap).await.is_err() {
+        if tokio::fs::copy(&snap_path, &bak_snap).await.is_err() {
+            let _ = tokio::fs::remove_file(&tmp_snap).await;
+            let _ = tokio::fs::remove_file(&tmp_meta).await;
+            let _ = tokio::fs::remove_file(&bak_snap).await;
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to store encrypted vault snapshot.",
+            );
+        }
     }
     if tokio::fs::rename(&tmp_snap, &snap_path).await.is_err()
         || tokio::fs::rename(&tmp_meta, &meta_path).await.is_err()
@@ -231,6 +307,9 @@ pub(crate) async fn vault_push(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to store encrypted vault snapshot.",
         );
+    }
+    if let Ok(mut guard) = vault_meta_cache().lock() {
+        *guard = None;
     }
     if had_prev_snap {
         let _ = tokio::fs::remove_file(&bak_snap).await;
@@ -247,8 +326,11 @@ pub(crate) async fn vault_push(
     .into_response()
 }
 
-pub(crate) async fn vault_pull(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let _guard = state.vault_lock.lock().await;
+pub(crate) async fn vault_pull(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let guard = state.vault_lock.lock().await;
     let (snap_path, meta_path, stat) = match resolve_effective_vault_paths(&state.vault_dir).await {
         Ok(None) => {
             return json_error(StatusCode::NOT_FOUND, "No encrypted vault snapshot found.");
@@ -267,12 +349,6 @@ pub(crate) async fn vault_pull(State(state): State<Arc<AppState>>) -> impl IntoR
             "Stored vault snapshot is invalid.",
         );
     }
-    let Ok(bytes) = tokio::fs::read(&snap_path).await else {
-        return json_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to read encrypted vault snapshot.",
-        );
-    };
     let meta = read_vault_meta(&meta_path).await;
     let mtime_ms = stat
         .modified()
@@ -290,19 +366,66 @@ pub(crate) async fn vault_pull(State(state): State<Arc<AppState>>) -> impl IntoR
         .map(|m| m.updated_at)
         .filter(|u| *u > 0)
         .unwrap_or(mtime_ms);
-    let mut resp = (StatusCode::OK, bytes).into_response();
+    let etag = make_vault_etag(revision, updated_at, stat.len());
+    let device_id = meta.and_then(|m| m.device_id);
+
+    if if_none_match_matches(headers.get(IF_NONE_MATCH), &etag) {
+        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        let h = resp.headers_mut();
+        if let Ok(v) = HeaderValue::from_str(&etag) {
+            h.insert(ETAG, v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&revision.to_string()) {
+            h.insert("x-stable-vault-revision", v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&updated_at.to_string()) {
+            h.insert("x-stable-vault-updated-at", v);
+        }
+        if let Some(dev) = device_id {
+            if let Ok(v) = HeaderValue::from_str(&dev) {
+                h.insert("x-stable-vault-device", v);
+            }
+        }
+        return resp;
+    }
+
+    let Ok(file) = tokio::fs::File::open(&snap_path).await else {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to read encrypted vault snapshot.",
+        );
+    };
+    drop(guard);
+
+    let file_stream = stream::unfold((file, vec![0u8; 64 * 1024]), |(mut f, mut buf)| async move {
+        match f.read(&mut buf).await {
+            Ok(0) => None,
+            Ok(n) => {
+                let chunk = Bytes::copy_from_slice(&buf[..n]);
+                Some((Ok::<Bytes, std::io::Error>(chunk), (f, buf)))
+            }
+            Err(e) => Some((Err(e), (f, buf))),
+        }
+    });
+    let mut resp = (StatusCode::OK, Body::from_stream(file_stream)).into_response();
     let h = resp.headers_mut();
     h.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
+    if let Ok(v) = HeaderValue::from_str(&stat.len().to_string()) {
+        h.insert(CONTENT_LENGTH, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        h.insert(ETAG, v);
+    }
     if let Ok(v) = HeaderValue::from_str(&revision.to_string()) {
         h.insert("x-stable-vault-revision", v);
     }
     if let Ok(v) = HeaderValue::from_str(&updated_at.to_string()) {
         h.insert("x-stable-vault-updated-at", v);
     }
-    if let Some(dev) = meta.and_then(|m| m.device_id) {
+    if let Some(dev) = device_id {
         if let Ok(v) = HeaderValue::from_str(&dev) {
             h.insert("x-stable-vault-device", v);
         }

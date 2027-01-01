@@ -1,8 +1,10 @@
 use axum::{
+    body::{Body, Bytes},
     extract::State,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json},
 };
+use futures_util::{stream, StreamExt};
 use reqwest::header::{HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -100,7 +102,7 @@ pub(crate) async fn proxy_audio_speech(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AudioSpeechReq>,
 ) -> impl IntoResponse {
-    let Ok(_permit) = state.proxy_semaphore.clone().try_acquire_owned() else {
+    let Ok(permit) = state.proxy_semaphore.clone().try_acquire_owned() else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Server busy handling active requests. Please try again shortly.",
@@ -225,27 +227,43 @@ pub(crate) async fn proxy_audio_speech(
             } else {
                 "audio/mpeg"
             };
-            let audio_bytes = match tokio::time::timeout(
-                UPSTREAM_GET_TIMEOUT.saturating_mul(2),
-                read_bytes_capped(resp, MAX_TTS_RESPONSE_BYTES),
-            )
-            .await
-            {
-                Ok(Ok(b)) => b,
-                Ok(Err(msg)) => {
-                    return json_error(
-                        StatusCode::BAD_GATEWAY,
-                        sanitize_upstream_error(&msg, StatusCode::BAD_GATEWAY),
-                    )
-                }
-                Err(_) => {
-                    return json_error(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "Upstream server timed out streaming TTS audio.",
-                    )
-                }
-            };
-            let mut out_resp = (StatusCode::OK, audio_bytes).into_response();
+            let byte_stream = Box::pin(resp.bytes_stream());
+            let body_stream = stream::unfold(
+                (byte_stream, 0usize, permit, false),
+                |(mut s, mut total, permit, done)| async move {
+                    if done {
+                        return None;
+                    }
+                    match tokio::time::timeout(UPSTREAM_GET_TIMEOUT, s.next()).await {
+                        Ok(Some(Ok(chunk))) => {
+                            total = total.saturating_add(chunk.len());
+                            if total > MAX_TTS_RESPONSE_BYTES {
+                                return Some((
+                                    Err(std::io::Error::new(
+                                        std::io::ErrorKind::InvalidData,
+                                        "Upstream audio response exceeded safety size cap.",
+                                    )),
+                                    (s, total, permit, true),
+                                ));
+                            }
+                            Some((Ok::<Bytes, std::io::Error>(chunk), (s, total, permit, false)))
+                        }
+                        Ok(Some(Err(err))) => Some((
+                            Err(std::io::Error::new(std::io::ErrorKind::Other, err.to_string())),
+                            (s, total, permit, true),
+                        )),
+                        Ok(None) => None,
+                        Err(_) => Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "Upstream server timed out streaming TTS audio.",
+                            )),
+                            (s, total, permit, true),
+                        )),
+                    }
+                },
+            );
+            let mut out_resp = (StatusCode::OK, Body::from_stream(body_stream)).into_response();
             if let Ok(hv) = HeaderValue::from_str(safe_ct) {
                 out_resp.headers_mut().insert(CONTENT_TYPE, hv);
             }

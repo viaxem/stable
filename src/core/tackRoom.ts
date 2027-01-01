@@ -272,20 +272,20 @@ export interface TackRoomSettings {
 export const TACK_ROOM_MODULE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 export const TACK_ROOM_TRIGGER_TAG_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 const VAR_KEY_RE = /^[a-zA-Z0-9._-]{1,48}$/;
-const MAX_CUSTOM_MODULES = 64;
-const MAX_PROMPT_HINT_CHARS = 2000;
-const MAX_DESCRIPTION_CHARS = 360;
-const MAX_NAME_CHARS = 64;
-const MAX_AUTHOR_CHARS = 48;
+const MAX_CUSTOM_MODULES = 256;
+const MAX_PROMPT_HINT_CHARS = 12_000;
+const MAX_DESCRIPTION_CHARS = 2000;
+const MAX_NAME_CHARS = 128;
+const MAX_AUTHOR_CHARS = 96;
 const MAX_VERSION_CHARS = 24;
-const MAX_COMMANDS = 16;
-const MAX_PROMPT_RULES = 16;
-const MAX_REGEX_RULES = 20;
-const MAX_TAG_RULES = 16;
-const MAX_HEADER_ACTIONS = 8;
-const MAX_HUD_WIDGETS = 16;
-const MAX_SCRIPT_CHARS = 16_000;
-const MAX_CONFIG_KEYS = 24;
+const MAX_COMMANDS = 64;
+const MAX_PROMPT_RULES = 64;
+const MAX_REGEX_RULES = 128;
+const MAX_TAG_RULES = 64;
+const MAX_HEADER_ACTIONS = 32;
+const MAX_HUD_WIDGETS = 64;
+const MAX_SCRIPT_CHARS = 128_000;
+const MAX_CONFIG_KEYS = 128;
 
 export const DEFAULT_TACK_ROOM_SETTINGS: TackRoomSettings = {
   enabled: false,
@@ -639,11 +639,11 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
     const dv: Record<string, string> = {};
     let dvCount = 0;
     for (const [k, v] of Object.entries(stripPrototypeKeys(obj.defaultVars) as Record<string, unknown>)) {
-      if (dvCount >= 32) break;
+      if (dvCount >= 128) break;
       const cleanKey = k.trim();
       if (!isValidVarKey(cleanKey)) continue;
       if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-        dv[cleanKey] = String(v).slice(0, 1000);
+        dv[cleanKey] = String(v).slice(0, 4000);
         dvCount++;
       }
     }
@@ -657,7 +657,7 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const item = obj.promptRules[i];
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const rec = stripPrototypeKeys(item) as Record<string, unknown>;
-      const content = sanitizeString(rec.content, 2000);
+      const content = sanitizeString(rec.content, 12_000);
       if (!content) continue;
       const posRaw = typeof rec.position === 'string' ? rec.position : 'post_history';
       const position: TackRoomPromptPosition = VALID_PROMPT_POSITIONS.has(
@@ -669,7 +669,7 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
         ? rec.keys
             .filter((k): k is string => typeof k === 'string' && Boolean(k.trim()))
             .map((k) => k.trim().slice(0, 64))
-            .slice(0, 16)
+            .slice(0, 64)
         : undefined;
       const depth =
         typeof rec.depth === 'number' && Number.isFinite(rec.depth)
@@ -694,9 +694,9 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const item = obj.regexRules[i];
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const rec = stripPrototypeKeys(item) as Record<string, unknown>;
-      const pattern = typeof rec.pattern === 'string' ? rec.pattern.slice(0, 240) : '';
+      const pattern = typeof rec.pattern === 'string' ? rec.pattern.slice(0, 1024) : '';
       if (!pattern) continue;
-      const replacement = typeof rec.replacement === 'string' ? rec.replacement.slice(0, 1200) : '';
+      const replacement = typeof rec.replacement === 'string' ? rec.replacement.slice(0, 8000) : '';
       const rawFlags = typeof rec.flags === 'string' ? rec.flags.replace(/[^gimsu]/g, '') : 'gi';
       const flags = Array.from(new Set(rawFlags.split(''))).join('') || 'g';
       const placementsRaw = Array.isArray(rec.placements) ? rec.placements : ['display'];
@@ -752,7 +752,7 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
         typeof rec.cardTone === 'string' && VALID_HUD_TONES.has(rec.cardTone as TackRoomHudTone)
           ? (rec.cardTone as TackRoomHudTone)
           : undefined;
-      const template = sanitizeString(rec.template, 200);
+      const template = sanitizeString(rec.template, 2000);
       rules.push({
         id: sanitizeId(rec.id, `tag-${i}`),
         tag,
@@ -786,8 +786,8 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
           : undefined;
       const rawVarKey = sanitizeString(rec.varKey, 48);
       const varKey = VAR_KEY_RE.test(rawVarKey) ? rawVarKey : undefined;
-      const value = sanitizeString(rec.value, 240);
-      const template = sanitizeString(rec.template, 400);
+      const value = sanitizeString(rec.value, 1000);
+      const template = sanitizeString(rec.template, 4000);
       cmds.push({
         trigger,
         description,
@@ -865,12 +865,12 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
       const tone: TackRoomHudTone = VALID_HUD_TONES.has(toneRaw as TackRoomHudTone)
         ? (toneRaw as TackRoomHudTone)
         : 'accent';
-      const defaultValue = sanitizeString(rec.defaultValue, 1000);
+      const defaultValue = sanitizeString(rec.defaultValue, 4000);
       const options = Array.isArray(rec.options)
         ? rec.options
             .filter((o): o is string => typeof o === 'string' && Boolean(o.trim()))
-            .map((o) => o.trim().slice(0, 48))
-            .slice(0, 16)
+            .map((o) => o.trim().slice(0, 64))
+            .slice(0, 64)
         : undefined;
       const actionRaw = typeof rec.action === 'string' ? rec.action : undefined;
       const action =

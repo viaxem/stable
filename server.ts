@@ -4,7 +4,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { registerAudioRoutes } from './server/audio';
-import { readRustBlueprintFiles, readTackRoomModules } from './server/blueprint';
+import { readRustBlueprintJsonBuffer, readTackRoomModulesJsonBuffer } from './server/blueprint';
 import {
   APP_VERSION,
   HOST,
@@ -103,9 +103,13 @@ export async function createStableApp(options?: { prod?: boolean }) {
             res.status(415).json({ error: 'Content-Type must be application/octet-stream.' });
             return;
           }
-        } else if (!req.is('application/json')) {
-          res.status(415).json({ error: 'Content-Type must be application/json.' });
-          return;
+        } else {
+          const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+          const isJson = ct === 'application/json' || (ct.startsWith('application/') && ct.endsWith('+json'));
+          if (!isJson) {
+            res.status(415).json({ error: 'Content-Type must be application/json.' });
+            return;
+          }
         }
       }
       next();
@@ -169,32 +173,34 @@ export async function createStableApp(options?: { prod?: boolean }) {
         express.raw({ type: 'application/octet-stream', limit: '32mb' })(req, res, wrapNext);
         return;
       }
+      const jsonTypes = ['application/json', 'application/*+json'];
       if (isAudioTranscribe) {
         req.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
         res.setTimeout(UPSTREAM_STREAM_MAX_DURATION_MS + 15_000);
-        express.json({ limit: '16mb' })(req, res, wrapNext);
+        express.json({ type: jsonTypes, limit: '16mb' })(req, res, wrapNext);
         return;
       }
       if (isChatRoute) {
-        express.json({ limit: '24mb' })(req, res, wrapNext);
+        express.json({ type: jsonTypes, limit: '24mb' })(req, res, wrapNext);
         return;
       }
       if (isEmbeddingsRoute) {
-        express.json({ limit: '8mb' })(req, res, wrapNext);
+        express.json({ type: jsonTypes, limit: '8mb' })(req, res, wrapNext);
         return;
       }
-      express.json({ limit: '4mb' })(req, res, wrapNext);
+      express.json({ type: jsonTypes, limit: '4mb' })(req, res, wrapNext);
     }
   );
 
   app.get('/api/rust-blueprint', (_req, res) => {
     try {
-      const files = readRustBlueprintFiles(__dirname);
-      if (!files) {
+      const jsonBuf = readRustBlueprintJsonBuffer(__dirname);
+      if (!jsonBuf) {
         res.status(404).json({ error: 'Rust server blueprint files not found.' });
         return;
       }
-      res.json(files);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(200).send(jsonBuf);
     } catch {
       res.status(500).json({ error: 'Failed to read Rust server blueprint files.' });
     }
@@ -202,7 +208,9 @@ export async function createStableApp(options?: { prod?: boolean }) {
 
   app.get('/api/modules', (_req, res) => {
     try {
-      res.json({ modules: readTackRoomModules(__dirname) });
+      const jsonBuf = readTackRoomModulesJsonBuffer(__dirname);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(200).send(jsonBuf);
     } catch {
       res.status(500).json({ error: 'Failed to scan /modules directory.' });
     }

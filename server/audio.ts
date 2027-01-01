@@ -12,8 +12,8 @@ import {
   buildEndpointTarget,
   classifyProxyErrorStatus,
   readNodeBodyCapped,
-  readNodeBufferCapped,
   requestPinnedUpstream,
+  streamNodeResponseCapped,
 } from './http';
 import {
   acquireProxySlot,
@@ -23,6 +23,25 @@ import {
   validateExternalOpenAiUrl,
 } from './security';
 import { resolveOpenAiSubpath } from '../src/core/providerUtils';
+
+const STRICT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export function decodeBase64Capped(rawInput: string, maxBytes: number): Buffer | null {
+  let payload = rawInput.trim();
+  const dataUriIdx = payload.toLowerCase().indexOf(';base64,');
+  if (payload.toLowerCase().startsWith('data:') && dataUriIdx !== -1) {
+    payload = payload.slice(dataUriIdx + 8);
+  }
+  const compact = payload.replace(/\s+/g, '');
+  if (!compact || compact.length % 4 !== 0) return null;
+  if (!STRICT_BASE64_RE.test(compact)) return null;
+  const padding = compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0;
+  const decodedLen = (compact.length / 4) * 3 - padding;
+  if (decodedLen <= 0 || decodedLen > maxBytes) return null;
+  const decoded = Buffer.from(compact, 'base64');
+  if (decoded.byteLength !== decodedLen) return null;
+  return decoded;
+}
 
 export function registerAudioRoutes(app: express.Express): void {
   app.post('/api/audio/speech', async (req, res) => {
@@ -91,13 +110,13 @@ export function registerAudioRoutes(app: express.Express): void {
         : cleanFormat === 'pcm'
           ? 'audio/pcm'
           : 'audio/mpeg';
-      const audioBuf = await readNodeBufferCapped(upstream, MAX_TTS_RESPONSE_BYTES);
-      res.setHeader('Content-Type', safeCt);
-      res.status(200).send(audioBuf);
+      await streamNodeResponseCapped(upstream, res, MAX_TTS_RESPONSE_BYTES, safeCt);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'TTS audio request failed.';
-      const errStatus = classifyProxyErrorStatus(err);
-      res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
+      if (!res.headersSent) {
+        const msg = err instanceof Error ? err.message : 'TTS audio request failed.';
+        const errStatus = classifyProxyErrorStatus(err);
+        res.status(errStatus).json({ error: sanitizeUpstreamError(msg, errStatus) });
+      }
     } finally {
       releaseProxySlot();
     }
@@ -121,9 +140,11 @@ export function registerAudioRoutes(app: express.Express): void {
       const target = buildEndpointTarget(pinned.url, (p) =>
         resolveOpenAiSubpath(p, 'audio/transcriptions', pinned.url.hostname)
       );
-      const audioBytes = Buffer.from(audioBase64, 'base64');
-      if (audioBytes.byteLength === 0 || audioBytes.byteLength > MAX_STT_AUDIO_BYTES) {
-        res.status(400).json({ error: 'Audio recording must be between 1 byte and 10 MiB.' });
+      const audioBytes = decodeBase64Capped(audioBase64, MAX_STT_AUDIO_BYTES);
+      if (!audioBytes) {
+        res.status(400).json({
+          error: 'Audio recording must be valid base64 data between 1 byte and 10 MiB.',
+        });
         return;
       }
       const rawMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';

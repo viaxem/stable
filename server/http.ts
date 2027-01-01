@@ -133,7 +133,6 @@ function requestPinnedUpstreamOnce(params: {
       method,
       headers: reqHeaders,
       agent,
-      lookup: createPinnedLookup(record),
       ...(isHttps ? { servername: cleanHostname } : {}),
     };
 
@@ -348,8 +347,86 @@ export function readNodeBufferCapped(
   });
 }
 
+export function streamNodeResponseCapped(
+  upstream: http.IncomingMessage,
+  res: express.Response,
+  maxBytes: number,
+  contentType: string
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      res.off('close', onClientClose);
+      upstream.off('data', onData);
+      upstream.off('end', onEnd);
+      upstream.off('error', onError);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        upstream.destroy();
+        finish();
+      }
+    };
+    const onData = (chunk: Buffer) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        const capErr = new Error('Upstream audio response exceeded safety size cap.');
+        upstream.destroy(capErr);
+        if (!res.headersSent) {
+          finish(capErr);
+        } else {
+          res.destroy();
+          finish();
+        }
+        return;
+      }
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', contentType);
+        res.status(200);
+        res.flushHeaders?.();
+      }
+      if (!res.destroyed && !res.writableEnded) {
+        if (!res.write(buf)) {
+          upstream.pause();
+          res.once('drain', () => {
+            if (!settled && !res.destroyed) upstream.resume();
+          });
+        }
+      }
+    };
+    const onEnd = () => {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', contentType);
+        res.status(200).end();
+      } else if (!res.destroyed && !res.writableEnded) {
+        res.end();
+      }
+      finish();
+    };
+    const onError = (err: Error) => {
+      if (!res.headersSent) {
+        finish(err);
+      } else {
+        res.destroy();
+        finish();
+      }
+    };
+    res.once('close', onClientClose);
+    upstream.on('data', onData);
+    upstream.once('end', onEnd);
+    upstream.once('error', onError);
+  });
+}
+
 export function openSseStream(res: express.Response): {
   write: (chunk: string) => void;
+  sendKv: (key: 'delta' | 'reasoning' | 'error', value: string) => void;
   sendJson: (payload: Record<string, unknown>) => void;
   closeKeepAlive: () => void;
   isClosed: () => boolean;
@@ -371,6 +448,7 @@ export function openSseStream(res: express.Response): {
   const keepAliveTimer = setInterval(() => write(': keepalive\n\n'), 10_000);
   return {
     write,
+    sendKv: (key, value) => write(`data: {"${key}":${JSON.stringify(value)}}\n\n`),
     sendJson: (payload) => write(`data: ${JSON.stringify(payload)}\n\n`),
     closeKeepAlive: () => clearInterval(keepAliveTimer),
     isClosed: () => closed || res.destroyed || res.writableEnded,
@@ -388,14 +466,39 @@ export async function pumpUpstreamSseLines(params: {
   shouldStop: () => boolean;
 }): Promise<{ timedOut: boolean; overflow: boolean }> {
   const { upstream, res, signal, onLine, shouldStop } = params;
-  const decoder = new TextDecoder();
-  let buffer = '';
+  // Byte-level accumulator scanning for LF (0x0a), which never occurs inside multi-byte UTF-8 sequences.
+  let buf = Buffer.allocUnsafe(Math.min(8192, MAX_SSE_BUFFER_BYTES));
+  let bufStart = 0;
+  let bufLen = 0;
   const streamStartedAt = Date.now();
   let timedOut = false;
   let overflow = false;
 
   const abortHandler = () => upstream.destroy();
   signal.addEventListener('abort', abortHandler, { once: true });
+
+  const ensureCapacity = (incomingLen: number): boolean => {
+    const active = bufLen - bufStart;
+    if (active + incomingLen > MAX_SSE_BUFFER_BYTES) return false;
+    if (bufStart > 0 && (bufStart >= 4096 || bufLen + incomingLen > buf.length)) {
+      if (active > 0) buf.copy(buf, 0, bufStart, bufLen);
+      bufStart = 0;
+      bufLen = active;
+    }
+    if (bufLen + incomingLen > buf.length) {
+      let nextCap = buf.length * 2;
+      while (nextCap < bufLen + incomingLen && nextCap < MAX_SSE_BUFFER_BYTES) {
+        nextCap *= 2;
+      }
+      if (nextCap > MAX_SSE_BUFFER_BYTES) nextCap = MAX_SSE_BUFFER_BYTES;
+      const grown = Buffer.allocUnsafe(nextCap);
+      if (active > 0) buf.copy(grown, 0, bufStart, bufLen);
+      buf = grown;
+      bufStart = 0;
+      bufLen = active;
+    }
+    return true;
+  };
 
   try {
     for await (const rawChunk of upstream) {
@@ -406,29 +509,39 @@ export async function pumpUpstreamSseLines(params: {
         break;
       }
       const bufChunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      buffer += decoder.decode(bufChunk, { stream: true });
-      if (Buffer.byteLength(buffer, 'utf8') > MAX_SSE_BUFFER_BYTES) {
+      if (!ensureCapacity(bufChunk.byteLength)) {
         overflow = true;
         upstream.destroy();
         break;
       }
-      let lineStart = 0;
+      bufChunk.copy(buf, bufLen);
+      bufLen += bufChunk.byteLength;
+
       while (true) {
-        const nl = buffer.indexOf('\n', lineStart);
-        if (nl === -1) break;
-        onLine(buffer.slice(lineStart, nl));
-        lineStart = nl + 1;
+        const nl = buf.indexOf(0x0a, bufStart);
+        if (nl === -1 || nl >= bufLen) break;
+        const lineEnd = nl > bufStart && buf[nl - 1] === 0x0d ? nl - 1 : nl;
+        if (lineEnd > bufStart) {
+          onLine(buf.toString('utf8', bufStart, lineEnd));
+        } else {
+          onLine('');
+        }
+        bufStart = nl + 1;
         if (shouldStop()) break;
       }
-      if (lineStart > 0) buffer = buffer.slice(lineStart);
+      if (bufStart === bufLen) {
+        bufStart = 0;
+        bufLen = 0;
+      }
       if (shouldStop()) {
         upstream.destroy();
         break;
       }
     }
-    if (!signal.aborted && !shouldStop() && !timedOut && !overflow) {
-      buffer += decoder.decode();
-      if (buffer.trim()) onLine(buffer);
+    if (!signal.aborted && !shouldStop() && !timedOut && !overflow && bufLen > bufStart) {
+      const tailEnd = buf[bufLen - 1] === 0x0d ? bufLen - 1 : bufLen;
+      const tail = buf.toString('utf8', bufStart, tailEnd);
+      if (tail.trim()) onLine(tail);
     }
   } finally {
     signal.removeEventListener('abort', abortHandler);

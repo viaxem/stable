@@ -511,4 +511,66 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     const parsed = JSON.parse(res.body) as { modules?: Array<{ filename: string; manifest: { id: string } }> };
     assert.ok(Array.isArray(parsed.modules));
   });
+
+  it('accepts *+json Content-Type, returns 404 for missing static files with extensions, and supports vault ETag 304', async () => {
+    const plusJsonRes = await fetch(`${baseUrl}/api/test/gemini`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/vnd.stable+json' },
+      body: JSON.stringify({ model: 'gemini-1.5-pro' }),
+    });
+    assert.equal(plusJsonRes.status, 400, '*+json must pass the 415 content-type check');
+
+    const missingFont = await fetch(`${baseUrl}/missing-font.woff2`);
+    assert.equal(missingFont.status, 404);
+    const missingJs = await fetch(`${baseUrl}/missing-root.js`);
+    assert.equal(missingJs.status, 404);
+
+    // Ensure vault exists and check ETag / 304
+    const pull1 = await fetch(`${baseUrl}/api/vault/pull`);
+    if (pull1.status === 200) {
+      const etag = pull1.headers.get('etag');
+      assert.ok(etag && etag.startsWith('"v'), 'Vault pull must emit deterministic ETag');
+      await pull1.arrayBuffer();
+      const pull304 = await fetch(`${baseUrl}/api/vault/pull`, {
+        headers: { 'If-None-Match': etag },
+      });
+      assert.equal(pull304.status, 304);
+      assert.equal(pull304.headers.get('etag'), etag);
+      assert.equal((await pull304.arrayBuffer()).byteLength, 0);
+    }
+  });
+
+  it('validates strict base64/data-URI audio and frames multi-byte UTF-8 SSE chunks accurately', async () => {
+    const { decodeBase64Capped } = await import('./server/audio');
+    const { pumpUpstreamSseLines } = await import('./server/http');
+    const { Readable } = await import('node:stream');
+
+    assert.equal(decodeBase64Capped('not-valid-base64!!!', 1024), null);
+    assert.equal(decodeBase64Capped('abc', 1024), null);
+    const fromDataUri = decodeBase64Capped('data:audio/webm;base64,AQIDBA==', 1024);
+    assert.ok(fromDataUri);
+    assert.deepEqual([...fromDataUri], [1, 2, 3, 4]);
+    assert.equal(decodeBase64Capped('AQIDBA==', 3), null);
+
+    // Split a 4-byte emoji (🚀) and CJK text across 3-byte chunks to ensure byte-level framing never corrupts UTF-8
+    const ssePayload = Buffer.from('data: {"delta":"hello 🚀 世界"}\r\n\r\ndata: {"delta":"ok"}\n\n', 'utf8');
+    const chunks: Buffer[] = [];
+    for (let i = 0; i < ssePayload.length; i += 3) {
+      chunks.push(ssePayload.subarray(i, i + 3));
+    }
+    const lines: string[] = [];
+    const ac = new AbortController();
+    const res = await pumpUpstreamSseLines({
+      upstream: Readable.from(chunks) as unknown as http.IncomingMessage,
+      res: { destroyed: false } as unknown as Parameters<typeof pumpUpstreamSseLines>[0]['res'],
+      signal: ac.signal,
+      onLine: (line) => {
+        if (line) lines.push(line);
+      },
+      shouldStop: () => false,
+    });
+    assert.equal(res.overflow, false);
+    assert.equal(res.timedOut, false);
+    assert.deepEqual(lines, ['data: {"delta":"hello 🚀 世界"}', 'data: {"delta":"ok"}']);
+  });
 });

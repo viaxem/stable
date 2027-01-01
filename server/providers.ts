@@ -168,6 +168,7 @@ export function registerAnthropicRoutes(app: express.Express): void {
         res.status(status).json({ error: sanitizeUpstreamError(errText, status) });
         return;
       }
+      upstream.resume();
       res.json({ ok: true, model: rawModel });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Anthropic connection test failed.';
@@ -456,9 +457,9 @@ export function registerAnthropicRoutes(app: express.Express): void {
                 }
               } else if (ev.type === 'content_block_delta' && ev.delta) {
                 if (ev.delta.type === 'thinking_delta' && typeof ev.delta.thinking === 'string' && ev.delta.thinking) {
-                  sse.sendJson({ reasoning: ev.delta.thinking });
+                  sse.sendKv('reasoning', ev.delta.thinking);
                 } else if (ev.delta.type === 'text_delta' && typeof ev.delta.text === 'string' && ev.delta.text) {
-                  sse.sendJson({ delta: ev.delta.text });
+                  sse.sendKv('delta', ev.delta.text);
                 }
               } else if (ev.type === 'message_delta' && ev.usage) {
                 if (typeof ev.usage.input_tokens === 'number') promptTokens = ev.usage.input_tokens;
@@ -479,7 +480,7 @@ export function registerAnthropicRoutes(app: express.Express): void {
 
       if (!sse.isClosed()) {
         if (streamError) {
-          sse.sendJson({ error: streamError });
+          sse.sendKv('error', streamError);
         } else {
           if (promptTokens !== undefined || completionTokens !== undefined) {
             sse.sendJson({
@@ -828,7 +829,7 @@ export function registerOpenAiRoutes(app: express.Express): void {
                   parsedChunk?.choices?.[0]?.delta?.reasoning ??
                   '';
                 if (typeof reasoningDelta === 'string' && reasoningDelta.length > 0) {
-                  sse.sendJson({ reasoning: reasoningDelta });
+                  sse.sendKv('reasoning', reasoningDelta);
                 }
               }
               const delta =
@@ -837,7 +838,7 @@ export function registerOpenAiRoutes(app: express.Express): void {
                 parsedChunk?.content ??
                 '';
               if (typeof delta === 'string' && delta.length > 0) {
-                sse.sendJson({ delta });
+                sse.sendKv('delta', delta);
               }
               if (parsedChunk?.usage && typeof parsedChunk.usage === 'object') {
                 const u = parsedChunk.usage as { prompt_tokens?: unknown; completion_tokens?: unknown };
@@ -868,7 +869,7 @@ export function registerOpenAiRoutes(app: express.Express): void {
 
       if (!sse.isClosed()) {
         if (streamError) {
-          sse.sendJson({ error: streamError });
+          sse.sendKv('error', streamError);
         } else {
           sse.sendJson({ done: true });
         }

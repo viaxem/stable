@@ -86,41 +86,114 @@ export function releaseInflightBodyBytes(bytes: number): void {
   activeInflightBodyBytes = Math.max(0, activeInflightBodyBytes - safeBytes);
 }
 
-function cloneSafeJson(value: unknown, depth: number): unknown {
+function cloneSafeJson(
+  value: unknown,
+  depth: number,
+  budget: { chars: number },
+  seen: Set<object>
+): unknown {
   if (depth > MAX_ADDITIONAL_PARAMS_DEPTH) {
     throw new Error('Additional parameters nesting limit exceeded.');
   }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('Non-finite number rejected.');
+  if (value === null) {
+    budget.chars += 4;
+    if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+      throw new Error('Additional parameters size limit exceeded.');
+    }
+    return null;
+  }
+  const t = typeof value;
+  if (t === 'string') {
+    budget.chars += (value as string).length + 2;
+    if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+      throw new Error('Additional parameters size limit exceeded.');
+    }
     return value;
   }
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneSafeJson(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = Object.create(null);
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (UNSAFE_JSON_KEYS.has(k)) continue;
-      out[k] = cloneSafeJson(v, depth + 1);
+  if (t === 'boolean') {
+    budget.chars += value ? 4 : 5;
+    if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+      throw new Error('Additional parameters size limit exceeded.');
     }
-    return { ...out };
+    return value;
+  }
+  if (t === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Non-finite number rejected.');
+    budget.chars += 12;
+    if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+      throw new Error('Additional parameters size limit exceeded.');
+    }
+    return value;
+  }
+  if (t === 'object') {
+    const obj = value as object;
+    if (seen.has(obj)) throw new Error('Circular reference rejected.');
+    seen.add(obj);
+    try {
+      if (Array.isArray(obj)) {
+        budget.chars += 2;
+        if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+          throw new Error('Additional parameters size limit exceeded.');
+        }
+        const arr = new Array<unknown>(obj.length);
+        for (let i = 0; i < obj.length; i += 1) {
+          const item = cloneSafeJson(obj[i], depth + 1, budget, seen);
+          arr[i] = item === undefined ? null : item;
+          budget.chars += 1;
+        }
+        if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+          throw new Error('Additional parameters size limit exceeded.');
+        }
+        return arr;
+      }
+      const proto = Object.getPrototypeOf(obj);
+      if (proto !== Object.prototype && proto !== null) {
+        return undefined;
+      }
+      budget.chars += 2;
+      if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+        throw new Error('Additional parameters size limit exceeded.');
+      }
+      const out: Record<string, unknown> = {};
+      const keys = Object.keys(obj);
+      for (let i = 0; i < keys.length; i += 1) {
+        const k = keys[i];
+        if (UNSAFE_JSON_KEYS.has(k)) continue;
+        const cloned = cloneSafeJson((obj as Record<string, unknown>)[k], depth + 1, budget, seen);
+        if (cloned !== undefined) {
+          budget.chars += k.length + 4;
+          if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) {
+            throw new Error('Additional parameters size limit exceeded.');
+          }
+          out[k] = cloned;
+        }
+      }
+      return out;
+    } finally {
+      seen.delete(obj);
+    }
   }
   return undefined;
 }
 
 export function sanitizeAdditionalParams(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const proto = Object.getPrototypeOf(raw);
+  if (proto !== Object.prototype && proto !== null) return {};
   try {
-    const text = JSON.stringify(raw);
-    if (text.length > MAX_ADDITIONAL_PARAMS_CHARS) return {};
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const clean: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+    const budget = { chars: 2 };
+    const seen = new Set<object>([raw as object]);
+    const keys = Object.keys(raw);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
       if (UNSAFE_JSON_KEYS.has(key) || RESERVED_PROXY_PARAM_KEYS.has(key.toLowerCase())) continue;
-      const cloned = cloneSafeJson(val, 1);
-      if (cloned !== undefined) clean[key] = cloned;
+      const cloned = cloneSafeJson((raw as Record<string, unknown>)[key], 1, budget, seen);
+      if (cloned !== undefined) {
+        budget.chars += key.length + 4;
+        if (budget.chars > MAX_ADDITIONAL_PARAMS_CHARS) return {};
+        clean[key] = cloned;
+      }
     }
     return clean;
   } catch {
@@ -601,8 +674,13 @@ export async function validateExternalOpenAiUrl(
     }
     if (!cached || now >= cached.expiresAt) {
       if (!dnsCache.has(cleanHost) && dnsCache.size >= MAX_DNS_CACHE_ENTRIES) {
-        const oldest = dnsCache.keys().next().value;
-        if (oldest !== undefined) dnsCache.delete(oldest);
+        for (const [k, entry] of dnsCache) {
+          if (now >= entry.expiresAt) dnsCache.delete(k);
+        }
+        if (dnsCache.size >= MAX_DNS_CACHE_ENTRIES) {
+          const oldest = dnsCache.keys().next().value;
+          if (oldest !== undefined) dnsCache.delete(oldest);
+        }
       }
       dnsCache.set(cleanHost, { records, expiresAt: now + DNS_CACHE_TTL_MS });
     }

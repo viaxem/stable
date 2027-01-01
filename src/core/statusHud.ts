@@ -351,13 +351,13 @@ export function sanitizeStatusHudConfig(raw: unknown): StatusHudConfig {
     if (!clean || seenSlots.has(key)) continue;
     seenSlots.add(key);
     slots.push(clean);
-    if (slots.length >= 12) break;
+    if (slots.length >= 48) break;
   }
 
   const customFields: StatusHudCustomField[] = [];
   const seenCustom = new Set<string>();
   if (Array.isArray(obj.customFields)) {
-    for (let i = 0; i < obj.customFields.length && customFields.length < 16; i++) {
+    for (let i = 0; i < obj.customFields.length && customFields.length < 64; i++) {
       const entry = obj.customFields[i];
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const rec = stripPrototypeKeys(entry) as Record<string, unknown>;
@@ -416,7 +416,7 @@ export function sanitizeStatusHudConfig(raw: unknown): StatusHudConfig {
     injectPromptHint: obj.injectPromptHint !== false,
     showInlineDeltas: obj.showInlineDeltas !== false,
     customTag,
-    customPromptHint: safeStr(obj.customPromptHint, 800, ''),
+    customPromptHint: safeStr(obj.customPromptHint, 8000, ''),
     vitals: {
       hp: sanitizeVital(vitalsObj.hp, DEFAULT_STATUS_HUD_CONFIG.vitals.hp),
       mp: sanitizeVital(vitalsObj.mp, DEFAULT_STATUS_HUD_CONFIG.vitals.mp),
@@ -545,7 +545,7 @@ export function parseInventoryItems(raw: string | undefined): StatusHudInventory
         out.push({ name: part.slice(0, 64), qty: 1 });
       }
     }
-    if (out.length >= 100) break;
+    if (out.length >= 500) break;
   }
   return out;
 }
@@ -653,7 +653,7 @@ export function parseConditions(raw: string | undefined): StatusHudCondition[] {
         ...(turns !== undefined ? { turns } : {}),
         ...(note ? { note } : {}),
       });
-      if (out.length >= 32) break;
+      if (out.length >= 128) break;
     }
     return out;
   } catch {
@@ -712,7 +712,7 @@ export function parseAttributes(raw: string | undefined): StatusHudAttributeEntr
       };
     })
     .filter((entry) => Boolean(entry.key))
-    .slice(0, 24);
+    .slice(0, 128);
 }
 
 export function serializeAttributes(entries: StatusHudAttributeEntry[]): string {

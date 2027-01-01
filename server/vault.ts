@@ -65,21 +65,54 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
     return null;
   };
 
+  let cachedMeta: { metaPath: string; mtimeMs: number; size: number; meta: VaultMeta } | null = null;
+
+  const makeVaultEtag = (revision: number, updatedAt: number, sizeBytes: number): string =>
+    `"v${revision}-${Math.trunc(updatedAt)}-${sizeBytes}"`;
+
+  const ifNoneMatchMatches = (header: string | string[] | undefined, etag: string): boolean => {
+    if (!header) return false;
+    const raw = Array.isArray(header) ? header.join(',') : header;
+    if (raw.trim() === '*') return true;
+    const bare = etag.startsWith('W/') ? etag.slice(2) : etag;
+    for (const part of raw.split(',')) {
+      const token = part.trim();
+      if (!token) continue;
+      const tokenBare = token.startsWith('W/') ? token.slice(2) : token;
+      if (token === etag || tokenBare === bare) return true;
+    }
+    return false;
+  };
+
   const readVaultMeta = async (metaPath: string): Promise<VaultMeta | null> => {
     try {
-      assertVaultPath(metaPath);
+      const stat = await statVaultFileIfExists(metaPath);
+      if (!stat || !stat.isFile()) {
+        if (cachedMeta?.metaPath === metaPath) cachedMeta = null;
+        return null;
+      }
+      if (
+        cachedMeta &&
+        cachedMeta.metaPath === metaPath &&
+        cachedMeta.mtimeMs === stat.mtimeMs &&
+        cachedMeta.size === stat.size
+      ) {
+        return cachedMeta.meta;
+      }
       const rawText = await fs.promises.readFile(metaPath, 'utf8');
       const raw = JSON.parse(rawText);
       const revision = Number(raw?.revision);
       const sizeBytes = Number(raw?.sizeBytes);
       const updatedAt = Number(raw?.updatedAt);
       if (!Number.isSafeInteger(revision) || revision < 0) return null;
-      return {
+      const meta: VaultMeta = {
         revision,
         sizeBytes: Number.isFinite(sizeBytes) && sizeBytes >= 0 ? sizeBytes : 0,
         updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
         deviceId: typeof raw?.deviceId === 'string' ? raw.deviceId.slice(0, 64) : null,
       };
+      cachedMeta = { metaPath, mtimeMs: stat.mtimeMs, size: stat.size, meta };
+      return meta;
     } catch {
       return null;
     }
@@ -199,17 +232,30 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
         const hadPrevPrimary = (await statVaultFileIfExists(vaultSnapshotFile)) !== null;
         if (hadPrevPrimary) {
           try {
-            await fs.promises.copyFile(vaultSnapshotFile, bakSnap);
-          } catch (bakErr) {
-            await unlinkQuietly(tmpSnap);
-            await unlinkQuietly(tmpMeta);
-            await unlinkQuietly(bakSnap);
-            throw bakErr;
+            await fs.promises.link(vaultSnapshotFile, bakSnap);
+          } catch (linkErr) {
+            const code = (linkErr as NodeJS.ErrnoException)?.code;
+            if (code === 'EXDEV' || code === 'EPERM' || code === 'ENOTSUP' || code === 'EACCES') {
+              try {
+                await fs.promises.copyFile(vaultSnapshotFile, bakSnap);
+              } catch (bakErr) {
+                await unlinkQuietly(tmpSnap);
+                await unlinkQuietly(tmpMeta);
+                await unlinkQuietly(bakSnap);
+                throw bakErr;
+              }
+            } else {
+              await unlinkQuietly(tmpSnap);
+              await unlinkQuietly(tmpMeta);
+              await unlinkQuietly(bakSnap);
+              throw linkErr;
+            }
           }
         }
         try {
           await fs.promises.rename(tmpSnap, vaultSnapshotFile);
           await fs.promises.rename(tmpMeta, vaultMetaFile);
+          cachedMeta = null;
         } catch (renameErr) {
           if (hadPrevPrimary && (await statVaultFileIfExists(bakSnap)) !== null) {
             try {
@@ -241,8 +287,9 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
     }
   });
 
-  app.get('/api/vault/pull', async (_req, res) => {
+  app.get('/api/vault/pull', async (req, res) => {
     try {
+      const ifNoneMatch = req.headers['if-none-match'];
       const result = await withVaultLock(async () => {
         const effective = await resolveEffectiveVaultPaths();
         if (!effective) return { kind: 'not_found' as const };
@@ -250,13 +297,22 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
           return { kind: 'invalid' as const };
         }
         const meta = await readVaultMeta(effective.metaPath);
-        const data = await fs.promises.readFile(effective.snapPath);
+        const revision = meta && meta.revision >= 1 ? meta.revision : 1;
+        const updatedAt = meta?.updatedAt || effective.stat.mtimeMs;
+        const deviceId = meta?.deviceId || null;
+        const etag = makeVaultEtag(revision, updatedAt, effective.stat.size);
+        if (ifNoneMatchMatches(ifNoneMatch, etag)) {
+          return { kind: 'not_modified' as const, etag, revision, updatedAt, deviceId };
+        }
+        const fh = await fs.promises.open(effective.snapPath, 'r');
         return {
           kind: 'ok' as const,
-          data,
-          revision: meta && meta.revision >= 1 ? meta.revision : 1,
-          updatedAt: meta?.updatedAt || effective.stat.mtimeMs,
-          deviceId: meta?.deviceId || null,
+          fh,
+          size: effective.stat.size,
+          etag,
+          revision,
+          updatedAt,
+          deviceId,
         };
       });
       if (result.kind === 'not_found') {
@@ -267,11 +323,28 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
         res.status(500).json({ error: 'Stored vault snapshot is invalid.' });
         return;
       }
-      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('ETag', result.etag);
       res.setHeader('X-Stable-Vault-Revision', String(result.revision));
       res.setHeader('X-Stable-Vault-Updated-At', String(result.updatedAt));
       if (result.deviceId) res.setHeader('X-Stable-Vault-Device', result.deviceId);
-      res.status(200).send(result.data);
+      if (result.kind === 'not_modified') {
+        res.status(304).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(result.size));
+      res.status(200);
+      const stream = result.fh.createReadStream({ autoClose: true });
+      const onClose = () => {
+        if (!res.writableEnded) stream.destroy();
+      };
+      res.once('close', onClose);
+      stream.once('end', () => res.off('close', onClose));
+      stream.once('error', () => {
+        res.off('close', onClose);
+        if (!res.destroyed && !res.writableEnded) res.destroy();
+      });
+      stream.pipe(res);
     } catch {
       res.status(500).json({ error: 'Failed to read encrypted vault snapshot.' });
     }

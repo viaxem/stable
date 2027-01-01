@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import type express from 'express';
 import {
@@ -47,12 +48,24 @@ export function resolveGeminiApiKey(overrideApiKey?: string): string {
   return apiKey;
 }
 
+const MAX_CACHED_GEMINI_CLIENTS = 16;
+const geminiClientCache = new Map<string, GoogleGenAI>();
+
 export function createGeminiClient(overrideApiKey?: string): GoogleGenAI {
   const apiKey = resolveGeminiApiKey(overrideApiKey);
-  return new GoogleGenAI({
+  const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+  const cached = geminiClientCache.get(keyHash);
+  if (cached) return cached;
+  if (geminiClientCache.size >= MAX_CACHED_GEMINI_CLIENTS) {
+    const oldest = geminiClientCache.keys().next().value;
+    if (oldest !== undefined) geminiClientCache.delete(oldest);
+  }
+  const client = new GoogleGenAI({
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+  geminiClientCache.set(keyHash, client);
+  return client;
 }
 
 function extractNodeText(node: unknown): string {
@@ -601,7 +614,7 @@ export function registerGeminiRoutes(app: express.Express): void {
             };
             if (deltaObj.type === 'text') {
               const outChunk = extractNodeText(deltaObj.text) || extractNodeText(deltaObj.content);
-              if (outChunk) sse.sendJson({ delta: outChunk });
+              if (outChunk) sse.sendKv('delta', outChunk);
             } else if (
               requestReasoning &&
               (deltaObj.type === 'thought' || deltaObj.type === 'thought_summary')
@@ -612,7 +625,7 @@ export function registerGeminiRoutes(app: express.Express): void {
                 extractNodeText(deltaObj.summary);
               if (thoughtText) {
                 streamedThoughtDeltaInCurrentStep = true;
-                sse.sendJson({ reasoning: thoughtText });
+                sse.sendKv('reasoning', thoughtText);
               } else {
                 sse.write(': thinking\n\n');
               }
@@ -624,7 +637,7 @@ export function registerGeminiRoutes(app: express.Express): void {
               const stepObj = (event as { step?: { type?: string; summary?: unknown } }).step;
               if (stepObj?.type === 'thought' && Array.isArray(stepObj.summary)) {
                 const sumText = extractNodeText(stepObj.summary);
-                if (sumText) sse.sendJson({ reasoning: sumText });
+                if (sumText) sse.sendKv('reasoning', sumText);
               }
             }
             streamedThoughtDeltaInCurrentStep = false;
@@ -646,7 +659,7 @@ export function registerGeminiRoutes(app: express.Express): void {
 
         if (!closed && !sse.isClosed()) {
           if (streamErrorMsg) {
-            sse.sendJson({ error: sanitizeUpstreamError(streamErrorMsg, 502) });
+            sse.sendKv('error', sanitizeUpstreamError(streamErrorMsg, 502));
           } else {
             if (latestUsage) sse.sendJson({ usage: latestUsage });
             sse.sendJson({ done: true });

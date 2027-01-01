@@ -125,10 +125,18 @@ async function readSseStream(
       let lineStart = 0;
       let nlIdx = buffer.indexOf('\n', lineStart);
       while (nlIdx !== -1) {
-        const rawLine = buffer.slice(lineStart, nlIdx);
+        if (
+          nlIdx > lineStart &&
+          !(nlIdx === lineStart + 1 && buffer.charCodeAt(lineStart) === 13)
+        ) {
+          const rawLine = buffer.slice(lineStart, nlIdx);
+          processLine(rawLine);
+          if (sawDone) {
+            lineStart = nlIdx + 1;
+            break;
+          }
+        }
         lineStart = nlIdx + 1;
-        processLine(rawLine);
-        if (sawDone) break;
         nlIdx = buffer.indexOf('\n', lineStart);
       }
 

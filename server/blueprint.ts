@@ -2,9 +2,11 @@ import fs from 'fs';
 import path from 'path';
 
 const MAX_RUST_BLUEPRINT_BYTES = 2 * 1024 * 1024;
-const MAX_RUST_FILES = 64;
-const MAX_MODULE_FILE_BYTES = 256 * 1024;
-const MAX_DISCOVERED_MODULES = 64;
+const MAX_RUST_FILES = 128;
+const MAX_MODULE_FILE_BYTES = 1024 * 1024;
+const MAX_DISCOVERED_MODULES = 256;
+const BLUEPRINT_CACHE_TTL_MS = 2_000;
+const MODULES_CACHE_TTL_MS = 2_000;
 const SAFE_MODULE_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\.json$/;
 const SAFE_RUST_REL_RE = /^[a-zA-Z0-9_./-]+\.rs$/;
 
@@ -20,12 +22,29 @@ export interface RustBlueprintResponse {
   files: BlueprintFileEntry[];
 }
 
+export interface TackRoomModuleEntry {
+  filename: string;
+  manifest: Record<string, unknown>;
+}
+
 interface BlueprintCacheEntry {
+  rootDir: string;
   fingerprint: string;
+  checkedAt: number;
   payload: RustBlueprintResponse;
+  jsonBuffer: Buffer;
+}
+
+interface ModulesCacheEntry {
+  rootDir: string;
+  fingerprint: string;
+  checkedAt: number;
+  modules: TackRoomModuleEntry[];
+  jsonBuffer: Buffer;
 }
 
 let rustBlueprintCache: BlueprintCacheEntry | null = null;
+let modulesCache: ModulesCacheEntry | null = null;
 
 function collectRustSources(srcDir: string, realBase: string, out: string[]): void {
   if (!fs.existsSync(srcDir) || out.length >= MAX_RUST_FILES) return;
@@ -52,7 +71,16 @@ function collectRustSources(srcDir: string, realBase: string, out: string[]): vo
   }
 }
 
-export function readRustBlueprintFiles(rootDir: string): RustBlueprintResponse | null {
+function getRustBlueprintCache(rootDir: string): BlueprintCacheEntry | null {
+  const now = Date.now();
+  if (
+    rustBlueprintCache &&
+    rustBlueprintCache.rootDir === rootDir &&
+    now - rustBlueprintCache.checkedAt < BLUEPRINT_CACHE_TTL_MS
+  ) {
+    return rustBlueprintCache;
+  }
+
   const baseDir = path.resolve(rootDir, 'rust-server');
   const cargoPath = path.resolve(baseDir, 'Cargo.toml');
   const srcDir = path.resolve(baseDir, 'src');
@@ -82,8 +110,13 @@ export function readRustBlueprintFiles(rootDir: string): RustBlueprintResponse |
     .map((s) => `${s.rel}:${s.mtimeMs}:${s.size}`)
     .join('|')}`;
 
-  if (rustBlueprintCache && rustBlueprintCache.fingerprint === fingerprint) {
-    return rustBlueprintCache.payload;
+  if (
+    rustBlueprintCache &&
+    rustBlueprintCache.rootDir === rootDir &&
+    rustBlueprintCache.fingerprint === fingerprint
+  ) {
+    rustBlueprintCache.checkedAt = now;
+    return rustBlueprintCache;
   }
 
   const cargoToml = fs.readFileSync(realCargo, 'utf8');
@@ -101,30 +134,65 @@ export function readRustBlueprintFiles(rootDir: string): RustBlueprintResponse |
   }
 
   const payload: RustBlueprintResponse = { cargoToml, mainRs, files };
-  rustBlueprintCache = { fingerprint, payload };
-  return payload;
+  const entry: BlueprintCacheEntry = {
+    rootDir,
+    fingerprint,
+    checkedAt: now,
+    payload,
+    jsonBuffer: Buffer.from(JSON.stringify(payload), 'utf8'),
+  };
+  rustBlueprintCache = entry;
+  return entry;
 }
 
-export function readTackRoomModules(
-  rootDir: string
-): Array<{ filename: string; manifest: Record<string, unknown> }> {
+export function readRustBlueprintFiles(rootDir: string): RustBlueprintResponse | null {
+  return getRustBlueprintCache(rootDir)?.payload ?? null;
+}
+
+export function readRustBlueprintJsonBuffer(rootDir: string): Buffer | null {
+  return getRustBlueprintCache(rootDir)?.jsonBuffer ?? null;
+}
+
+const EMPTY_MODULES_JSON = Buffer.from('{"modules":[]}', 'utf8');
+
+function getTackRoomModulesCache(rootDir: string): ModulesCacheEntry | null {
+  const now = Date.now();
+  if (
+    modulesCache &&
+    modulesCache.rootDir === rootDir &&
+    now - modulesCache.checkedAt < MODULES_CACHE_TTL_MS
+  ) {
+    return modulesCache;
+  }
+
   const modulesDir = path.resolve(rootDir, 'modules');
-  if (!fs.existsSync(modulesDir)) return [];
+  if (!fs.existsSync(modulesDir)) {
+    const empty: ModulesCacheEntry = {
+      rootDir,
+      fingerprint: 'missing',
+      checkedAt: now,
+      modules: [],
+      jsonBuffer: EMPTY_MODULES_JSON,
+    };
+    modulesCache = empty;
+    return empty;
+  }
   let realBase: string;
   try {
     realBase = fs.realpathSync(modulesDir);
   } catch {
-    return [];
+    return null;
   }
   let dirEntries: fs.Dirent[];
   try {
     dirEntries = fs.readdirSync(realBase, { withFileTypes: true });
   } catch {
-    return [];
+    return null;
   }
-  const results: Array<{ filename: string; manifest: Record<string, unknown> }> = [];
+
+  const candidates: Array<{ name: string; fullPath: string; mtimeMs: number; size: number }> = [];
   for (const entry of dirEntries) {
-    if (results.length >= MAX_DISCOVERED_MODULES) break;
+    if (candidates.length >= MAX_DISCOVERED_MODULES) break;
     if (!entry.isFile() || !SAFE_MODULE_FILENAME_RE.test(entry.name)) continue;
     const candidate = path.resolve(realBase, entry.name);
     if (!candidate.startsWith(realBase + path.sep)) continue;
@@ -133,16 +201,48 @@ export function readTackRoomModules(
       if (!lstat.isFile() || lstat.isSymbolicLink() || lstat.size > MAX_MODULE_FILE_BYTES) {
         continue;
       }
-      const rawText = fs.readFileSync(candidate, 'utf8');
+      candidates.push({ name: entry.name, fullPath: candidate, mtimeMs: lstat.mtimeMs, size: lstat.size });
+    } catch {
+      // Skip unreadable entries
+    }
+  }
+  candidates.sort((a, b) => a.name.localeCompare(b.name));
+  const fingerprint = candidates.map((c) => `${c.name}:${c.mtimeMs}:${c.size}`).join('|');
+
+  if (modulesCache && modulesCache.rootDir === rootDir && modulesCache.fingerprint === fingerprint) {
+    modulesCache.checkedAt = now;
+    return modulesCache;
+  }
+
+  const results: TackRoomModuleEntry[] = [];
+  for (const c of candidates) {
+    try {
+      const rawText = fs.readFileSync(c.fullPath, 'utf8');
       const parsed = JSON.parse(rawText) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
       const obj = parsed as Record<string, unknown>;
       if (typeof obj.id !== 'string' || typeof obj.name !== 'string') continue;
-      results.push({ filename: entry.name, manifest: obj });
+      results.push({ filename: c.name, manifest: obj });
     } catch {
       // Skip unreadable or malformed module JSON files cleanly
     }
   }
-  results.sort((a, b) => a.filename.localeCompare(b.filename));
-  return results;
+
+  const entry: ModulesCacheEntry = {
+    rootDir,
+    fingerprint,
+    checkedAt: now,
+    modules: results,
+    jsonBuffer: Buffer.from(JSON.stringify({ modules: results }), 'utf8'),
+  };
+  modulesCache = entry;
+  return entry;
+}
+
+export function readTackRoomModules(rootDir: string): TackRoomModuleEntry[] {
+  return getTackRoomModulesCache(rootDir)?.modules ?? [];
+}
+
+export function readTackRoomModulesJsonBuffer(rootDir: string): Buffer {
+  return getTackRoomModulesCache(rootDir)?.jsonBuffer ?? EMPTY_MODULES_JSON;
 }

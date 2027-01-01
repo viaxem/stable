@@ -173,7 +173,7 @@ export interface ParsedProseBlocks {
 }
 
 const PROSE_BLOCK_CACHE_MAX = 256;
-const PROSE_BLOCK_CACHE_MAX_LEN = 16_384;
+const PROSE_BLOCK_CACHE_MAX_LEN = 65_536;
 const proseBlockCache = new Map<string, ParsedProseBlocks>();
 
 export function clearProseBlockCache(): void {

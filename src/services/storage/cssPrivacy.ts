@@ -1,4 +1,5 @@
 function stripCssComments(css: string): string {
+  if (!css.includes('/*')) return css;
   let out = css;
   let prev: string;
   do {
@@ -22,10 +23,13 @@ function advanceCssStringEscape(src: string, idx: number): number {
 
 function decodeCssEscapes(css: string): string {
   const withoutComments = stripCssComments(css);
+  if (!withoutComments.includes('\\')) return withoutComments;
   const escRe = /\\(?:([0-9a-fA-F]{1,6})[\t \r\n\f]?|(?:\r\n|[\n\r\f])|([^\n\r\f]))/y;
   let out = '';
+  let lastFlushed = 0;
   let quote: string | null = null;
   let i = 0;
+  let decodedAny = false;
 
   while (i < withoutComments.length) {
     const ch = withoutComments[i];
@@ -33,6 +37,8 @@ function decodeCssEscapes(css: string): string {
       escRe.lastIndex = i;
       const m = escRe.exec(withoutComments);
       if (m) {
+        decodedAny = true;
+        if (i > lastFlushed) out += withoutComments.slice(lastFlushed, i);
         const hex = m[1];
         const escapedChar = m[2];
         let decoded = '';
@@ -54,6 +60,7 @@ function decodeCssEscapes(css: string): string {
           out += decoded;
         }
         i = escRe.lastIndex;
+        lastFlushed = i;
         continue;
       }
     }
@@ -61,22 +68,24 @@ function decodeCssEscapes(css: string): string {
       if (isCssNewline(ch) || ch === quote) {
         quote = null;
       }
-      out += ch;
       i += 1;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
     }
-    out += ch;
     i += 1;
   }
 
-  return stripCssComments(out);
+  if (!decodedAny) return withoutComments;
+  if (lastFlushed < withoutComments.length) out += withoutComments.slice(lastFlushed);
+  return out.includes('/*') ? stripCssComments(out) : out;
 }
 
 export function stripStyleBreakout(css: string): string {
-  let out = String(css || '');
+  const input = String(css || '');
+  if (!/<\/?\s*style/i.test(input)) return input;
+  let out = input;
   let prev: string;
   do {
     prev = out;
@@ -166,8 +175,15 @@ function isAllowedCssUrlValue(rawInner: string): boolean {
   return false;
 }
 
+const CSS_URL_FAST_RE = /(?:url|src)\s*\(/i;
+const CSS_IMAGE_SET_FAST_RE = /(?:image-set|cross-fade|image)\s*\(/i;
+const CSS_IMPORT_FAST_RE = /@import\b/i;
+const CSS_FONT_FACE_FAST_RE = /@font-face\s*\{/i;
+
 function sanitizeCssUrlCalls(css: string): { text: string; blockedCount: number } {
+  if (!CSS_URL_FAST_RE.test(css)) return { text: css, blockedCount: 0 };
   let out = '';
+  let lastFlushed = 0;
   let i = 0;
   let quote: string | null = null;
   let blockedCount = 0;
@@ -177,19 +193,15 @@ function sanitizeCssUrlCalls(css: string): { text: string; blockedCount: number 
     const ch = css[i];
     if (quote) {
       if (ch === '\\' && i + 1 < css.length) {
-        const step = advanceCssStringEscape(css, i);
-        out += css.slice(i, i + step);
-        i += step;
+        i += advanceCssStringEscape(css, i);
         continue;
       }
-      out += ch;
       if (isCssNewline(ch) || ch === quote) quote = null;
       i += 1;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       i += 1;
       continue;
     }
@@ -202,25 +214,26 @@ function sanitizeCssUrlCalls(css: string): { text: string; blockedCount: number 
         const closeIdx = findBalancedCloseParen(css, openIdx);
         if (closeIdx === -1) {
           blockedCount += 1;
-          out += 'none';
+          out += css.slice(lastFlushed, i) + 'none';
+          lastFlushed = css.length;
           break;
         }
         const inner = css.slice(openIdx + 1, closeIdx);
-        if (isAllowedCssUrlValue(inner)) {
-          out += css.slice(i, closeIdx + 1);
-        } else {
+        if (!isAllowedCssUrlValue(inner)) {
           blockedCount += 1;
-          out += 'none';
+          out += css.slice(lastFlushed, i) + 'none';
+          lastFlushed = closeIdx + 1;
         }
         i = closeIdx + 1;
         continue;
       }
     }
 
-    out += ch;
     i += 1;
   }
 
+  if (lastFlushed === 0) return { text: css, blockedCount };
+  if (lastFlushed < css.length) out += css.slice(lastFlushed);
   return { text: out, blockedCount };
 }
 
@@ -241,7 +254,9 @@ function hasUnsafeBareStringInImageSet(inner: string): boolean {
 }
 
 function sanitizeCssImageSetCalls(css: string): string {
+  if (!CSS_IMAGE_SET_FAST_RE.test(css)) return css;
   let out = '';
+  let lastFlushed = 0;
   let i = 0;
   let quote: string | null = null;
   const re = /(?:(?:(?:-webkit-|-moz-)?(?:image-set|cross-fade)|image)\s*\()/iy;
@@ -250,19 +265,15 @@ function sanitizeCssImageSetCalls(css: string): string {
     const ch = css[i];
     if (quote) {
       if (ch === '\\' && i + 1 < css.length) {
-        const step = advanceCssStringEscape(css, i);
-        out += css.slice(i, i + step);
-        i += step;
+        i += advanceCssStringEscape(css, i);
         continue;
       }
-      out += ch;
       if (isCssNewline(ch) || ch === quote) quote = null;
       i += 1;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       i += 1;
       continue;
     }
@@ -277,49 +288,51 @@ function sanitizeCssImageSetCalls(css: string): string {
         const openIdx = i + m[0].length - 1;
         const closeIdx = findBalancedCloseParen(css, openIdx);
         if (closeIdx === -1) {
-          out += 'none';
+          out += css.slice(lastFlushed, i) + 'none';
+          lastFlushed = css.length;
           break;
         }
         const inner = css.slice(openIdx + 1, closeIdx);
         const urlSan = sanitizeCssUrlCalls(inner);
         if (urlSan.blockedCount > 0 || hasUnsafeBareStringInImageSet(urlSan.text)) {
-          out += 'none';
-        } else {
-          out += `${css.slice(i, openIdx + 1)}${urlSan.text})`;
+          out += css.slice(lastFlushed, i) + 'none';
+          lastFlushed = closeIdx + 1;
+        } else if (urlSan.text !== inner) {
+          out += `${css.slice(lastFlushed, openIdx + 1)}${urlSan.text})`;
+          lastFlushed = closeIdx + 1;
         }
         i = closeIdx + 1;
         continue;
       }
     }
 
-    out += ch;
     i += 1;
   }
 
+  if (lastFlushed === 0) return css;
+  if (lastFlushed < css.length) out += css.slice(lastFlushed);
   return out;
 }
 
 function stripCssAtImports(css: string): string {
+  if (!css.includes('@') || !CSS_IMPORT_FAST_RE.test(css)) return css;
   let out = '';
+  let lastFlushed = 0;
   let i = 0;
   let quote: string | null = null;
   while (i < css.length) {
     const ch = css[i];
     if (quote) {
       if (ch === '\\' && i + 1 < css.length) {
-        const step = advanceCssStringEscape(css, i);
-        out += css.slice(i, i + step);
-        i += step;
+        i += advanceCssStringEscape(css, i);
         continue;
       }
-      out += ch;
       if (isCssNewline(ch) || ch === quote) quote = null;
       i += 1;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       i += 1;
       continue;
     }
@@ -371,37 +384,37 @@ function stripCssAtImports(css: string): string {
         }
         j += 1;
       }
-      out += '/* external @import blocked */';
+      out += css.slice(lastFlushed, i) + '/* external @import blocked */';
       i = j;
+      lastFlushed = i;
       continue;
     }
-    out += ch;
     i += 1;
   }
+  if (lastFlushed === 0) return css;
+  if (lastFlushed < css.length) out += css.slice(lastFlushed);
   return out;
 }
 
 function stripUnsafeFontFaceBlocks(css: string): string {
+  if (!css.includes('@') || !CSS_FONT_FACE_FAST_RE.test(css)) return css;
   let out = '';
+  let lastFlushed = 0;
   let i = 0;
   let quote: string | null = null;
   while (i < css.length) {
     const ch = css[i];
     if (quote) {
       if (ch === '\\' && i + 1 < css.length) {
-        const step = advanceCssStringEscape(css, i);
-        out += css.slice(i, i + step);
-        i += step;
+        i += advanceCssStringEscape(css, i);
         continue;
       }
-      out += ch;
       if (isCssNewline(ch) || ch === quote) quote = null;
       i += 1;
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      out += ch;
       i += 1;
       continue;
     }
@@ -411,34 +424,64 @@ function stripUnsafeFontFaceBlocks(css: string): string {
         const openBrace = i + m[0].length - 1;
         const closeBrace = findBalancedCloseBrace(css, openBrace);
         if (closeBrace === -1) {
-          out += '/* external @font-face blocked */';
+          out += css.slice(lastFlushed, i) + '/* external @font-face blocked */';
+          lastFlushed = css.length;
           break;
         }
         const body = css.slice(openBrace + 1, closeBrace);
         const sanitized = sanitizeCssUrlCalls(body);
         if (sanitized.blockedCount > 0) {
-          out += '/* external @font-face blocked */';
-        } else {
-          out += css.slice(i, closeBrace + 1);
+          out += css.slice(lastFlushed, i) + '/* external @font-face blocked */';
+          lastFlushed = closeBrace + 1;
         }
         i = closeBrace + 1;
         continue;
       }
     }
-    out += ch;
     i += 1;
   }
+  if (lastFlushed === 0) return css;
+  if (lastFlushed < css.length) out += css.slice(lastFlushed);
   return out;
 }
 
+const MAX_CSS_PRIVACY_CACHE = 64;
+const MAX_CSS_PRIVACY_CACHE_LEN = 512_000;
+const cssPrivacyCache = new Map<string, string>();
+
 export function sanitizeCustomCssForPrivacy(css: string, forbidExternalMedia: boolean): string {
-  const safeStyleTag = stripStyleBreakout(css);
-  if (!forbidExternalMedia) return safeStyleTag;
-  const decoded = decodeCssEscapes(safeStyleTag);
-  const withoutImports = stripCssAtImports(decoded);
-  const withoutUnsafeFontFaces = stripUnsafeFontFaceBlocks(withoutImports);
-  const withoutUnsafeImageSets = sanitizeCssImageSetCalls(withoutUnsafeFontFaces);
-  const withoutUnsafeUrls = sanitizeCssUrlCalls(withoutUnsafeImageSets).text;
-  return stripStyleBreakout(withoutUnsafeUrls);
+  const input = String(css || '');
+  const canCache = input.length <= MAX_CSS_PRIVACY_CACHE_LEN;
+  const cacheKey = canCache ? `${forbidExternalMedia ? '1' : '0'}:${input}` : '';
+  if (canCache) {
+    const cached = cssPrivacyCache.get(cacheKey);
+    if (cached !== undefined) {
+      cssPrivacyCache.delete(cacheKey);
+      cssPrivacyCache.set(cacheKey, cached);
+      return cached;
+    }
+  }
+
+  const safeStyleTag = stripStyleBreakout(input);
+  let result: string;
+  if (!forbidExternalMedia) {
+    result = safeStyleTag;
+  } else {
+    const decoded = decodeCssEscapes(safeStyleTag);
+    const withoutImports = stripCssAtImports(decoded);
+    const withoutUnsafeFontFaces = stripUnsafeFontFaceBlocks(withoutImports);
+    const withoutUnsafeImageSets = sanitizeCssImageSetCalls(withoutUnsafeFontFaces);
+    const withoutUnsafeUrls = sanitizeCssUrlCalls(withoutUnsafeImageSets).text;
+    result = stripStyleBreakout(withoutUnsafeUrls);
+  }
+
+  if (canCache) {
+    if (cssPrivacyCache.size >= MAX_CSS_PRIVACY_CACHE) {
+      const oldest = cssPrivacyCache.keys().next().value;
+      if (oldest !== undefined) cssPrivacyCache.delete(oldest);
+    }
+    cssPrivacyCache.set(cacheKey, result);
+  }
+  return result;
 }
 

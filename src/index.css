@@ -1147,7 +1147,7 @@
   max-width: var(--exp-measure, 52rem);
 }
 
-:root[data-exp-density] .stable-chat-column > :not([hidden]) ~ :not([hidden]) {
+:root[data-exp-density] .stable-chat-column > :not([hidden]):not([data-sliding-spacer]) ~ :not([hidden]):not([data-sliding-spacer]) {
   margin-top: var(--exp-msg-gap, 0.9rem);
 }
 

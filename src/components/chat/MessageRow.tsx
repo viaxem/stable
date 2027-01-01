@@ -49,6 +49,7 @@ export interface MemoizedMessageRowProps {
   isSearchMatch?: boolean;
   findHighlight?: FindHighlightOptions;
   activeLayoutId?: string;
+  disableContentVisibility?: boolean;
   threadId: string;
   isLastAssistant: boolean;
   canDeleteMessage: boolean;
@@ -99,6 +100,7 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
     isSearchMatch = false,
     findHighlight,
     activeLayoutId,
+    disableContentVisibility = false,
     threadId,
     isLastAssistant,
     canDeleteMessage,
@@ -349,9 +351,13 @@ export const MemoizedMessageRow = React.memo<MemoizedMessageRowProps>(
         } ${
           isSearchMatch ? 'ring-1 ring-[var(--accent)] bg-[var(--bg-active)]/40 px-2.5' : ''
         } ${
-          !isEditing && !isLastAssistant && !isSearchMatch && !isStreamingRow
+          !disableContentVisibility &&
+          !isEditing &&
+          !isLastAssistant &&
+          !isSearchMatch &&
+          !isStreamingRow
             ? '[content-visibility:auto] [contain-intrinsic-size:auto_180px] [contain:layout_style]'
-            : ''
+            : '[contain:layout_style]'
         }`}
       >
         {checkpoint && (

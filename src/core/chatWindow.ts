@@ -165,3 +165,245 @@ export function resolveEmptySendAction(
   return 'continue';
 }
 
+// ---------------------------------------------------------------------------
+// Bidirectional sliding-window virtualization (20-up / 20-down DOM culling)
+// ---------------------------------------------------------------------------
+
+export const SLIDING_OVERSCAN_BEFORE = 20;
+export const SLIDING_OVERSCAN_AFTER = 20;
+export const SLIDING_HYSTERESIS_BUFFER = 8;
+export const SLIDING_ACTIVATE_CHUNK_COUNT = 48;
+export const DEFAULT_ESTIMATED_ROW_HEIGHT_PX = 180;
+
+export interface SlidingWindowOverscan {
+  enabled: boolean;
+  before: number;
+  after: number;
+}
+
+export interface SlidingChatWindowRange {
+  start: number;
+  end: number;
+  firstVisible: number;
+  lastVisible: number;
+  topSpacerPx: number;
+  bottomSpacerPx: number;
+  totalHeightPx: number;
+}
+
+export interface ComputeSlidingWindowParams {
+  offsets: Float64Array;
+  totalChunks: number;
+  scrollTop: number;
+  viewportHeight: number;
+  overscanBefore?: number;
+  overscanAfter?: number;
+  hysteresis?: number;
+  prevStart?: number;
+  prevEnd?: number;
+  pinnedChunkIndex?: number | null;
+  anchorBottom?: boolean;
+}
+
+/**
+ * Resolves sliding-window overscan counts from the user's `chatWindowSize`
+ * setting. `0` ("All messages") disables sliding DOM culling; default (`60`)
+ * mounts `20` messages above and `20` messages below the visible viewport.
+ */
+export function resolveSlidingOverscan(
+  windowSetting: number | undefined
+): SlidingWindowOverscan {
+  const normalized = normalizeChatWindowSize(windowSetting);
+  if (normalized === 0) {
+    return { enabled: false, before: 0, after: 0 };
+  }
+  if (normalized <= DEFAULT_CHAT_WINDOW_SIZE) {
+    return {
+      enabled: true,
+      before: SLIDING_OVERSCAN_BEFORE,
+      after: SLIDING_OVERSCAN_AFTER,
+    };
+  }
+  const scaled = Math.max(SLIDING_OVERSCAN_BEFORE, Math.floor(normalized / 3));
+  return {
+    enabled: true,
+    before: scaled,
+    after: scaled,
+  };
+}
+
+/**
+ * Fast deterministic row-height estimate (including trailing row gap) used
+ * before a message has ever been measured on screen so scrollbar proportions
+ * remain realistic even in 100,000-message threads.
+ */
+export function estimateMessageHeightPx(
+  textLength: number,
+  options?: {
+    hasAttachments?: boolean;
+    hasCheckpoint?: boolean;
+    compact?: boolean;
+    gapPx?: number;
+  }
+): number {
+  const compact = Boolean(options?.compact);
+  const gapPx = Number.isFinite(options?.gapPx) ? Math.max(0, options!.gapPx!) : compact ? 8 : 16;
+  const safeLen = Number.isFinite(textLength) && textLength > 0 ? textLength : 0;
+  const charsPerLine = compact ? 64 : 56;
+  const linePx = compact ? 20 : 22;
+  const baseChrome = compact ? 58 : 72;
+  const estLines = Math.max(1, Math.ceil(safeLen / charsPerLine));
+  const textHeight = Math.min(1150, estLines * linePx);
+  const attachmentBonus = options?.hasAttachments ? 210 : 0;
+  const checkpointBonus = options?.hasCheckpoint ? 36 : 0;
+  return Math.max(64, Math.min(1450, baseChrome + textHeight + attachmentBonus + checkpointBonus)) + gapPx;
+}
+
+/**
+ * Builds cumulative top-offset prefix sums (`length = chunkCount + 1`) so
+ * viewport lookup runs in O(log N) (~17 comparisons for 100,000 chunks).
+ */
+export function buildChunkOffsets(
+  chunkCount: number,
+  getHeight: (idx: number) => number,
+  reuseBuffer?: Float64Array
+): Float64Array {
+  const safeCount = Number.isFinite(chunkCount) && chunkCount > 0 ? Math.floor(chunkCount) : 0;
+  const needed = safeCount + 1;
+  const offsets =
+    reuseBuffer && reuseBuffer.length === needed ? reuseBuffer : new Float64Array(needed);
+  offsets[0] = 0;
+  let running = 0;
+  for (let i = 0; i < safeCount; i++) {
+    const h = getHeight(i);
+    running += Number.isFinite(h) && h > 0 ? h : DEFAULT_ESTIMATED_ROW_HEIGHT_PX;
+    offsets[i + 1] = running;
+  }
+  return offsets;
+}
+
+/**
+ * O(log N) binary search returning the chunk index spanning `targetPx`.
+ */
+export function findChunkAtOffset(
+  offsets: Float64Array,
+  chunkCount: number,
+  targetPx: number
+): number {
+  const safeCount = Number.isFinite(chunkCount) && chunkCount > 0 ? Math.floor(chunkCount) : 0;
+  if (safeCount === 0) return 0;
+  if (!Number.isFinite(targetPx) || targetPx <= 0) return 0;
+  const totalHeight = offsets[safeCount] ?? 0;
+  if (targetPx >= totalHeight) return safeCount - 1;
+
+  let lo = 0;
+  let hi = safeCount - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (offsets[mid] <= targetPx) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+/**
+ * Computes a bidirectional `[start, end)` sliding window centered around the
+ * current scroll viewport (`overscanBefore` up, `overscanAfter` down) with
+ * boundary hysteresis so gentle scrolling avoids unnecessary React re-slices.
+ */
+export function computeSlidingChatWindow(
+  params: ComputeSlidingWindowParams
+): SlidingChatWindowRange {
+  const total =
+    Number.isFinite(params.totalChunks) && params.totalChunks > 0
+      ? Math.floor(params.totalChunks)
+      : 0;
+  if (total === 0) {
+    return {
+      start: 0,
+      end: 0,
+      firstVisible: 0,
+      lastVisible: 0,
+      topSpacerPx: 0,
+      bottomSpacerPx: 0,
+      totalHeightPx: 0,
+    };
+  }
+
+  const { offsets } = params;
+  const totalHeightPx = offsets[total] ?? 0;
+  const overscanBefore = Math.max(1, Math.floor(params.overscanBefore ?? SLIDING_OVERSCAN_BEFORE));
+  const overscanAfter = Math.max(1, Math.floor(params.overscanAfter ?? SLIDING_OVERSCAN_AFTER));
+  const hysteresis = Math.max(0, Math.floor(params.hysteresis ?? SLIDING_HYSTERESIS_BUFFER));
+  const viewportHeight =
+    Number.isFinite(params.viewportHeight) && params.viewportHeight > 0
+      ? params.viewportHeight
+      : 720;
+  const safeScrollTop =
+    Number.isFinite(params.scrollTop) && params.scrollTop > 0 ? params.scrollTop : 0;
+
+  let firstVisible: number;
+  let lastVisible: number;
+
+  if (params.anchorBottom) {
+    lastVisible = total - 1;
+    const bottomEdge = Math.max(0, totalHeightPx - viewportHeight);
+    firstVisible = findChunkAtOffset(offsets, total, bottomEdge);
+  } else if (
+    params.pinnedChunkIndex !== undefined &&
+    params.pinnedChunkIndex !== null &&
+    Number.isFinite(params.pinnedChunkIndex) &&
+    params.pinnedChunkIndex >= 0 &&
+    params.pinnedChunkIndex < total
+  ) {
+    const target = Math.floor(params.pinnedChunkIndex);
+    firstVisible = target;
+    lastVisible = Math.min(total - 1, target + 4);
+  } else {
+    firstVisible = findChunkAtOffset(offsets, total, safeScrollTop);
+    lastVisible = findChunkAtOffset(offsets, total, safeScrollTop + viewportHeight);
+  }
+
+  const desiredStart = Math.max(0, firstVisible - overscanBefore);
+  const desiredEnd = Math.min(total, lastVisible + 1 + overscanAfter);
+
+  let start = desiredStart;
+  let end = desiredEnd;
+
+  const canReusePrev =
+    !params.anchorBottom &&
+    params.pinnedChunkIndex == null &&
+    params.prevStart !== undefined &&
+    params.prevEnd !== undefined &&
+    params.prevStart >= 0 &&
+    params.prevEnd > params.prevStart &&
+    params.prevEnd <= total;
+
+  if (canReusePrev) {
+    const pStart = params.prevStart!;
+    const pEnd = params.prevEnd!;
+    const topSafe = pStart === 0 || firstVisible >= pStart + Math.min(hysteresis, overscanBefore);
+    const bottomSafe =
+      pEnd === total || lastVisible + 1 <= pEnd - Math.min(hysteresis, overscanAfter);
+    if (topSafe && bottomSafe) {
+      start = pStart;
+      end = pEnd;
+    }
+  }
+
+  const topSpacerPx = offsets[start] ?? 0;
+  const bottomSpacerPx = Math.max(0, totalHeightPx - (offsets[end] ?? totalHeightPx));
+
+  return {
+    start,
+    end,
+    firstVisible,
+    lastVisible,
+    topSpacerPx,
+    bottomSpacerPx,
+    totalHeightPx,
+  };
+}

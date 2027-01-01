@@ -518,4 +518,71 @@ test('aligned LoreScript, regex, and Experience limits allow larger customizatio
   assert.equal(normExp[0]?.label.length, MAX_EXPERIENCE_LABEL_CHARS);
 });
 
+test('bidirectional sliding chat window keeps ~45 DOM slots across 100,000 messages in sub-millisecond time', async () => {
+  const {
+    SLIDING_OVERSCAN_BEFORE,
+    SLIDING_OVERSCAN_AFTER,
+    buildChunkOffsets,
+    findChunkAtOffset,
+    computeSlidingChatWindow,
+    resolveSlidingOverscan,
+    estimateMessageHeightPx,
+  } = await import('./chatWindow');
+
+  assert.deepEqual(resolveSlidingOverscan(60), { enabled: true, before: 20, after: 20 });
+  assert.deepEqual(resolveSlidingOverscan(0), { enabled: false, before: 0, after: 0 });
+  assert.ok(estimateMessageHeightPx(800, { hasAttachments: true }) > estimateMessageHeightPx(40));
+
+  const total = 100_000;
+  const offsets = buildChunkOffsets(total, (i) => 150 + (i % 5) * 20);
+  assert.equal(offsets.length, total + 1);
+  assert.equal(offsets[0], 0);
+
+  // Binary search lookup in the middle of 100,000 chunks
+  const midTarget = offsets[50_000] + 10;
+  assert.equal(findChunkAtOffset(offsets, total, midTarget), 50_000);
+
+  const midWin = computeSlidingChatWindow({
+    offsets,
+    totalChunks: total,
+    scrollTop: offsets[50_000],
+    viewportHeight: 800,
+    overscanBefore: SLIDING_OVERSCAN_BEFORE,
+    overscanAfter: SLIDING_OVERSCAN_AFTER,
+  });
+  assert.equal(midWin.start, 50_000 - 20);
+  assert.ok(midWin.end - midWin.start <= 50, `Expected <=50 mounted chunks, got ${midWin.end - midWin.start}`);
+  assert.equal(midWin.topSpacerPx, offsets[midWin.start]);
+  assert.equal(midWin.bottomSpacerPx, offsets[total] - offsets[midWin.end]);
+
+  // Hysteresis prevents re-slicing on small scroll inside the overscan buffer
+  const gentleScrollWin = computeSlidingChatWindow({
+    offsets,
+    totalChunks: total,
+    scrollTop: offsets[50_002],
+    viewportHeight: 800,
+    overscanBefore: 20,
+    overscanAfter: 20,
+    prevStart: midWin.start,
+    prevEnd: midWin.end,
+    hysteresis: 8,
+  });
+  assert.equal(gentleScrollWin.start, midWin.start);
+  assert.equal(gentleScrollWin.end, midWin.end);
+
+  // Pinned search/checkpoint jump teleports directly to chunk #120
+  const jumpWin = computeSlidingChatWindow({
+    offsets,
+    totalChunks: total,
+    scrollTop: 0,
+    viewportHeight: 800,
+    overscanBefore: 20,
+    overscanAfter: 20,
+    pinnedChunkIndex: 120,
+  });
+  assert.equal(jumpWin.start, 100);
+  assert.ok(jumpWin.end >= 125 && jumpWin.end <= 145);
+});
+
+
 

@@ -133,13 +133,13 @@ import {
   getOverriddenCharacterKeys,
 } from '../core/characters';
 import {
-  CHAT_WINDOW_STEP,
-  computeAnchoredScrollTop,
-  computeTailChatWindow,
-  expandWindowForIndex,
+  DEFAULT_ESTIMATED_ROW_HEIGHT_PX,
+  SLIDING_ACTIVATE_CHUNK_COUNT,
+  buildChunkOffsets,
+  computeSlidingChatWindow,
+  estimateMessageHeightPx,
   normalizeChatWindowSize,
-  resolveEffectiveWindowSize,
-  shouldAutoLoadEarlier,
+  resolveSlidingOverscan,
 } from '../core/chatWindow';
 import {
   DEFAULT_RECALL_BUDGET,
@@ -694,13 +694,26 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const [exportPromptFormat, setExportPromptFormat] = useState<null | 'png' | 'json' | 'stbl'>(null);
   const [exportIncludeOverrides, setExportIncludeOverrides] = useState(true);
   const [exportJsonVersion, setExportJsonVersion] = useState<'v3' | 'v2'>('v3');
-  const [visibleMsgCount, setVisibleMsgCount] = useState(() =>
-    resolveEffectiveWindowSize(settings.chatWindowSize, thread.messages.length)
-  );
+  const [slidingRange, setSlidingRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: SLIDING_ACTIVATE_CHUNK_COUNT,
+  });
+  const [chunkHeightVersion, setChunkHeightVersion] = useState(0);
   const [pendingScrollMsgId, setPendingScrollMsgId] = useState<string | null>(null);
   const isNearBottomRef = useRef(true);
-  const pendingPrependAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
-  const autoLoadLockRef = useRef(false);
+  const measuredChunkHeightsRef = useRef<Map<string, number>>(new Map());
+  const chunkEstHeightByKeyRef = useRef<Map<string, number>>(new Map());
+  const chunkOffsetsBufRef = useRef<Float64Array>(new Float64Array(0));
+  const chunkNodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const chunkKeyByElRef = useRef<WeakMap<Element, string>>(new WeakMap());
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const heightBumpRafRef = useRef<number | null>(null);
+  const scrollWindowRafRef = useRef<number | null>(null);
+  const slidingRangeRef = useRef<{ start: number; end: number }>({
+    start: 0,
+    end: SLIDING_ACTIVATE_CHUNK_COUNT,
+  });
+  const pendingWindowAnchorRef = useRef<{ key: string; prevTop: number } | null>(null);
   const [searchBarOpen, setSearchBarOpen] = useState(false);
   const [searchFilter, setSearchFilter] = useState<'all' | 'pinned'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -984,13 +997,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   useEffect(() => {
     if (prevThreadIdRef.current !== thread.id) {
       prevThreadIdRef.current = thread.id;
-      setVisibleMsgCount(resolveEffectiveWindowSize(settings.chatWindowSize, thread.messages.length));
+      measuredChunkHeightsRef.current.clear();
+      chunkEstHeightByKeyRef.current.clear();
+      pendingWindowAnchorRef.current = null;
       setPendingScrollMsgId(null);
-      pendingPrependAnchorRef.current = null;
-      autoLoadLockRef.current = false;
       isNearBottomRef.current = true;
     }
-  }, [thread.id, settings.chatWindowSize, thread.messages.length]);
+  }, [thread.id]);
 
   // Snap to the bottom (latest message) when opening a chat, switching threads, or finishing lazy hydration
   useLayoutEffect(() => {
@@ -1003,7 +1016,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       lastSnappedThreadIdRef.current = thread.id;
       return;
     }
-    if (pendingPrependAnchorRef.current || thread._summaryOnly) return;
+    if (thread._summaryOnly) return;
     const el = messagesScrollRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
@@ -1019,15 +1032,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     return () => cancelAnimationFrame(raf);
   }, [thread.id, thread._summaryOnly, thread.messages.length, pendingScrollMsgId]);
 
-  // Apply updated chatWindowSize setting immediately while staying inside the current thread
+  // Reset bottom-anchoring cleanly when chatWindowSize preset changes
   const prevWindowSettingRef = useRef(normalizeChatWindowSize(settings.chatWindowSize));
   useEffect(() => {
     const nextSetting = normalizeChatWindowSize(settings.chatWindowSize);
     if (prevWindowSettingRef.current !== nextSetting) {
       prevWindowSettingRef.current = nextSetting;
-      setVisibleMsgCount(resolveEffectiveWindowSize(nextSetting, thread.messages.length));
+      pendingWindowAnchorRef.current = null;
     }
-  }, [settings.chatWindowSize, thread.messages.length]);
+  }, [settings.chatWindowSize]);
 
   // Cancel TTS and active mic recording on unmount
   useEffect(() => {
@@ -1096,17 +1109,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [pendingScrollMsgId, visibleMsgCount, thread.id, thread.messages, oocMode]);
-
-  // Preserve visual scroll anchor when prepending older messages
-  useLayoutEffect(() => {
-    const anchor = pendingPrependAnchorRef.current;
-    const el = messagesScrollRef.current;
-    if (!anchor || !el) return;
-    el.scrollTop = computeAnchoredScrollTop(anchor.scrollHeight, anchor.scrollTop, el.scrollHeight);
-    pendingPrependAnchorRef.current = null;
-    autoLoadLockRef.current = false;
-  }, [visibleMsgCount]);
+  }, [pendingScrollMsgId, slidingRange.start, slidingRange.end, thread.id, thread.messages, oocMode]);
 
   useEffect(() => {
     if (!personaModalOpen && !chatsModalOpen) return;
@@ -1991,10 +1994,248 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     setSearchIdx(0);
   }, [searchQuery, searchCaseSensitive, searchWholeWord, searchFilter, thread.id, oocMode]);
 
+  const checkpointByMsgId = useMemo(() => {
+    const map = new Map<string, ChatCheckpoint>();
+    for (const cp of thread.checkpoints ?? []) {
+      map.set(cp.messageId, cp);
+    }
+    return map;
+  }, [thread.checkpoints]);
+
+  const chunkGapPx = settings.compactChatMode ? 8 : 16;
+
+  const { displayChunks, chunkIndexByMsgId } = useMemo(() => {
+    type ChunkItem =
+      | { kind: 'rp'; key: string; msg: ChatMessage; idx: number; estHeight: number }
+      | {
+          kind: 'ooc-group';
+          key: string;
+          items: Array<{ msg: ChatMessage; idx: number }>;
+          estHeight: number;
+        };
+    const chunks: ChunkItem[] = [];
+    const byMsgId = new Map<string, number>();
+    const estByKey = new Map<string, number>();
+
+    for (let idx = 0; idx < displaySourceMessages.length; idx++) {
+      const msg = displaySourceMessages[idx];
+      const activeSwipeAtts = msg.swipesAttachments?.[msg.activeSwipeIndex ?? 0];
+      const msgEst = estimateMessageHeightPx(getActiveMessageText(msg).length, {
+        hasAttachments: Boolean(activeSwipeAtts && activeSwipeAtts.length > 0),
+        hasCheckpoint: !msg.ooc && checkpointByMsgId.has(msg.id),
+        compact: Boolean(settings.compactChatMode),
+        gapPx: msg.ooc ? 8 : chunkGapPx,
+      });
+      if (msg.ooc) {
+        const prev = chunks[chunks.length - 1];
+        if (prev && prev.kind === 'ooc-group') {
+          prev.items.push({ msg, idx });
+          prev.estHeight += msgEst;
+          estByKey.set(prev.key, prev.estHeight);
+          byMsgId.set(msg.id, chunks.length - 1);
+          continue;
+        }
+        const key = `ooc-${msg.id}`;
+        const estHeight = msgEst + 56 + chunkGapPx;
+        chunks.push({ kind: 'ooc-group', key, items: [{ msg, idx }], estHeight });
+        estByKey.set(key, estHeight);
+        byMsgId.set(msg.id, chunks.length - 1);
+      } else {
+        chunks.push({ kind: 'rp', key: msg.id, msg, idx, estHeight: msgEst });
+        estByKey.set(msg.id, msgEst);
+        byMsgId.set(msg.id, chunks.length - 1);
+      }
+    }
+    chunkEstHeightByKeyRef.current = estByKey;
+    return { displayChunks: chunks, chunkIndexByMsgId: byMsgId };
+  }, [displaySourceMessages, checkpointByMsgId, settings.compactChatMode, chunkGapPx]);
+
+  const slidingOverscan = useMemo(
+    () => resolveSlidingOverscan(settings.chatWindowSize),
+    [settings.chatWindowSize]
+  );
+  const totalChunks = displayChunks.length;
+  const slidingEnabled = slidingOverscan.enabled && totalChunks > SLIDING_ACTIVATE_CHUNK_COUNT;
+
+  const chunkOffsets = useMemo(() => {
+    const next = buildChunkOffsets(
+      totalChunks,
+      (i) => {
+        const c = displayChunks[i];
+        return measuredChunkHeightsRef.current.get(c.key) ?? c.estHeight;
+      },
+      chunkOffsetsBufRef.current
+    );
+    chunkOffsetsBufRef.current = next;
+    return next;
+  }, [displayChunks, totalChunks, chunkHeightVersion]);
+
+  const effectiveStart = !slidingEnabled
+    ? 0
+    : isNearBottomRef.current && !pendingScrollMsgId
+      ? Math.max(0, totalChunks - (slidingOverscan.before + 12))
+      : Math.max(0, Math.min(slidingRange.start, Math.max(0, totalChunks - 1)));
+  const effectiveEnd = !slidingEnabled
+    ? totalChunks
+    : isNearBottomRef.current && !pendingScrollMsgId
+      ? totalChunks
+      : Math.min(totalChunks, Math.max(effectiveStart + 1, slidingRange.end));
+
+  slidingRangeRef.current = { start: effectiveStart, end: effectiveEnd };
+
+  const visibleChunks = slidingEnabled
+    ? displayChunks.slice(effectiveStart, effectiveEnd)
+    : displayChunks;
+  const totalHeightPx = chunkOffsets[totalChunks] ?? 0;
+  const topSpacerPx = slidingEnabled ? (chunkOffsets[effectiveStart] ?? 0) : 0;
+  const bottomSpacerPx = slidingEnabled
+    ? Math.max(0, totalHeightPx - (chunkOffsets[effectiveEnd] ?? totalHeightPx))
+    : 0;
+
+  // Observe mounted chunk heights so position memory stays pixel-accurate without scroll jumps
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      let anyChanged = false;
+      const scrollEl = messagesScrollRef.current;
+      const scrollRect = scrollEl?.getBoundingClientRect();
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement;
+        const key = chunkKeyByElRef.current.get(el) ?? el.dataset.chunkKey;
+        if (!key) continue;
+        const h = Math.round(el.offsetHeight);
+        if (h <= 0) continue;
+        const est = chunkEstHeightByKeyRef.current.get(key) ?? DEFAULT_ESTIMATED_ROW_HEIGHT_PX;
+        const prevH = measuredChunkHeightsRef.current.get(key) ?? est;
+        if (Math.abs(h - prevH) >= 1) {
+          measuredChunkHeightsRef.current.set(key, h);
+          anyChanged = true;
+          if (scrollEl && scrollRect && !isNearBottomRef.current) {
+            const rect = el.getBoundingClientRect();
+            if (rect.bottom < scrollRect.top + 4) {
+              scrollEl.scrollTop += h - prevH;
+            }
+          }
+        }
+      }
+      if (anyChanged && heightBumpRafRef.current === null) {
+        heightBumpRafRef.current = requestAnimationFrame(() => {
+          heightBumpRafRef.current = null;
+          setChunkHeightVersion((v) => v + 1);
+        });
+      }
+    });
+    resizeObserverRef.current = ro;
+    chunkNodeMapRef.current.forEach((node) => ro.observe(node));
+    return () => {
+      ro.disconnect();
+      resizeObserverRef.current = null;
+      if (heightBumpRafRef.current !== null) {
+        cancelAnimationFrame(heightBumpRafRef.current);
+        heightBumpRafRef.current = null;
+      }
+      if (scrollWindowRafRef.current !== null) {
+        cancelAnimationFrame(scrollWindowRafRef.current);
+        scrollWindowRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const bindChunkRef = useCallback((key: string) => {
+    return (node: HTMLDivElement | null) => {
+      const prevNode = chunkNodeMapRef.current.get(key);
+      if (prevNode && prevNode !== node) {
+        resizeObserverRef.current?.unobserve(prevNode);
+        chunkKeyByElRef.current.delete(prevNode);
+        chunkNodeMapRef.current.delete(key);
+      }
+      if (node) {
+        chunkNodeMapRef.current.set(key, node);
+        chunkKeyByElRef.current.set(node, key);
+        const h = Math.round(node.offsetHeight);
+        if (h > 0 && !measuredChunkHeightsRef.current.has(key)) {
+          measuredChunkHeightsRef.current.set(key, h);
+        }
+        resizeObserverRef.current?.observe(node);
+      }
+    };
+  }, []);
+
+  // Preserve exact visual pixel position when sliding window shifts mount boundaries above viewport
+  useLayoutEffect(() => {
+    const anchor = pendingWindowAnchorRef.current;
+    const scrollEl = messagesScrollRef.current;
+    if (!anchor || !scrollEl) {
+      pendingWindowAnchorRef.current = null;
+      return;
+    }
+    const node = chunkNodeMapRef.current.get(anchor.key);
+    if (node) {
+      const delta = node.getBoundingClientRect().top - anchor.prevTop;
+      if (Math.abs(delta) >= 0.5) {
+        scrollEl.scrollTop += delta;
+      }
+    }
+    pendingWindowAnchorRef.current = null;
+  }, [effectiveStart, effectiveEnd]);
+
+  const syncSlidingWindowFromScroll = useCallback(() => {
+    if (!slidingEnabled) return;
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const prev = slidingRangeRef.current;
+    const next = computeSlidingChatWindow({
+      offsets: chunkOffsets,
+      totalChunks,
+      scrollTop: el.scrollTop,
+      viewportHeight: el.clientHeight,
+      overscanBefore: slidingOverscan.before,
+      overscanAfter: slidingOverscan.after,
+      prevStart: prev.start,
+      prevEnd: prev.end,
+    });
+    if (next.start !== prev.start || next.end !== prev.end) {
+      const containerTop = el.getBoundingClientRect().top;
+      const overlapStart = Math.max(prev.start, next.start);
+      const overlapEnd = Math.min(prev.end, next.end);
+      let anchor: { key: string; prevTop: number } | null = null;
+      for (let i = overlapStart; i < overlapEnd; i++) {
+        const chunk = displayChunks[i];
+        if (!chunk) continue;
+        const node = chunkNodeMapRef.current.get(chunk.key);
+        if (!node) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom > containerTop) {
+          anchor = { key: chunk.key, prevTop: rect.top };
+          break;
+        }
+      }
+      pendingWindowAnchorRef.current = anchor;
+      setSlidingRange({ start: next.start, end: next.end });
+    }
+  }, [slidingEnabled, chunkOffsets, totalChunks, slidingOverscan.before, slidingOverscan.after, displayChunks]);
+
   const ensureMessageVisible = (msgId: string) => {
-    const idx = displaySourceMessages.findIndex((m) => m.id === msgId);
-    if (idx < 0) return;
-    setVisibleMsgCount((curr) => expandWindowForIndex(displaySourceMessages.length, curr, idx, 10));
+    const chunkIdx = chunkIndexByMsgId.get(msgId);
+    if (chunkIdx === undefined) return;
+    pendingWindowAnchorRef.current = null;
+    isNearBottomRef.current = false;
+    if (slidingEnabled) {
+      const win = computeSlidingChatWindow({
+        offsets: chunkOffsets,
+        totalChunks,
+        scrollTop: 0,
+        viewportHeight: messagesScrollRef.current?.clientHeight || 720,
+        overscanBefore: slidingOverscan.before,
+        overscanAfter: slidingOverscan.after,
+        pinnedChunkIndex: chunkIdx,
+      });
+      setSlidingRange({ start: win.start, end: win.end });
+      const scrollEl = messagesScrollRef.current;
+      if (scrollEl) {
+        scrollEl.scrollTop = Math.max(0, (chunkOffsets[chunkIdx] ?? 0) - 120);
+      }
+    }
     setPendingScrollMsgId(msgId);
   };
 
@@ -2026,40 +2267,6 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       onNotify(err instanceof Error ? err.message : 'Failed to update portrait');
     }
   };
-
-  const checkpointByMsgId = useMemo(() => {
-    const map = new Map<string, ChatCheckpoint>();
-    for (const cp of thread.checkpoints ?? []) {
-      map.set(cp.messageId, cp);
-    }
-    return map;
-  }, [thread.checkpoints]);
-
-  const totalMessages = displaySourceMessages.length;
-  const effectiveVisibleCount =
-    normalizeChatWindowSize(settings.chatWindowSize) === 0 ? totalMessages : visibleMsgCount;
-  const chatWindow = computeTailChatWindow(totalMessages, effectiveVisibleCount);
-  const hiddenEarlierCount = chatWindow.hiddenEarlier;
-  const visibleMessages =
-    hiddenEarlierCount > 0
-      ? displaySourceMessages.slice(chatWindow.start, chatWindow.end)
-      : displaySourceMessages;
-
-  const loadEarlierMessages = useCallback(() => {
-    if (hiddenEarlierCount <= 0) {
-      autoLoadLockRef.current = false;
-      pendingPrependAnchorRef.current = null;
-      return;
-    }
-    const el = messagesScrollRef.current;
-    if (el) {
-      pendingPrependAnchorRef.current = {
-        scrollHeight: el.scrollHeight,
-        scrollTop: el.scrollTop,
-      };
-    }
-    setVisibleMsgCount((c) => Math.min(totalMessages, c + CHAT_WINDOW_STEP));
-  }, [totalMessages, hiddenEarlierCount]);
 
   return (
     <div
@@ -2901,12 +3108,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               }
               zenLastScrollTopRef.current = el.scrollTop;
             }
-            if (
-              !autoLoadLockRef.current &&
-              shouldAutoLoadEarlier(el.scrollTop, hiddenEarlierCount)
-            ) {
-              autoLoadLockRef.current = true;
-              loadEarlierMessages();
+            if (slidingEnabled) {
+              if (scrollWindowRafRef.current === null) {
+                scrollWindowRafRef.current = requestAnimationFrame(() => {
+                  scrollWindowRafRef.current = null;
+                  syncSlidingWindowFromScroll();
+                });
+              }
             }
           }}
           data-stable-region="chat-scroll"
@@ -2914,7 +3122,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         >
           <div
             data-bubble-align={settings.bubbleAlignment ?? 'default'}
-            className={`stable-chat-column ${zenMode ? 'max-w-2xl' : 'max-w-3xl'} mx-auto min-w-0 ${settings.compactChatMode ? 'space-y-2' : 'space-y-4'}`}
+            className={`stable-chat-column ${zenMode ? 'max-w-2xl' : 'max-w-3xl'} mx-auto min-w-0`}
           >
             {thread._summaryOnly && (
               <div
@@ -2925,41 +3133,15 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               </div>
             )}
 
-            {hiddenEarlierCount > 0 && (
-              <div className="flex flex-col items-center gap-1 pb-1">
-                <button
-                  type="button"
-                  data-testid="load-earlier-messages-btn"
-                  onClick={loadEarlierMessages}
-                  className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
-                >
-                  Load earlier messages ({hiddenEarlierCount} remaining)
-                </button>
-                <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
-                  Showing {chatWindow.start + 1}–{chatWindow.end} of {totalMessages}
-                </span>
-              </div>
+            {topSpacerPx > 0 && (
+              <div
+                aria-hidden="true"
+                data-testid="sliding-top-spacer"
+                style={{ height: `${topSpacerPx}px` }}
+              />
             )}
 
             {(() => {
-              const chunks: Array<
-                | { kind: 'rp'; msg: ChatMessage; idx: number }
-                | { kind: 'ooc-group'; key: string; items: Array<{ msg: ChatMessage; idx: number }> }
-              > = [];
-              visibleMessages.forEach((msg: ChatMessage, localIdx: number) => {
-                const idx = hiddenEarlierCount + localIdx;
-                if (msg.ooc) {
-                  const prev = chunks[chunks.length - 1];
-                  if (prev && prev.kind === 'ooc-group') {
-                    prev.items.push({ msg, idx });
-                  } else {
-                    chunks.push({ kind: 'ooc-group', key: `ooc-${msg.id}`, items: [{ msg, idx }] });
-                  }
-                } else {
-                  chunks.push({ kind: 'rp', msg, idx });
-                }
-              });
-
               const renderRow = (msg: ChatMessage, idx: number) => {
                 const isOoc = Boolean(msg.ooc);
                 const rpIdx = rpIndexById.get(msg.id) ?? idx;
@@ -3040,35 +3222,61 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                 );
               };
 
-              return chunks.map((chunk) => {
+              const chunkPadCls = settings.compactChatMode ? 'flow-root pb-2' : 'flow-root pb-4';
+
+              return visibleChunks.map((chunk) => {
                 if (chunk.kind === 'rp') {
-                  return renderRow(chunk.msg, chunk.idx);
+                  return (
+                    <div
+                      key={chunk.key}
+                      data-chunk-key={chunk.key}
+                      ref={bindChunkRef(chunk.key)}
+                      className={chunkPadCls}
+                    >
+                      {renderRow(chunk.msg, chunk.idx)}
+                    </div>
+                  );
                 }
                 return (
                   <div
                     key={chunk.key}
-                    data-testid="ooc-inline-block"
-                    className="my-2 space-y-2"
+                    data-chunk-key={chunk.key}
+                    ref={bindChunkRef(chunk.key)}
+                    className={chunkPadCls}
                   >
-                    <div className="flex items-center gap-2.5 text-[10px] font-semibold uppercase tracking-widest text-indigo-300/90">
-                      <span className="h-px flex-1 bg-gradient-to-r from-transparent via-indigo-400/75 to-indigo-400/45 shadow-[0_0_8px_rgba(129,140,248,0.65)]" />
-                      <span className="inline-flex items-center gap-1 px-1">
-                        <EyeOff className="w-3 h-3" />
-                        OOC
-                      </span>
-                      <span className="h-px flex-1 bg-gradient-to-l from-transparent via-indigo-400/75 to-indigo-400/45 shadow-[0_0_8px_rgba(129,140,248,0.65)]" />
-                    </div>
-                    <div className="space-y-3 rounded-xl border border-indigo-400/40 bg-indigo-950/25 p-3 shadow-[0_0_24px_rgba(99,102,241,0.22),inset_0_0_18px_rgba(99,102,241,0.14)]">
-                      {chunk.items.map(({ msg, idx }) => renderRow(msg, idx))}
-                    </div>
                     <div
-                      aria-hidden="true"
-                      className="h-px bg-gradient-to-r from-transparent via-indigo-400/70 to-transparent shadow-[0_0_8px_rgba(129,140,248,0.65)]"
-                    />
+                      data-testid="ooc-inline-block"
+                      className="my-2 space-y-2"
+                    >
+                      <div className="flex items-center gap-2.5 text-[10px] font-semibold uppercase tracking-widest text-indigo-300/90">
+                        <span className="h-px flex-1 bg-gradient-to-r from-transparent via-indigo-400/75 to-indigo-400/45 shadow-[0_0_8px_rgba(129,140,248,0.65)]" />
+                        <span className="inline-flex items-center gap-1 px-1">
+                          <EyeOff className="w-3 h-3" />
+                          OOC
+                        </span>
+                        <span className="h-px flex-1 bg-gradient-to-l from-transparent via-indigo-400/75 to-indigo-400/45 shadow-[0_0_8px_rgba(129,140,248,0.65)]" />
+                      </div>
+                      <div className="space-y-3 rounded-xl border border-indigo-400/40 bg-indigo-950/25 p-3 shadow-[0_0_24px_rgba(99,102,241,0.22),inset_0_0_18px_rgba(99,102,241,0.14)]">
+                        {chunk.items.map(({ msg, idx }) => renderRow(msg, idx))}
+                      </div>
+                      <div
+                        aria-hidden="true"
+                        className="h-px bg-gradient-to-r from-transparent via-indigo-400/70 to-transparent shadow-[0_0_8px_rgba(129,140,248,0.65)]"
+                      />
+                    </div>
                   </div>
                 );
               });
             })()}
+
+            {bottomSpacerPx > 0 && (
+              <div
+                aria-hidden="true"
+                data-testid="sliding-bottom-spacer"
+                style={{ height: `${bottomSpacerPx}px` }}
+              />
+            )}
+
             <div ref={messagesEndRef} />
           </div>
 
@@ -3076,8 +3284,29 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
             <button
               type="button"
               onClick={() => {
+                pendingWindowAnchorRef.current = null;
                 isNearBottomRef.current = true;
-                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                setShowScrollBottom(false);
+                if (slidingEnabled) {
+                  const win = computeSlidingChatWindow({
+                    offsets: chunkOffsets,
+                    totalChunks,
+                    scrollTop: totalHeightPx,
+                    viewportHeight: messagesScrollRef.current?.clientHeight || 720,
+                    overscanBefore: slidingOverscan.before,
+                    overscanAfter: slidingOverscan.after,
+                    anchorBottom: true,
+                  });
+                  setSlidingRange({ start: win.start, end: win.end });
+                }
+                requestAnimationFrame(() => {
+                  const el = messagesScrollRef.current;
+                  if (el) {
+                    el.scrollTop = el.scrollHeight;
+                  } else {
+                    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+                  }
+                });
               }}
               aria-label="Scroll to latest message"
               className="sticky bottom-3 left-full -translate-x-2 inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-3 py-1.5 text-[11px] font-medium text-[var(--text-primary)] shadow-lg hover:border-[var(--accent)] backdrop-blur-sm"

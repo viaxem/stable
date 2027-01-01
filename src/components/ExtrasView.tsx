@@ -203,7 +203,7 @@ const FEATURE_GROUPS: FeatureGroupSpec[] = [
         kind: 'select',
         key: 'chatWindowSize',
         label: 'Visible messages per chat',
-        description: 'Number of latest messages rendered at once (60 minimum or All).',
+        description: 'Sliding render window around your viewport (20 up/down by default, or All).',
       },
     ],
   },

@@ -2112,17 +2112,17 @@ test('v0.4.1 security hardening: regex limits, card caps, directBrowser URLs, an
   assert.equal(isSafeRegexPattern('.+.+bar'), false);
   assert.equal(isSafeRegexPattern('hello\\s+world'), true);
 
-  const manyRules = Array.from({ length: 65 }, (_, i) => ({
+  const manyRules = Array.from({ length: 270 }, (_, i) => ({
     id: `r-${i}`,
     name: `Rule ${i}`,
     pattern: `\\bword${i}\\b`,
     flags: 'gi',
-    replacement: i === 60 ? 'REPLACED_OVER_CAP' : `ok${i}`,
+    replacement: i === 260 ? 'REPLACED_OVER_CAP' : `ok${i}`,
     placements: ['display' as const],
     enabled: true,
   }));
-  const res = applyRegexRules('word0 word60', manyRules, 'display');
-  assert.equal(res, 'ok0 word60');
+  const res = applyRegexRules('word0 word260', manyRules, 'display');
+  assert.equal(res, 'ok0 word260');
 
   // Card import caps
   const bigCard = normalizeCardJson({
@@ -4884,7 +4884,7 @@ test('v0.6.2 safeHtml blocks backslash-prefixed relative paths', () => {
 });
 
 test('v0.6.2 loreScript blocks excessive nesting, deep recursion, and heap bombs', () => {
-  const deepParens = `${'('.repeat(60)}1${')'.repeat(60)}`;
+  const deepParens = `${'('.repeat(72)}1${')'.repeat(72)}`;
   const nestRes = runLoreScript({
     scriptCode: `var x = ${deepParens};`,
     messages: [{ role: 'user', content: 'hi' }],
@@ -4909,7 +4909,7 @@ test('v0.6.2 loreScript blocks excessive nesting, deep recursion, and heap bombs
     while (i < 11) { s = s + s; i += 1; }
     var arr = [];
     var j = 0;
-    while (j < 40) { arr.push(s, s, s, s); j += 1; }
+    while (j < 140) { arr.push(s, s, s, s); j += 1; }
   `;
   const heapRes = runLoreScript({
     scriptCode: heapBomb,
@@ -7965,7 +7965,7 @@ test('Phase 3 regression: LoreScript AST supports for/break/continue/ternary/arr
   assert.ok(lengthBomb.error, 'arr.length assignment above cap must be blocked');
 
   const joinBomb = runLoreScript({
-    scriptCode: 'var s = "x".slice(0, 1); var a = []; for (var i = 0; i < 1000; i++) { a.push("0123456789012345678901234567890123456789012345678901234567890123456789"); } a.join(",");',
+    scriptCode: 'var s = "x".slice(0, 1); var a = []; for (var i = 0; i < 4000; i++) { a.push("0123456789012345678901234567890123456789012345678901234567890123456789"); } a.join(",");',
     messages: [],
     characterName: 'Lyra',
   });

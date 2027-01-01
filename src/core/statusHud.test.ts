@@ -225,3 +225,27 @@ test('StatusHudConfigPanel and StatusHudOverlay render cleanly via SSR when blan
   assert.ok(overlayHtml.includes('—'));
   assert.ok(!overlayHtml.includes('100/100'));
 });
+
+test('Status HUD preserves aligned slot, field key, condition note, and attribute limits', () => {
+  const slot48 = 's'.repeat(48);
+  const key48 = `k${'a'.repeat(47)}`;
+  const cfg = sanitizeStatusHudConfig({
+    ...DEFAULT_STATUS_HUD_CONFIG,
+    equippedGear: { enabled: true, label: 'Equipped', slots: [slot48] },
+    customFields: [{ key: key48, label: 'L'.repeat(48), type: 'text', tone: 'accent' }],
+  });
+  assert.equal(cfg.equippedGear.slots[0]?.length, 48);
+  assert.equal(cfg.customFields[0]?.key.length, 48);
+  assert.equal(cfg.customFields[0]?.label.length, 48);
+
+  const longNote = 'n'.repeat(200);
+  const parsedConds = parseConditions(JSON.stringify([{ name: 'c'.repeat(64), kind: 'buff', note: longNote }]));
+  assert.equal(parsedConds[0]?.name.length, 64);
+  assert.equal(parsedConds[0]?.note?.length, 200);
+
+  const longAttrVal = 'v'.repeat(96);
+  const parsedAttrs = parseAttributes(`${'a'.repeat(48)}=${longAttrVal}`);
+  assert.equal(parsedAttrs[0]?.key.length, 48);
+  assert.equal(parsedAttrs[0]?.value.length, 96);
+});
+

@@ -520,8 +520,8 @@ function getCachedRegexForReplace(pattern: string, flags = 'gi'): RegExp | null 
   return rx;
 }
 
-const MAX_ENABLED_REGEX_RULES = 50;
-const MAX_REGEX_REPLACEMENT_LENGTH = 2000;
+const MAX_ENABLED_REGEX_RULES = 256;
+const MAX_REGEX_REPLACEMENT_LENGTH = 8000;
 
 /**
  * Applies Regex Extension rules for a given placement pipeline.
@@ -533,7 +533,7 @@ export function applyRegexRules(
   placement: RegexPlacement
 ): string {
   if (!text || !rules || rules.length === 0) return text;
-  if (text.length > 100_000) return text;
+  if (text.length > 250_000) return text;
   let current = text;
   let applied = 0;
   for (const rule of rules) {
@@ -548,8 +548,8 @@ export function applyRegexRules(
     rx.lastIndex = 0;
     try {
       current = current.replace(rx, rule.replacement);
-      if (current.length > 200_000) {
-        current = current.slice(0, 200_000);
+      if (current.length > 500_000) {
+        current = current.slice(0, 500_000);
         break;
       }
     } catch {

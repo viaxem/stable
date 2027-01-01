@@ -138,13 +138,13 @@ const FORBIDDEN_IDENTIFIERS = new Set([
   'import',
 ]);
 
-const MAX_SCRIPT_LENGTH = 32_000;
-const MAX_EXEC_STEPS = 2_000;
-const MAX_STRING_LENGTH = 64_000;
-const MAX_ARRAY_LENGTH = 2_000;
-const MAX_PARSE_DEPTH = 48;
-const MAX_CALL_DEPTH = 32;
-const MAX_HEAP_UNITS = 4_000_000;
+const MAX_SCRIPT_LENGTH = 128_000;
+const MAX_EXEC_STEPS = 15_000;
+const MAX_STRING_LENGTH = 256_000;
+const MAX_ARRAY_LENGTH = 8_000;
+const MAX_PARSE_DEPTH = 64;
+const MAX_CALL_DEPTH = 64;
+const MAX_HEAP_UNITS = 16_000_000;
 
 function tokenize(code: string): Token[] {
   const tokens: Token[] = [];
@@ -1682,7 +1682,7 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
     ui: {
       toast: (msg: unknown, tone?: unknown) => {
         if (toasts.length >= 4) return;
-        const clean = String(msg ?? '').trim().slice(0, 140);
+        const clean = String(msg ?? '').trim().slice(0, 280);
         if (!clean) return;
         const tRaw = String(tone ?? 'accent').trim().toLowerCase();
         const safeTone = validToastTones.has(tRaw as LoreScriptToastEvent['tone'])
@@ -1691,7 +1691,7 @@ export function runLoreScript(input: LoreScriptInput): LoreScriptResult {
         toasts.push({ message: clean, tone: safeTone });
       },
       openHudTab: (tab: unknown) => {
-        const clean = String(tab ?? '').trim().slice(0, 24);
+        const clean = String(tab ?? '').trim().slice(0, 48);
         if (clean) openHudTab = clean;
       },
     },

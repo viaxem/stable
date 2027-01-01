@@ -3,6 +3,9 @@ import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   buildStatusHudPromptInstruction,
   DEFAULT_STATUS_HUD_CONFIG,
+  MAX_STATUS_HUD_FIELD_LABEL_CHARS,
+  MAX_STATUS_HUD_GEAR_SLOTS,
+  MAX_STATUS_HUD_SLOT_NAME_CHARS,
   sanitizeFieldKey,
   sanitizeStatusHudConfig,
   STATUS_HUD_PRESETS,
@@ -98,7 +101,7 @@ export const StatusHudConfigPanel: React.FC<StatusHudConfigPanelProps> = ({
   };
 
   const handleAddGearSlot = () => {
-    const clean = newSlot.trim().slice(0, 24);
+    const clean = newSlot.trim().slice(0, MAX_STATUS_HUD_SLOT_NAME_CHARS);
     if (!clean) return;
     if (normalized.equippedGear.slots.some((s) => s.toLowerCase() === clean.toLowerCase())) {
       setNewSlot('');
@@ -108,14 +111,14 @@ export const StatusHudConfigPanel: React.FC<StatusHudConfigPanelProps> = ({
       presetId: 'custom',
       equippedGear: {
         ...normalized.equippedGear,
-        slots: [...normalized.equippedGear.slots, clean].slice(0, 12),
+        slots: [...normalized.equippedGear.slots, clean].slice(0, MAX_STATUS_HUD_GEAR_SLOTS),
       },
     });
     setNewSlot('');
   };
 
   const handleAddCustomField = () => {
-    const label = cfLabel.trim().slice(0, 32);
+    const label = cfLabel.trim().slice(0, MAX_STATUS_HUD_FIELD_LABEL_CHARS);
     const key = sanitizeFieldKey(label);
     if (!label || !key) return;
     if (normalized.customFields.some((f) => f.key === key)) return;

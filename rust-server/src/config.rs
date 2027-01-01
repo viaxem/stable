@@ -445,7 +445,7 @@ pub(crate) struct AudioTranscriptionReq {
     pub(crate) language: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VaultMetaRecord {
     pub(crate) revision: u64,

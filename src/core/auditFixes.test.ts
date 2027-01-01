@@ -449,3 +449,73 @@ test('parseProseBlocks caches repeated parses and returns identical block refere
   clearProseBlockCache();
 });
 
+test('aligned LoreScript, regex, and Experience limits allow larger customizations without weakening guards', async () => {
+  const { runLoreScript } = await import('./loreScript');
+  const { applyRegexRules } = await import('./prose');
+  const { normalizeSavedExperiences, MAX_SAVED_EXPERIENCES, MAX_EXPERIENCE_LABEL_CHARS } =
+    await import('./experiences');
+
+  // 40 KB LoreScript runs cleanly (under 128 KB limit)
+  const pad = '// ' + 'x'.repeat(39_900) + '\n';
+  const scriptRes = runLoreScript({
+    scriptCode: `${pad}context.vars.large_ok = 'yes';`,
+    messages: [],
+    characterName: 'Test',
+    hookEvent: 'onPrompt',
+  });
+  assert.equal(scriptRes.error, null);
+  assert.equal(scriptRes.variablePatch.large_ok, 'yes');
+
+  // Forbidden globals remain blocked
+  const blockedRes = runLoreScript({
+    scriptCode: `var x = window.location;`,
+    messages: [],
+    characterName: 'Test',
+    hookEvent: 'onPrompt',
+  });
+  assert.ok(blockedRes.error, 'Forbidden global window must still be blocked');
+
+  // Rule #128 with 2,500-char replacement applies cleanly while ReDoS pattern is skipped
+  const longReplacement = 'R'.repeat(2500);
+  const rules = Array.from({ length: 128 }, (_, i) => ({
+    id: `r${i}`,
+    name: `Rule ${i}`,
+    pattern: i === 127 ? 'TARGET_128' : `NO_MATCH_${i}`,
+    replacement: i === 127 ? longReplacement : 'x',
+    flags: 'g',
+    placements: ['display' as const],
+    enabled: true,
+  }));
+  const out = applyRegexRules('hello TARGET_128', rules, 'display');
+  assert.equal(out, `hello ${longReplacement}`);
+
+  const redosOut = applyRegexRules(
+    'aaaaaaaaaaaaaaaaaaaa!',
+    [
+      {
+        id: 'redos',
+        name: 'ReDoS',
+        pattern: '(a+)+$',
+        replacement: 'BOOM',
+        flags: 'g',
+        placements: ['display'],
+        enabled: true,
+      },
+    ],
+    'display'
+  );
+  assert.equal(redosOut, 'aaaaaaaaaaaaaaaaaaaa!');
+
+  // Experience limits align at 128 presets and 96-char labels
+  const manyExp = Array.from({ length: 150 }, (_, i) => ({
+    id: `exp_${i}`,
+    label: 'L'.repeat(120),
+    config: {},
+    createdAt: i,
+  }));
+  const normExp = normalizeSavedExperiences(manyExp);
+  assert.equal(normExp.length, MAX_SAVED_EXPERIENCES);
+  assert.equal(normExp[0]?.label.length, MAX_EXPERIENCE_LABEL_CHARS);
+});
+
+

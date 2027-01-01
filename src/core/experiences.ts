@@ -259,16 +259,24 @@ export function normalizeExperiencePresetId(v: unknown): ExperiencePresetId {
   return 'balanced';
 }
 
+export const MAX_SAVED_EXPERIENCES = 128;
+export const MAX_EXPERIENCE_LABEL_CHARS = 96;
+export const MAX_EXPERIENCE_DESC_CHARS = 500;
+export const MAX_EXPERIENCE_IMPORT_BYTES = 262_144;
+
 export function normalizeSavedExperiences(raw: unknown): SavedExperiencePreset[] {
   if (!Array.isArray(raw)) return [];
   const out: SavedExperiencePreset[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
-    if (out.length >= 128) break;
+    if (out.length >= MAX_SAVED_EXPERIENCES) break;
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : '';
-    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 96) : '';
+    const label =
+      typeof obj.label === 'string' && obj.label.trim()
+        ? obj.label.trim().slice(0, MAX_EXPERIENCE_LABEL_CHARS)
+        : '';
     if (!id || !label || seen.has(id)) continue;
     seen.add(id);
     const entry: SavedExperiencePreset = {
@@ -279,7 +287,7 @@ export function normalizeSavedExperiences(raw: unknown): SavedExperiencePreset[]
         typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now(),
     };
     if (typeof obj.description === 'string' && obj.description.trim()) {
-      entry.description = obj.description.trim().slice(0, 500);
+      entry.description = obj.description.trim().slice(0, MAX_EXPERIENCE_DESC_CHARS);
     }
     if (obj.avatarFitMode === 'fill' || obj.avatarFitMode === 'fit') {
       entry.avatarFitMode = obj.avatarFitMode;
@@ -498,7 +506,7 @@ export function serializeExperiencePreset(preset: SavedExperiencePreset): string
 }
 
 export function parseImportedExperience(rawJson: string): SavedExperiencePreset | null {
-  if (typeof rawJson !== 'string' || rawJson.length > 262_144) return null;
+  if (typeof rawJson !== 'string' || rawJson.length > MAX_EXPERIENCE_IMPORT_BYTES) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -509,7 +517,9 @@ export function parseImportedExperience(rawJson: string): SavedExperiencePreset 
   const obj = parsed as Record<string, unknown>;
   if (obj.format !== 'stable-experience-v1') return null;
   const label =
-    typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 96) : 'Imported Experience';
+    typeof obj.label === 'string' && obj.label.trim()
+      ? obj.label.trim().slice(0, MAX_EXPERIENCE_LABEL_CHARS)
+      : 'Imported Experience';
   const normalized = normalizeSavedExperiences([
     {
       ...obj,

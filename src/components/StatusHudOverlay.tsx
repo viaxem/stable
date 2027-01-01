@@ -21,6 +21,9 @@ import {
   getInventoryVarKey,
   getMoneyVarKey,
   getVitalVarKeys,
+  MAX_STATUS_HUD_CONDITION_NAME_CHARS,
+  MAX_STATUS_HUD_CONDITION_NOTE_CHARS,
+  MAX_STATUS_HUD_GEAR_VALUE_CHARS,
   parseAttributes,
   parseConditions,
   parseEquippedGear,
@@ -654,7 +657,9 @@ export const StatusHudOverlay: React.FC<StatusHudOverlayProps> = ({
                                   onSubmit={(e) => {
                                     e.preventDefault();
                                     const next = { ...equippedGear };
-                                    if (slotDraft.trim()) next[slot] = slotDraft.trim().slice(0, 64);
+                                    if (slotDraft.trim()) {
+                                      next[slot] = slotDraft.trim().slice(0, MAX_STATUS_HUD_GEAR_VALUE_CHARS);
+                                    }
                                     else delete next[slot];
                                     onUpdateVars({ [getGearVarKey()]: serializeEquippedGear(next) });
                                     setEditingSlot(null);
@@ -973,12 +978,14 @@ export const StatusHudOverlay: React.FC<StatusHudOverlayProps> = ({
                         const next: StatusHudCondition[] = [
                           ...conditions,
                           {
-                            name: name.slice(0, 48),
+                            name: name.slice(0, MAX_STATUS_HUD_CONDITION_NAME_CHARS),
                             kind: condKind,
                             ...(Number.isFinite(turnsNum) && turnsNum > 0
                               ? { turns: Math.min(999, turnsNum) }
                               : {}),
-                            ...(condNote.trim() ? { note: condNote.trim().slice(0, 100) } : {}),
+                            ...(condNote.trim()
+                              ? { note: condNote.trim().slice(0, MAX_STATUS_HUD_CONDITION_NOTE_CHARS) }
+                              : {}),
                           },
                         ];
                         onUpdateVars({ [getConditionsVarKey()]: serializeConditions(next) });

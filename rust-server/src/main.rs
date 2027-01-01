@@ -75,33 +75,14 @@ pub(crate) fn is_static_asset_path(path: &str) -> bool {
         return true;
     }
     let last_segment = path.rsplit('/').next().unwrap_or("");
-    if let Some((_, ext)) = last_segment.rsplit_once('.') {
-        let ext_lower = ext.to_ascii_lowercase();
-        return matches!(
-            ext_lower.as_str(),
-            "js" | "mjs"
-                | "css"
-                | "map"
-                | "json"
-                | "webmanifest"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "gif"
-                | "webp"
-                | "avif"
-                | "svg"
-                | "ico"
-                | "woff"
-                | "woff2"
-                | "ttf"
-                | "otf"
-                | "wasm"
-                | "txt"
-                | "xml"
-                | "br"
-                | "gz"
-        );
+    if last_segment.is_empty() || last_segment.starts_with('.') {
+        return false;
+    }
+    if let Some((stem, ext)) = last_segment.rsplit_once('.') {
+        if stem.is_empty() || ext.is_empty() {
+            return false;
+        }
+        return !ext.eq_ignore_ascii_case("html") && !ext.eq_ignore_ascii_case("htm");
     }
     false
 }
@@ -149,11 +130,13 @@ pub(crate) fn build_app_router(state: Arc<AppState>, dist_dir: &str) -> Router {
     let compression_layer = CompressionLayer::new().compress_when(
         DefaultPredicate::new().and(NotForContentType::const_new("text/event-stream")),
     );
+    let sw_service = ServeFile::new(format!("{dist_dir}/sw.js"));
     let static_service = ServeDir::new(dist_dir)
         .precompressed_br()
         .precompressed_gzip()
         .fallback(spa_index);
     let static_router = Router::new()
+        .route_service("/sw.js", sw_service)
         .nest_service("/assets", assets_service)
         .fallback_service(static_service)
         .layer(compression_layer);

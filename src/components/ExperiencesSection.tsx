@@ -27,6 +27,8 @@ import type {
 import {
   EXPERIENCE_ACCENT_SWATCHES,
   EXPERIENCE_PRESETS,
+  MAX_EXPERIENCE_LABEL_CHARS,
+  MAX_SAVED_EXPERIENCES,
   applyExperiencePresetToSettings,
   applySavedExperienceToSettings,
   getEffectiveExperienceConfig,
@@ -179,7 +181,7 @@ export const ExperiencesSection: React.FC<ExperiencesSectionProps> = ({
   };
 
   const handleSaveCustom = () => {
-    const trimmed = newName.trim().slice(0, 48);
+    const trimmed = newName.trim().slice(0, MAX_EXPERIENCE_LABEL_CHARS);
     if (!trimmed) {
       setFeedback('Enter a name first.');
       return;
@@ -198,7 +200,7 @@ export const ExperiencesSection: React.FC<ExperiencesSectionProps> = ({
       proseLineHeight: settings.proseLineHeight,
       createdAt: Date.now(),
     };
-    const nextList = [entry, ...customList].slice(0, 24);
+    const nextList = [entry, ...customList].slice(0, MAX_SAVED_EXPERIENCES);
     onPatchSettings({ customExperiences: nextList }, `Saved "${trimmed}" experience`);
     setNewName('');
     setSaveOpen(false);
@@ -228,7 +230,7 @@ export const ExperiencesSection: React.FC<ExperiencesSectionProps> = ({
       setFeedback('Invalid experience JSON code.');
       return;
     }
-    const nextList = [parsed, ...customList].slice(0, 24);
+    const nextList = [parsed, ...customList].slice(0, MAX_SAVED_EXPERIENCES);
     const applied = applySavedExperienceToSettings(
       { ...settings, customExperiences: nextList },
       parsed
@@ -637,7 +639,7 @@ export const ExperiencesSection: React.FC<ExperiencesSectionProps> = ({
                 <input
                   type="text"
                   value={newName}
-                  maxLength={48}
+                  maxLength={MAX_EXPERIENCE_LABEL_CHARS}
                   placeholder="Preset name (e.g. Late Night Novel)"
                   onChange={(e) => setNewName(e.target.value)}
                   onKeyDown={(e) => {

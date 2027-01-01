@@ -58,10 +58,21 @@ function buildStaticAssetIndex(distDir: string): Map<string, StaticAssetEntry> {
   const index = new Map<string, StaticAssetEntry>();
   if (!fs.existsSync(distDir)) return index;
 
+  let realDistDir: string;
+  try {
+    realDistDir = fs.realpathSync(distDir);
+  } catch {
+    return index;
+  }
+  const realDistPrefix = realDistDir.endsWith(path.sep) ? realDistDir : `${realDistDir}${path.sep}`;
+
   const statIfFile = (p: string): fs.Stats | null => {
     try {
-      const s = fs.statSync(p);
-      return s.isFile() ? s : null;
+      const s = fs.lstatSync(p);
+      if (s.isSymbolicLink() || !s.isFile()) return null;
+      const real = fs.realpathSync(p);
+      if (!real.startsWith(realDistPrefix)) return null;
+      return s;
     } catch {
       return null;
     }
@@ -75,8 +86,15 @@ function buildStaticAssetIndex(distDir: string): Map<string, StaticAssetEntry> {
       return;
     }
     for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
       const fullPath = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        try {
+          const realDir = fs.realpathSync(fullPath);
+          if (!realDir.startsWith(realDistPrefix)) continue;
+        } catch {
+          continue;
+        }
         walk(fullPath);
         continue;
       }
@@ -166,7 +184,17 @@ function sendIndexedAsset(
     return;
   }
   const stream = fs.createReadStream(sidecar.filePath);
+  const onClose = () => {
+    if (!res.writableEnded) {
+      stream.destroy();
+    }
+  };
+  res.once('close', onClose);
+  stream.once('end', () => {
+    res.off('close', onClose);
+  });
   stream.on('error', () => {
+    res.off('close', onClose);
     if (!res.headersSent) {
       res.status(404).end('Asset not found.');
     } else if (!res.destroyed && !res.writableEnded) {
@@ -228,6 +256,15 @@ export async function mountStaticOrVite(
 
   const rawDistDir = process.env.DIST_DIR?.trim();
   const distDir = rawDistDir ? path.resolve(rawDistDir) : path.resolve(rootDir, 'dist');
+  let realDistDir = '';
+  let realDistPrefix = '';
+  try {
+    realDistDir = fs.realpathSync(distDir);
+    realDistPrefix = realDistDir.endsWith(path.sep) ? realDistDir : `${realDistDir}${path.sep}`;
+  } catch {
+    realDistDir = '';
+    realDistPrefix = '';
+  }
   const assetIndex = buildStaticAssetIndex(distDir);
   const indexEntry = assetIndex.get('/index.html');
 
@@ -260,6 +297,35 @@ export async function mountStaticOrVite(
       return;
     }
     next();
+  });
+
+  app.use((req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !realDistPrefix) return next();
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(req.path);
+    } catch {
+      return res.status(400).send('Bad request.');
+    }
+    const rel = decodedPath.replace(/^\/+/, '');
+    if (!rel) return next();
+    const candidate = path.resolve(realDistDir, rel);
+    if (!candidate.startsWith(realDistPrefix)) {
+      return res.status(404).send('File not found.');
+    }
+    try {
+      const lstat = fs.lstatSync(candidate);
+      if (lstat.isSymbolicLink()) {
+        return res.status(404).send('File not found.');
+      }
+      const realCandidate = fs.realpathSync(candidate);
+      if (!realCandidate.startsWith(realDistPrefix)) {
+        return res.status(404).send('File not found.');
+      }
+    } catch {
+      // Missing path: fall through to SPA/404 handling
+    }
+    return next();
   });
 
   app.use(

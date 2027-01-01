@@ -573,4 +573,48 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.equal(res.timedOut, false);
     assert.deepEqual(lines, ['data: {"delta":"hello 🚀 世界"}', 'data: {"delta":"ok"}']);
   });
+
+  it('rejects symlinks escaping DIST_DIR when indexing precompressed static assets', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const express = (await import('express')).default;
+    const { mountStaticOrVite } = await import('./server/static');
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stable-static-test-'));
+    const outsideDir = path.join(tmpRoot, 'outside');
+    const distDir = path.join(tmpRoot, 'dist');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.mkdirSync(path.join(distDir, 'assets'), { recursive: true });
+    const secretFile = path.join(outsideDir, 'secret.js');
+    fs.writeFileSync(secretFile, 'console.log("SECRET");');
+    fs.writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><title>ok</title>');
+    try {
+      fs.symlinkSync(secretFile, path.join(distDir, 'assets', 'leak.js'));
+    } catch {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      return;
+    }
+
+    const prevDist = process.env.DIST_DIR;
+    process.env.DIST_DIR = distDir;
+    const app = express();
+    await mountStaticOrVite(app, tmpRoot, true);
+    const srv = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise<void>((resolve) => srv.once('listening', resolve));
+      const addr = srv.address();
+      assert.ok(addr && typeof addr === 'object');
+      const leakRes = await fetch(`http://127.0.0.1:${addr.port}/assets/leak.js`);
+      assert.equal(leakRes.status, 404, 'Symlink escaping DIST_DIR must not be indexed');
+      const okRes = await fetch(`http://127.0.0.1:${addr.port}/index.html`);
+      assert.equal(okRes.status, 200);
+    } finally {
+      srv.close();
+      if (prevDist === undefined) delete process.env.DIST_DIR;
+      else process.env.DIST_DIR = prevDist;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
+

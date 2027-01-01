@@ -122,6 +122,22 @@ export const STATUS_HUD_VAR_PREFIX = 'sh_';
 export const STATUS_HUD_CUSTOM_PREFIX = 'sh_c_';
 export const DEFAULT_GEAR_SLOTS = ['Weapon', 'Armor', 'Accessory', 'Helm', 'Boots'];
 
+export const MAX_STATUS_HUD_GEAR_SLOTS = 48;
+export const MAX_STATUS_HUD_CUSTOM_FIELDS = 64;
+export const MAX_STATUS_HUD_SLOT_NAME_CHARS = 48;
+export const MAX_STATUS_HUD_FIELD_KEY_CHARS = 48;
+export const MAX_STATUS_HUD_FIELD_LABEL_CHARS = 48;
+export const MAX_STATUS_HUD_ITEM_NAME_CHARS = 96;
+export const MAX_STATUS_HUD_GEAR_VALUE_CHARS = 96;
+export const MAX_STATUS_HUD_CONDITION_NAME_CHARS = 64;
+export const MAX_STATUS_HUD_CONDITION_NOTE_CHARS = 240;
+export const MAX_STATUS_HUD_ATTR_KEY_CHARS = 48;
+export const MAX_STATUS_HUD_ATTR_VALUE_CHARS = 96;
+export const MAX_STATUS_HUD_INVENTORY_ITEMS = 500;
+export const MAX_STATUS_HUD_CONDITIONS = 128;
+export const MAX_STATUS_HUD_ATTRIBUTES = 128;
+export const MAX_STATUS_HUD_PROMPT_HINT_CHARS = 8000;
+
 const VALID_TONES = new Set<TackRoomHudTone>(['accent', 'emerald', 'amber', 'danger', 'indigo']);
 const VALID_PLACEMENTS = new Set<StatusHudPlacement>(['bar', 'drawer', 'both']);
 const VALID_SKINS = new Set<StatusHudSkin>(['adaptive', 'brass', 'arcane', 'mono']);
@@ -134,7 +150,7 @@ const VALID_CUSTOM_TYPES = new Set<StatusHudCustomFieldType>([
   'attributes',
 ]);
 const CUSTOM_TAG_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
-const FIELD_KEY_RE = /^[a-z][a-z0-9_]{0,23}$/;
+const FIELD_KEY_RE = new RegExp(`^[a-z][a-z0-9_]{0,${MAX_STATUS_HUD_FIELD_KEY_CHARS - 1}}$`);
 
 export const DEFAULT_STATUS_HUD_CONFIG: StatusHudConfig = {
   presetId: 'fantasy-rpg',
@@ -294,9 +310,9 @@ export function sanitizeFieldKey(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '')
-    .slice(0, 24);
+    .slice(0, MAX_STATUS_HUD_FIELD_KEY_CHARS);
   if (!cleaned) return '';
-  return /^[a-z]/.test(cleaned) ? cleaned : `f_${cleaned}`.slice(0, 24);
+  return /^[a-z]/.test(cleaned) ? cleaned : `f_${cleaned}`.slice(0, MAX_STATUS_HUD_FIELD_KEY_CHARS);
 }
 
 export function sanitizeStatusHudConfig(raw: unknown): StatusHudConfig {
@@ -346,22 +362,22 @@ export function sanitizeStatusHudConfig(raw: unknown): StatusHudConfig {
   const seenSlots = new Set<string>();
   for (const s of slotsRaw) {
     if (typeof s !== 'string') continue;
-    const clean = s.trim().slice(0, 24);
+    const clean = s.trim().slice(0, MAX_STATUS_HUD_SLOT_NAME_CHARS);
     const key = clean.toLowerCase();
     if (!clean || seenSlots.has(key)) continue;
     seenSlots.add(key);
     slots.push(clean);
-    if (slots.length >= 48) break;
+    if (slots.length >= MAX_STATUS_HUD_GEAR_SLOTS) break;
   }
 
   const customFields: StatusHudCustomField[] = [];
   const seenCustom = new Set<string>();
   if (Array.isArray(obj.customFields)) {
-    for (let i = 0; i < obj.customFields.length && customFields.length < 64; i++) {
+    for (let i = 0; i < obj.customFields.length && customFields.length < MAX_STATUS_HUD_CUSTOM_FIELDS; i++) {
       const entry = obj.customFields[i];
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const rec = stripPrototypeKeys(entry) as Record<string, unknown>;
-      const label = safeStr(rec.label, 32);
+      const label = safeStr(rec.label, MAX_STATUS_HUD_FIELD_LABEL_CHARS);
       const rawKey = typeof rec.key === 'string' ? sanitizeFieldKey(rec.key) : sanitizeFieldKey(label);
       if (!label || !rawKey || !FIELD_KEY_RE.test(rawKey) || seenCustom.has(rawKey)) continue;
       seenCustom.add(rawKey);
@@ -416,7 +432,7 @@ export function sanitizeStatusHudConfig(raw: unknown): StatusHudConfig {
     injectPromptHint: obj.injectPromptHint !== false,
     showInlineDeltas: obj.showInlineDeltas !== false,
     customTag,
-    customPromptHint: safeStr(obj.customPromptHint, 8000, ''),
+    customPromptHint: safeStr(obj.customPromptHint, MAX_STATUS_HUD_PROMPT_HINT_CHARS, ''),
     vitals: {
       hp: sanitizeVital(vitalsObj.hp, DEFAULT_STATUS_HUD_CONFIG.vitals.hp),
       mp: sanitizeVital(vitalsObj.mp, DEFAULT_STATUS_HUD_CONFIG.vitals.mp),
@@ -536,16 +552,22 @@ export function parseInventoryItems(raw: string | undefined): StatusHudInventory
   for (const part of parts) {
     const qtyMatch = part.match(/^(.*?)\s+[x×](\d{1,5})$/i);
     if (qtyMatch && qtyMatch[1].trim()) {
-      out.push({ name: qtyMatch[1].trim().slice(0, 64), qty: Math.max(1, Number.parseInt(qtyMatch[2], 10)) });
+      out.push({
+        name: qtyMatch[1].trim().slice(0, MAX_STATUS_HUD_ITEM_NAME_CHARS),
+        qty: Math.max(1, Number.parseInt(qtyMatch[2], 10)),
+      });
     } else {
       const leadMatch = part.match(/^(\d{1,5})x?\s+(.+)$/i);
       if (leadMatch && leadMatch[2].trim()) {
-        out.push({ name: leadMatch[2].trim().slice(0, 64), qty: Math.max(1, Number.parseInt(leadMatch[1], 10)) });
+        out.push({
+          name: leadMatch[2].trim().slice(0, MAX_STATUS_HUD_ITEM_NAME_CHARS),
+          qty: Math.max(1, Number.parseInt(leadMatch[1], 10)),
+        });
       } else {
-        out.push({ name: part.slice(0, 64), qty: 1 });
+        out.push({ name: part.slice(0, MAX_STATUS_HUD_ITEM_NAME_CHARS), qty: 1 });
       }
     }
-    if (out.length >= 500) break;
+    if (out.length >= MAX_STATUS_HUD_INVENTORY_ITEMS) break;
   }
   return out;
 }
@@ -553,7 +575,7 @@ export function parseInventoryItems(raw: string | undefined): StatusHudInventory
 export function serializeInventoryItems(items: StatusHudInventoryItem[]): string {
   return items
     .map((it) => {
-      const name = it.name.trim().slice(0, 64);
+      const name = it.name.trim().slice(0, MAX_STATUS_HUD_ITEM_NAME_CHARS);
       if (!name) return '';
       const qty = Math.max(1, Math.round(it.qty || 1));
       return qty > 1 ? `${name} x${qty}` : name;
@@ -610,7 +632,9 @@ export function parseEquippedGear(raw: string | undefined): Record<string, strin
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(cleaned)) {
       if (typeof v === 'string' && v.trim()) {
-        out[k.trim().slice(0, 24)] = v.trim().slice(0, 64);
+        out[k.trim().slice(0, MAX_STATUS_HUD_SLOT_NAME_CHARS)] = v
+          .trim()
+          .slice(0, MAX_STATUS_HUD_GEAR_VALUE_CHARS);
       }
     }
     return out;
@@ -622,8 +646,8 @@ export function parseEquippedGear(raw: string | undefined): Record<string, strin
 export function serializeEquippedGear(gear: Record<string, string>): string {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(gear)) {
-    const ck = k.trim().slice(0, 24);
-    const cv = v.trim().slice(0, 64);
+    const ck = k.trim().slice(0, MAX_STATUS_HUD_SLOT_NAME_CHARS);
+    const cv = v.trim().slice(0, MAX_STATUS_HUD_GEAR_VALUE_CHARS);
     if (ck && cv) out[ck] = cv;
   }
   return Object.keys(out).length > 0 ? JSON.stringify(out) : '';
@@ -638,7 +662,7 @@ export function parseConditions(raw: string | undefined): StatusHudCondition[] {
     for (const item of parsed) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const rec = stripPrototypeKeys(item) as Record<string, unknown>;
-      const name = safeStr(rec.name, 48);
+      const name = safeStr(rec.name, MAX_STATUS_HUD_CONDITION_NAME_CHARS);
       if (!name) continue;
       const kind: StatusHudConditionKind =
         rec.kind === 'buff' || rec.kind === 'debuff' ? rec.kind : 'neutral';
@@ -646,14 +670,14 @@ export function parseConditions(raw: string | undefined): StatusHudCondition[] {
         typeof rec.turns === 'number' && Number.isFinite(rec.turns) && rec.turns > 0
           ? Math.min(999, Math.round(rec.turns))
           : undefined;
-      const note = safeStr(rec.note, 100);
+      const note = safeStr(rec.note, MAX_STATUS_HUD_CONDITION_NOTE_CHARS);
       out.push({
         name,
         kind,
         ...(turns !== undefined ? { turns } : {}),
         ...(note ? { note } : {}),
       });
-      if (out.length >= 128) break;
+      if (out.length >= MAX_STATUS_HUD_CONDITIONS) break;
     }
     return out;
   } catch {
@@ -665,10 +689,10 @@ export function serializeConditions(conditions: StatusHudCondition[]): string {
   const clean = conditions
     .filter((c) => Boolean(c.name.trim()))
     .map((c) => ({
-      name: c.name.trim().slice(0, 48),
+      name: c.name.trim().slice(0, MAX_STATUS_HUD_CONDITION_NAME_CHARS),
       kind: c.kind === 'buff' || c.kind === 'debuff' ? c.kind : 'neutral',
       ...(c.turns !== undefined && c.turns > 0 ? { turns: Math.min(999, Math.round(c.turns)) } : {}),
-      ...(c.note?.trim() ? { note: c.note.trim().slice(0, 100) } : {}),
+      ...(c.note?.trim() ? { note: c.note.trim().slice(0, MAX_STATUS_HUD_CONDITION_NOTE_CHARS) } : {}),
     }));
   return clean.length > 0 ? JSON.stringify(clean) : '';
 }
@@ -705,14 +729,14 @@ export function parseAttributes(raw: string | undefined): StatusHudAttributeEntr
     .filter(Boolean)
     .map((line) => {
       const idx = line.search(/[:=]/);
-      if (idx === -1) return { key: line.slice(0, 24), value: '' };
+      if (idx === -1) return { key: line.slice(0, MAX_STATUS_HUD_ATTR_KEY_CHARS), value: '' };
       return {
-        key: line.slice(0, idx).trim().slice(0, 24),
-        value: line.slice(idx + 1).trim().slice(0, 24),
+        key: line.slice(0, idx).trim().slice(0, MAX_STATUS_HUD_ATTR_KEY_CHARS),
+        value: line.slice(idx + 1).trim().slice(0, MAX_STATUS_HUD_ATTR_VALUE_CHARS),
       };
     })
     .filter((entry) => Boolean(entry.key))
-    .slice(0, 128);
+    .slice(0, MAX_STATUS_HUD_ATTRIBUTES);
 }
 
 export function serializeAttributes(entries: StatusHudAttributeEntry[]): string {
@@ -737,8 +761,8 @@ export function applyAttributesDiff(currentRaw: string | undefined, diffRaw: str
     }
     const eqIdx = tok.search(/[:=]/);
     if (eqIdx === -1) continue;
-    const k = tok.slice(0, eqIdx).trim().slice(0, 24);
-    const vRaw = tok.slice(eqIdx + 1).trim().slice(0, 24);
+    const k = tok.slice(0, eqIdx).trim().slice(0, MAX_STATUS_HUD_ATTR_KEY_CHARS);
+    const vRaw = tok.slice(eqIdx + 1).trim().slice(0, MAX_STATUS_HUD_ATTR_VALUE_CHARS);
     if (!k) continue;
     const idx = list.findIndex((e) => e.key.toLowerCase() === k.toLowerCase());
     if (/^[+-]\d+(?:\.\d+)?$/.test(vRaw) && idx !== -1) {
@@ -834,10 +858,10 @@ function parseConditionOp(
     const parenText = noteMatch ? noteMatch[1].trim() : '';
     const parenTurnsMatch = parenText.match(/^(\d{1,3})\s*(?:t|turns?)?$/i);
     const note =
-      noteMatch && !parenTurnsMatch ? parenText.slice(0, 100) : undefined;
+      noteMatch && !parenTurnsMatch ? parenText.slice(0, MAX_STATUS_HUD_CONDITION_NOTE_CHARS) : undefined;
     const withoutNote = noteMatch ? clean.slice(0, noteMatch.index).trim() : clean;
     const durMatch = withoutNote.match(/^(.*?):(\d{1,3})$/);
-    const name = (durMatch ? durMatch[1] : withoutNote).trim().slice(0, 48);
+    const name = (durMatch ? durMatch[1] : withoutNote).trim().slice(0, MAX_STATUS_HUD_CONDITION_NAME_CHARS);
     const turnsRaw = durMatch
       ? Number.parseInt(durMatch[2], 10)
       : parenTurnsMatch
@@ -1026,7 +1050,7 @@ export function applyStatusHudTags(
             if (!item || item.toLowerCase() === 'none' || item.toLowerCase() === 'clear') {
               delete curr[matchSlot];
             } else {
-              curr[matchSlot] = item.slice(0, 64);
+              curr[matchSlot] = item.slice(0, MAX_STATUS_HUD_GEAR_VALUE_CHARS);
             }
           }
           setVar(gearKey, serializeEquippedGear(curr));

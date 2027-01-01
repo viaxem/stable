@@ -1023,7 +1023,7 @@ pub(crate) async fn api_guard(
                     );
                 }
             }
-            let reserve_bytes = declared_len.unwrap_or(route_limit);
+            let reserve_bytes = declared_len.unwrap_or_else(|| route_limit.min(1024 * 1024));
             match InflightBodyGuard::try_reserve(state.inflight_body_bytes.clone(), reserve_bytes) {
                 Some(guard) => _body_guard = Some(guard),
                 None => {

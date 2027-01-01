@@ -439,11 +439,17 @@ use crate::*;
                 .as_nanos()
         ));
         std::fs::create_dir_all(tmp_dir.join("assets")).unwrap();
-        std::fs::write(
-            tmp_dir.join("index.html"),
-            "<!doctype html><html><head><title>Stable</title></head><body>Stable SPA Shell Test Fixture</body></html>",
-        )
-        .unwrap();
+        const INDEX_HTML: &str = "<!doctype html><html><head><title>Stable</title></head><body>Stable SPA Shell Test Fixture</body></html>";
+        // Precomputed level-9 gzip of INDEX_HTML (runtime dynamic compression was replaced by build-time sidecars).
+        const INDEX_HTML_GZ: &[u8] = &[
+            31, 139, 8, 0, 0, 0, 0, 0, 2, 3, 179, 81, 76, 201, 79, 46, 169, 44, 72, 85, 200, 40,
+            201, 205, 177, 179, 129, 146, 169, 137, 41, 118, 54, 37, 153, 37, 57, 169, 118, 193,
+            37, 137, 73, 57, 169, 54, 250, 16, 158, 141, 62, 68, 46, 41, 63, 165, 18, 42, 165, 16,
+            28, 224, 168, 16, 156, 145, 154, 147, 163, 16, 146, 90, 92, 162, 224, 150, 89, 81, 82,
+            90, 148, 106, 163, 15, 86, 99, 163, 15, 54, 18, 0, 59, 23, 55, 160, 104, 0, 0, 0,
+        ];
+        std::fs::write(tmp_dir.join("index.html"), INDEX_HTML).unwrap();
+        std::fs::write(tmp_dir.join("index.html.gz"), INDEX_HTML_GZ).unwrap();
 
         let state = make_test_state(false, false);
         let app = build_app_router(state, tmp_dir.to_str().unwrap());
@@ -522,7 +528,7 @@ use crate::*;
         let spa_text = spa_resp.text().await.unwrap();
         assert!(spa_text.contains("Stable SPA Shell"));
 
-        // SPA client route compresses HTML when Accept-Encoding: gzip is sent
+        // SPA client route serves precompressed index.html.gz when Accept-Encoding: gzip is sent
         let spa_gz_resp = client
             .get(format!("{base}/characters"))
             .header(reqwest::header::ACCEPT_ENCODING, "gzip")
@@ -537,6 +543,7 @@ use crate::*;
                 .and_then(|v| v.to_str().ok()),
             Some("gzip")
         );
+        assert_eq!(spa_gz_resp.bytes().await.unwrap().as_ref(), INDEX_HTML_GZ);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&tmp_dir);

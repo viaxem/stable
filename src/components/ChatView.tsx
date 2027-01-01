@@ -711,8 +711,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const chunkRefCallbacksRef = useRef<Map<string, (node: HTMLDivElement | null) => void>>(new Map());
   const chunkKeyByElRef = useRef<WeakMap<Element, string>>(new WeakMap());
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
-  const heightBumpRafRef = useRef<number | null>(null);
+  const heightBumpTimerRef = useRef<number | null>(null);
   const scrollWindowRafRef = useRef<number | null>(null);
+  const topSpacerElRef = useRef<HTMLDivElement | null>(null);
+  const topSpacerBiasRef = useRef(0);
+  const topSpacerPxRef = useRef(0);
+  const rawTopSpacerRef = useRef(0);
+  const lastHeightVersionRef = useRef(0);
   const slidingRangeRef = useRef<{ start: number; end: number }>({
     start: Math.max(0, thread.messages.length - 32),
     end: thread.messages.length,
@@ -1005,12 +1010,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       chunkEstHeightByKeyRef.current.clear();
       chunkRefCallbacksRef.current.clear();
       pendingWindowAnchorRef.current = null;
+      topSpacerBiasRef.current = 0;
+      topSpacerPxRef.current = 0;
+      rawTopSpacerRef.current = 0;
+      lastHeightVersionRef.current = chunkHeightVersion;
       setPendingScrollMsgId(null);
       isNearBottomRef.current = true;
       const len = thread.messages.length;
       setSlidingRange({ start: Math.max(0, len - 32), end: len });
     }
-  }, [thread.id, thread.messages.length]);
+  }, [thread.id, thread.messages.length, chunkHeightVersion]);
 
   // Snap to the bottom (latest message) when opening a chat, switching threads, or finishing lazy hydration
   useLayoutEffect(() => {
@@ -2108,11 +2117,82 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
   const visibleChunks = slidingEnabled
     ? displayChunks.slice(effectiveStart, effectiveEnd)
     : displayChunks;
+  const scheduleIdleHeightRebuild = useCallback(() => {
+    if (heightBumpTimerRef.current !== null) {
+      window.clearTimeout(heightBumpTimerRef.current);
+    }
+    heightBumpTimerRef.current = window.setTimeout(() => {
+      heightBumpTimerRef.current = null;
+      setChunkHeightVersion((v) => v + 1);
+    }, 180);
+  }, []);
+
   const totalHeightPx = chunkOffsets[totalChunks] ?? 0;
-  const topSpacerPx = slidingEnabled ? (chunkOffsets[effectiveStart] ?? 0) : 0;
+  const rawTopSpacerPx = slidingEnabled ? (chunkOffsets[effectiveStart] ?? 0) : 0;
+  const topSpacerPx =
+    !slidingEnabled || effectiveStart === 0
+      ? 0
+      : Math.max(0, rawTopSpacerPx + topSpacerBiasRef.current);
   const bottomSpacerPx = slidingEnabled
     ? Math.max(0, totalHeightPx - (chunkOffsets[effectiveEnd] ?? totalHeightPx))
     : 0;
+
+  // Preserve exact visual topSpacerPx whenever chunkOffsets rebuilds after scrolling goes idle
+  useLayoutEffect(() => {
+    const heightVersionChanged = lastHeightVersionRef.current !== chunkHeightVersion;
+    lastHeightVersionRef.current = chunkHeightVersion;
+    if (!slidingEnabled || effectiveStart === 0) {
+      topSpacerBiasRef.current = 0;
+      topSpacerPxRef.current = 0;
+      rawTopSpacerRef.current = 0;
+      return;
+    }
+    if (heightVersionChanged) {
+      const targetSpacer = topSpacerPxRef.current;
+      topSpacerBiasRef.current = targetSpacer - rawTopSpacerPx;
+      rawTopSpacerRef.current = rawTopSpacerPx;
+      if (topSpacerElRef.current) {
+        topSpacerElRef.current.style.height = `${targetSpacer}px`;
+      }
+      return;
+    }
+    rawTopSpacerRef.current = rawTopSpacerPx;
+    topSpacerPxRef.current = topSpacerPx;
+  }, [chunkHeightVersion, effectiveStart, rawTopSpacerPx, slidingEnabled, topSpacerPx]);
+
+  // Absorb layout shifts above the viewport into the top spacer instead of mutating scrollTop (keeps GPU fling intact)
+  const applyAnchorDeltaWithoutFlingCancel = useCallback(
+    (delta: number, scrollEl: HTMLDivElement | null) => {
+      if (Math.abs(delta) < 1) return;
+      const start = slidingRangeRef.current.start;
+      const currentSpacer = topSpacerPxRef.current;
+      const rawSpacer = rawTopSpacerRef.current;
+      const desiredSpacer = currentSpacer - delta;
+      const topSpacerEl = topSpacerElRef.current;
+
+      if (start > 0 && topSpacerEl && desiredSpacer >= 0) {
+        topSpacerBiasRef.current = desiredSpacer - rawSpacer;
+        topSpacerPxRef.current = desiredSpacer;
+        topSpacerEl.style.height = `${desiredSpacer}px`;
+        return;
+      }
+
+      if (start > 0 && topSpacerEl && currentSpacer > 0) {
+        // Clamp spacer to 0 and apply only the leftover remainder to scrollTop
+        const remaining = delta - currentSpacer;
+        topSpacerBiasRef.current = -rawSpacer;
+        topSpacerPxRef.current = 0;
+        topSpacerEl.style.height = '0px';
+        if (scrollEl) scrollEl.scrollTop += remaining;
+        return;
+      }
+
+      if (scrollEl) {
+        scrollEl.scrollTop += delta;
+      }
+    },
+    []
+  );
 
   // Observe post-mount chunk resizes (e.g. expanding <think>, images loading, editing) without DPR subpixel wobble
   useEffect(() => {
@@ -2141,16 +2221,13 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
           if (canCompensateScroll && scrollEl && scrollRect) {
             const rect = el.getBoundingClientRect();
             if (rect.bottom <= scrollRect.top) {
-              scrollEl.scrollTop += delta;
+              applyAnchorDeltaWithoutFlingCancel(delta, scrollEl);
             }
           }
         }
       }
-      if (anyChanged && heightBumpRafRef.current === null) {
-        heightBumpRafRef.current = requestAnimationFrame(() => {
-          heightBumpRafRef.current = null;
-          setChunkHeightVersion((v) => v + 1);
-        });
+      if (anyChanged) {
+        scheduleIdleHeightRebuild();
       }
     });
     resizeObserverRef.current = ro;
@@ -2158,16 +2235,16 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     return () => {
       ro.disconnect();
       resizeObserverRef.current = null;
-      if (heightBumpRafRef.current !== null) {
-        cancelAnimationFrame(heightBumpRafRef.current);
-        heightBumpRafRef.current = null;
+      if (heightBumpTimerRef.current !== null) {
+        window.clearTimeout(heightBumpTimerRef.current);
+        heightBumpTimerRef.current = null;
       }
       if (scrollWindowRafRef.current !== null) {
         cancelAnimationFrame(scrollWindowRafRef.current);
         scrollWindowRafRef.current = null;
       }
     };
-  }, []);
+  }, [applyAnchorDeltaWithoutFlingCancel, scheduleIdleHeightRebuild]);
 
   // Stable per-key ref callbacks prevent ResizeObserver detach/reattach churn on every render
   const bindChunkRef = useCallback((key: string) => {
@@ -2218,29 +2295,34 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       if (node) {
         const delta = node.offsetTop - anchor.prevOffsetTop;
         if (Math.abs(delta) >= 1) {
-          scrollEl.scrollTop += delta;
+          applyAnchorDeltaWithoutFlingCancel(delta, scrollEl);
         }
       }
     }
     pendingWindowAnchorRef.current = null;
 
-    if (anyMeasuredNew && heightBumpRafRef.current === null) {
-      heightBumpRafRef.current = requestAnimationFrame(() => {
-        heightBumpRafRef.current = null;
-        setChunkHeightVersion((v) => v + 1);
-      });
+    if (anyMeasuredNew) {
+      scheduleIdleHeightRebuild();
     }
-  }, [effectiveStart, effectiveEnd, slidingEnabled]);
+  }, [
+    effectiveStart,
+    effectiveEnd,
+    slidingEnabled,
+    applyAnchorDeltaWithoutFlingCancel,
+    scheduleIdleHeightRebuild,
+  ]);
 
   const syncSlidingWindowFromScroll = useCallback(() => {
     if (!slidingEnabled) return;
     const el = messagesScrollRef.current;
     if (!el) return;
     const prev = slidingRangeRef.current;
+    // Convert DOM scrollTop back into unbiased chunkOffsets coordinate space
+    const offsetSpaceScrollTop = Math.max(0, el.scrollTop - topSpacerBiasRef.current);
     const next = computeSlidingChatWindow({
       offsets: chunkOffsets,
       totalChunks,
-      scrollTop: el.scrollTop,
+      scrollTop: offsetSpaceScrollTop,
       viewportHeight: el.clientHeight,
       overscanBefore: slidingOverscan.before,
       overscanAfter: slidingOverscan.after,
@@ -2275,6 +2357,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
     const chunkIdx = chunkIndexByMsgId.get(msgId);
     if (chunkIdx === undefined) return;
     pendingWindowAnchorRef.current = null;
+    topSpacerBiasRef.current = 0;
     isNearBottomRef.current = false;
     if (slidingEnabled) {
       const win = computeSlidingChatWindow({
@@ -3165,6 +3248,9 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               zenLastScrollTopRef.current = el.scrollTop;
             }
             if (slidingEnabled) {
+              if (heightBumpTimerRef.current !== null) {
+                scheduleIdleHeightRebuild();
+              }
               if (scrollWindowRafRef.current === null) {
                 scrollWindowRafRef.current = requestAnimationFrame(() => {
                   scrollWindowRafRef.current = null;
@@ -3193,6 +3279,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
 
             {slidingEnabled && (
               <div
+                ref={topSpacerElRef}
                 aria-hidden="true"
                 data-sliding-spacer="true"
                 data-testid="sliding-top-spacer"
@@ -3346,6 +3433,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               type="button"
               onClick={() => {
                 pendingWindowAnchorRef.current = null;
+                topSpacerBiasRef.current = 0;
                 isNearBottomRef.current = true;
                 setShowScrollBottom(false);
                 if (slidingEnabled) {

@@ -1148,7 +1148,7 @@
 }
 
 :root[data-exp-density] .stable-chat-column > :not([hidden]):not([data-sliding-spacer]) ~ :not([hidden]):not([data-sliding-spacer]) {
-  margin-top: var(--exp-msg-gap, 0.9rem);
+  padding-top: var(--exp-msg-gap, 0.9rem);
 }
 
 :root[data-exp-density] .stable-msg-row {

@@ -171,7 +171,7 @@ export function resolveEmptySendAction(
 
 export const SLIDING_OVERSCAN_BEFORE = 20;
 export const SLIDING_OVERSCAN_AFTER = 20;
-export const SLIDING_HYSTERESIS_BUFFER = 8;
+export const SLIDING_HYSTERESIS_BUFFER = 14;
 export const SLIDING_ACTIVATE_CHUNK_COUNT = 48;
 export const DEFAULT_ESTIMATED_ROW_HEIGHT_PX = 180;
 

@@ -416,7 +416,7 @@ export function preprocessMarkdownForSafeHtml(input: string): string {
   // Split out raw dropped blocks (<script>, <style>, <iframe>, <svg>, etc.) verbatim so
   // markdown transforms don't interfere with their boundaries before DOMParser drops them.
   const dropBlockRe =
-    /(<(script|style|iframe|object|embed|svg|math|noscript|template)\b[^>]*>[\s\S]*?<\/\2\s*>)/gi;
+    /(<(script|style|iframe|object|embed|svg|math|noscript|template|textarea|title|frameset|portal|fencedframe)\b[^>]*>[\s\S]*?<\/\2\s*>)/gi;
   const parts = input.split(dropBlockRe);
   const out: string[] = [];
 

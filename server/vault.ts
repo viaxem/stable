@@ -36,7 +36,16 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
   const statVaultFileIfExists = async (target: string): Promise<fs.Stats | null> => {
     assertVaultPath(target);
     try {
-      return await fs.promises.stat(target);
+      const stat = await fs.promises.lstat(target);
+      if (stat.isSymbolicLink()) {
+        throw new Error('Vault file must not be a symbolic link.');
+      }
+      const realBase = await fs.promises.realpath(vaultBaseDir);
+      const realTarget = await fs.promises.realpath(target);
+      if (!realTarget.startsWith(realBase + path.sep)) {
+        throw new Error('Vault path escaped base directory.');
+      }
+      return stat;
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
       throw err;

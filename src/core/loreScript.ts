@@ -1262,6 +1262,7 @@ function executeCompiled(compiled: CompiledScript, env: Record<string, unknown>)
       case 'typeofExpr':
         return typeof evalExpr(expr.expr, scope);
       case 'arr': {
+        chargeHeap(Math.max(1, expr.items.length));
         const out = new Array(expr.items.length);
         for (let i = 0; i < expr.items.length; i++) {
           out[i] = evalExpr(expr.items[i], scope);
@@ -1269,6 +1270,7 @@ function executeCompiled(compiled: CompiledScript, env: Record<string, unknown>)
         return out;
       }
       case 'obj': {
+        chargeHeap(Math.max(1, expr.entries.length));
         const out: Record<string, unknown> = Object.create(null);
         for (let i = 0; i < expr.entries.length; i++) {
           const entry = expr.entries[i];
@@ -1288,7 +1290,10 @@ function executeCompiled(compiled: CompiledScript, env: Record<string, unknown>)
           }
           const localVars: Record<string, unknown> = Object.create(null);
           for (let i = 0; i < expr.params.length; i++) {
-            localVars[expr.params[i]] = args[i];
+            const param = expr.params[i];
+            if (isSafeKey(param)) {
+              localVars[param] = args[i];
+            }
           }
           const fnScope = createScope(localVars, captured, false);
           const prevFlow = flow;

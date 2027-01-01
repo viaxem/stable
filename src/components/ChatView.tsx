@@ -2518,7 +2518,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
       for (; cursor < limit; cursor++) {
         const msg = queue[cursor];
         const rawText = getActiveMessageText(msg);
-        if (!rawText || /\{\{\s*idle_duration\b/i.test(rawText)) continue;
+        if (!rawText || (rawText.includes('{') && /\{\{\s*idle_duration\b/i.test(rawText))) continue;
         const cached = getCachedMessageDisplay({
           msgId: msg.id,
           swipeIndex: msg.activeSwipeIndex ?? 0,
@@ -3642,11 +3642,12 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     personaName={persona.name}
                     personaAvatar={persona.avatar || ''}
                     macroCtx={macroCtx}
-                    lastMessageAt={
-                      /\{\{\s*idle_duration\b/i.test(getActiveMessageText(msg))
+                    lastMessageAt={(() => {
+                      const raw = getActiveMessageText(msg);
+                      return raw.includes('{') && /\{\{\s*idle_duration\b/i.test(raw)
                         ? lastMessageAt
-                        : undefined
-                    }
+                        : undefined;
+                    })()}
                     settings={settings}
                     reasoningCfg={reasoningCfg}
                     effectiveTackRoom={effectiveTackRoom}

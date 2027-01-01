@@ -42,7 +42,9 @@ import { BetaLabel } from './BetaLabel';
 import { ProseText } from './ProseText';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
-import { RustBlueprintPanel } from './RustBlueprintPanel';
+const RustBlueprintPanel = lazy(() =>
+  import('./RustBlueprintPanel').then((m) => ({ default: m.RustBlueprintPanel }))
+);
 import { SegmentedToggle } from './SegmentedToggle';
 import {
   normalizeChatWindowSize,
@@ -1667,7 +1669,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* # Rust Server Blueprint (Collapsed by default, moved below Backup & Stats) */}
         {showCat('optimization') && (
-        <RustBlueprintPanel onDownloadFile={downloadFile} onNotify={onNotify} />
+        <Suspense fallback={null}>
+          <RustBlueprintPanel onDownloadFile={downloadFile} onNotify={onNotify} />
+        </Suspense>
         )}
 
         {/* # Reset Settings & Factory Reset (merged single card) */}

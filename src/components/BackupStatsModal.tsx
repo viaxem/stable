@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -71,9 +71,15 @@ import {
 } from '../services/pwaMediaCache';
 import { BetaLabel } from './BetaLabel';
 import { SegmentedToggle } from './SegmentedToggle';
-import { OptimizationConfirmModal } from './OptimizationConfirmModal';
-import { StblInspectorModal } from './StblInspectorModal';
-import { SyncVaultPanel } from './SyncVaultPanel';
+const OptimizationConfirmModal = lazy(() =>
+  import('./OptimizationConfirmModal').then((m) => ({ default: m.OptimizationConfirmModal }))
+);
+const StblInspectorModal = lazy(() =>
+  import('./StblInspectorModal').then((m) => ({ default: m.StblInspectorModal }))
+);
+const SyncVaultPanel = lazy(() =>
+  import('./SyncVaultPanel').then((m) => ({ default: m.SyncVaultPanel }))
+);
 
 function mergeRestoredSecrets(
   existing: SableStoreState['secrets'],
@@ -859,23 +865,25 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[var(--bg-app)]">
           {activeTab === 'sync' ? (
-            <SyncVaultPanel
-              embedded
-              store={store}
-              settings={store.settings}
-              onUpdateSettings={(patch) => {
-                if (onUpdateSettings) {
-                  onUpdateSettings(patch);
-                } else {
-                  onApplyOptimizedStore({
-                    ...store,
-                    settings: { ...store.settings, ...patch },
-                  });
-                }
-              }}
-              onApplyMergedStore={onImportBackup}
-              onNotify={onNotify}
-            />
+            <Suspense fallback={null}>
+              <SyncVaultPanel
+                embedded
+                store={store}
+                settings={store.settings}
+                onUpdateSettings={(patch) => {
+                  if (onUpdateSettings) {
+                    onUpdateSettings(patch);
+                  } else {
+                    onApplyOptimizedStore({
+                      ...store,
+                      settings: { ...store.settings, ...patch },
+                    });
+                  }
+                }}
+                onApplyMergedStore={onImportBackup}
+                onNotify={onNotify}
+              />
+            </Suspense>
           ) : (
           <>
           {/* Optimization Tier Cards (collapsed by default) */}
@@ -1385,25 +1393,29 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
       </div>
 
       {pendingTierConfirm && (
-        <OptimizationConfirmModal
-          mode="tier"
-          tier={pendingTierConfirm}
-          onCancel={() => setPendingTierConfirm(null)}
-          onConfirm={() => {
-            const tier = pendingTierConfirm;
-            setPendingTierConfirm(null);
-            applyOptimizationTier(tier);
-          }}
-        />
+        <Suspense fallback={null}>
+          <OptimizationConfirmModal
+            mode="tier"
+            tier={pendingTierConfirm}
+            onCancel={() => setPendingTierConfirm(null)}
+            onConfirm={() => {
+              const tier = pendingTierConfirm;
+              setPendingTierConfirm(null);
+              applyOptimizationTier(tier);
+            }}
+          />
+        </Suspense>
       )}
 
       {compactionPreview && (
-        <OptimizationConfirmModal
-          mode="compact"
-          report={compactionPreview}
-          onCancel={() => setCompactionPreview(null)}
-          onConfirm={() => void handleExecuteCompaction()}
-        />
+        <Suspense fallback={null}>
+          <OptimizationConfirmModal
+            mode="compact"
+            report={compactionPreview}
+            onCancel={() => setCompactionPreview(null)}
+            onConfirm={() => void handleExecuteCompaction()}
+          />
+        </Suspense>
       )}
 
       {pendingExportFormat && (
@@ -1484,16 +1496,18 @@ export const BackupStatsModal: React.FC<BackupStatsModalProps> = ({
       )}
 
       {inspectorOpen && (
-        <StblInspectorModal
-          onClose={() => setInspectorOpen(false)}
-          onPackLiveWorkspace={() => packCurrentWorkspaceStbl({ includeSecrets: false })}
-          onRecoverWorkspaceBlob={async (blob) => {
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            await restoreStblBytes(bytes, { recoverPartial: true });
-            setInspectorOpen(false);
-          }}
-          onNotify={onNotify}
-        />
+        <Suspense fallback={null}>
+          <StblInspectorModal
+            onClose={() => setInspectorOpen(false)}
+            onPackLiveWorkspace={() => packCurrentWorkspaceStbl({ includeSecrets: false })}
+            onRecoverWorkspaceBlob={async (blob) => {
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              await restoreStblBytes(bytes, { recoverPartial: true });
+              setInspectorOpen(false);
+            }}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
     </div>
   );

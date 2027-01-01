@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Braces,
@@ -57,7 +57,9 @@ import {
 import { fetchProviderModelCatalog, testBackendConnection } from '../services/storage';
 import { ModelIdCombobox, type ModelIdOption } from './ModelIdCombobox';
 import { SegmentedToggle } from './SegmentedToggle';
-import { SecretsModal } from './SecretsModal';
+const SecretsModal = lazy(() =>
+  import('./SecretsModal').then((m) => ({ default: m.SecretsModal }))
+);
 
 interface ConnectionsViewProps {
   config: BackendConfig;
@@ -2226,17 +2228,19 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({
       )}
 
       {secretsModalOpen && (
-        <SecretsModal
-          secrets={secrets}
-          selectedSecretId={activeSecretId}
-          allowBuiltInServerDefault={isGemini}
-          providerLabel={activePresetMeta.label}
-          onSelectSecret={setSelectedSecretId}
-          onAddSecret={onAddSecret}
-          onDeleteSecret={onDeleteSecret}
-          onReplaceSecrets={onReplaceSecrets}
-          onClose={() => setSecretsModalOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SecretsModal
+            secrets={secrets}
+            selectedSecretId={activeSecretId}
+            allowBuiltInServerDefault={isGemini}
+            providerLabel={activePresetMeta.label}
+            onSelectSecret={setSelectedSecretId}
+            onAddSecret={onAddSecret}
+            onDeleteSecret={onDeleteSecret}
+            onReplaceSecrets={onReplaceSecrets}
+            onClose={() => setSecretsModalOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

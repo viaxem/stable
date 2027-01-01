@@ -115,7 +115,15 @@ use crate::*;
             HeaderValue::from_static("https://stable-abc.europe-west2.run.app"),
         );
         assert!(!is_same_origin_request_with_env(&h, 1, false));
-        assert!(is_same_origin_request_with_env(&h, 1, true));
+        // Without explicit APP_URL, wildcard *.run.app must be rejected.
+        assert!(!is_same_origin_request_with_env(&h, 1, true));
+        assert!(is_same_origin_request_inner(
+            &h,
+            1,
+            true,
+            "stable-abc.europe-west2.run.app",
+            None
+        ));
     }
 
     #[test]
@@ -1282,4 +1290,29 @@ use crate::*;
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn cloud_run_host_allowlist_and_chunked_reserve_parity() {
+        assert!(!is_allowed_cloud_run_hostname("other-tenant.europe-west2.run.app", ""));
+        assert!(is_allowed_cloud_run_hostname(
+            "ais-dev-abc123.europe-west2.run.app",
+            "ais-dev-abc123.europe-west2.run.app"
+        ));
+        assert!(is_allowed_cloud_run_hostname(
+            "ais-pre-abc123.europe-west2.run.app",
+            "ais-dev-abc123.europe-west2.run.app"
+        ));
+        assert!(!is_allowed_cloud_run_hostname(
+            "other-tenant.europe-west2.run.app",
+            "ais-dev-abc123.europe-west2.run.app"
+        ));
+        assert_eq!(resolve_body_reserve_bytes(None, MAX_VAULT_BYTES), MAX_VAULT_BYTES);
+        assert_eq!(resolve_body_reserve_bytes(Some(1024), MAX_VAULT_BYTES), 1024);
+    }
 
+    #[test]
+    fn decode_base64_capped_requires_data_prefix_and_standard_alphabet() {
+        assert_eq!(decode_base64_capped("aGVsbG8=", 64).unwrap(), b"hello");
+        assert_eq!(decode_base64_capped("DATA:audio/webm;BASE64,aGVsbG8=", 64).unwrap(), b"hello");
+        assert!(decode_base64_capped("notdata;base64,aGVsbG8=", 64).is_err());
+        assert!(decode_base64_capped("ab-_cd==", 64).is_err());
+    }

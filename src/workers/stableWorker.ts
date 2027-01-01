@@ -83,15 +83,14 @@ self.onmessage = async (event: MessageEvent<WorkerRequestEnvelope>) => {
           expectedKind: msg.task.expectedKind,
           recoverPartial: msg.task.recoverPartial,
         });
-        const transfers: Transferable[] = [];
+        const buffersToTransfer: Uint8Array[] = [];
         for (const asset of decoded.assets) {
-          transfers.push(...collectTransferables(asset.bytes));
-          transfers.push(...collectTransferables(asset.sha256));
+          buffersToTransfer.push(asset.bytes, asset.sha256);
         }
         for (const extra of decoded.extraChunks) {
-          transfers.push(...collectTransferables(extra.bytes));
+          buffersToTransfer.push(extra.bytes);
         }
-        postToMain(createWorkerSuccess(msg.id, decoded), transfers);
+        postToMain(createWorkerSuccess(msg.id, decoded), collectTransferables(buffersToTransfer));
         return;
       }
       case 'recall-memory': {

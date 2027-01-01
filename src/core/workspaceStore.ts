@@ -49,12 +49,12 @@ function buildIdMap<T extends { id: string }>(items: T[]): Map<string, T> {
 
 function diffIds<T extends { id: string }>(
   prev: T[],
+  prevById: Map<string, T>,
   next: T[],
   dirtyOut: Set<string>,
   deletedOut: Set<string>
 ): boolean {
   let orderChanged = prev.length !== next.length;
-  const prevById = buildIdMap(prev);
   const seen = new Set<string>();
   for (let i = 0; i < next.length; i++) {
     const item = next[i];
@@ -200,7 +200,7 @@ export function createWorkspaceStore(initialState: SableStoreState): WorkspaceSt
     }
 
     if (prev.threads !== next.threads) {
-      if (diffIds(prev.threads, next.threads, dirtyThreadIds, deletedThreadIds)) {
+      if (diffIds(prev.threads, threadById, next.threads, dirtyThreadIds, deletedThreadIds)) {
         threadOrderDirty = true;
       }
       threadById = buildIdMap(next.threads);
@@ -208,7 +208,7 @@ export function createWorkspaceStore(initialState: SableStoreState): WorkspaceSt
     }
 
     if (prev.characters !== next.characters) {
-      if (diffIds(prev.characters, next.characters, dirtyCharacterIds, deletedCharacterIds)) {
+      if (diffIds(prev.characters, characterById, next.characters, dirtyCharacterIds, deletedCharacterIds)) {
         charOrderDirty = true;
       }
       characterById = buildIdMap(next.characters);

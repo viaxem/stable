@@ -242,6 +242,12 @@ pub(crate) async fn proxy_anthropic_models(
         };
         let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         if !status.is_success() {
+            if status.is_redirection() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream redirects are blocked for security.",
+                );
+            }
             let err_txt = tokio::time::timeout(
                 UPSTREAM_GET_TIMEOUT,
                 read_body_capped(resp, MAX_UPSTREAM_ERROR_BYTES),
@@ -287,7 +293,7 @@ pub(crate) async fn proxy_anthropic_models(
                 .get("last_id")
                 .and_then(|v| v.as_str())
                 .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.is_empty() && *s != after_id)
             {
                 after_id = last_id.to_string();
             } else {
@@ -471,6 +477,12 @@ pub(crate) async fn proxy_anthropic_chat(
         Ok(Ok(r)) => {
             let status = StatusCode::from_u16(r.status().as_u16())
                 .unwrap_or(StatusCode::BAD_GATEWAY);
+            if status.is_redirection() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream redirects are blocked for security.",
+                );
+            }
             let err_txt = tokio::time::timeout(
                 UPSTREAM_GET_TIMEOUT,
                 read_body_capped(r, MAX_UPSTREAM_ERROR_BYTES),
@@ -631,6 +643,22 @@ pub(crate) async fn proxy_anthropic_chat(
                     if let Some(cv) = ev["usage"]["output_tokens"].as_u64() {
                         completion_tokens = Some(cv);
                     }
+                }
+                Some("message_stop") => {
+                    if prompt_tokens.is_some() || completion_tokens.is_some() {
+                        let mut u = serde_json::Map::new();
+                        if let Some(pv) = prompt_tokens.take() {
+                            u.insert("promptTokens".to_string(), json!(pv));
+                        }
+                        if let Some(cv) = completion_tokens.take() {
+                            u.insert("completionTokens".to_string(), json!(cv));
+                        }
+                        pending.push_back(
+                            Event::default().data(json!({ "usage": Value::Object(u) }).to_string()),
+                        );
+                    }
+                    pending.push_back(Event::default().data(r#"{"done":true}"#));
+                    *saw_error = true;
                 }
                 _ => {}
             }

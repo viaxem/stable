@@ -135,9 +135,40 @@ function runWorkerTask<TResult>(
 const REAL_CODEC_ERROR_RE =
   /corrupt|checksum|crc|magic|unsupported|exceeds|expected|trailing|duplicate|truncated|too small|too long|safety limit|invalid|utf-8|empty asset|encoding|deflate-raw/i;
 
+function estimateApproxBytes(value: unknown, budget: number, depth: number, visited: WeakSet<object>): number {
+  if (budget <= 0 || value === null || value === undefined) return 0;
+  const t = typeof value;
+  if (t === 'string') return (value as string).length;
+  if (t === 'number' || t === 'boolean') return 8;
+  if (t !== 'object') return 0;
+  if (value instanceof Uint8Array) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (depth >= 6) return 16;
+  const obj = value as object;
+  if (visited.has(obj)) return 0;
+  visited.add(obj);
+
+  let total = 0;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      total += estimateApproxBytes(value[i], budget - total, depth + 1, visited);
+      if (total >= budget) return total;
+    }
+    return total;
+  }
+  const rec = value as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    total += k.length + 4 + estimateApproxBytes(rec[k], budget - total, depth + 1, visited);
+    if (total >= budget) return total;
+  }
+  return total;
+}
+
 /**
- * Fast O(N) size heuristic to avoid running a full `JSON.stringify` on the main
- * thread just to decide whether to offload a large chat thread to the worker.
+ * Fast bounded O(N) size heuristic to avoid running a full `JSON.stringify` on
+ * the main thread just to decide whether to offload a record to the worker.
  */
 function shouldOffloadCompress(record: unknown): boolean {
   if (!record || typeof record !== 'object') return false;
@@ -155,11 +186,7 @@ function shouldOffloadCompress(record: unknown): boolean {
     }
     return false;
   }
-  try {
-    return JSON.stringify(record).length >= WORKER_OFFLOAD_MIN_BYTES;
-  } catch {
-    return false;
-  }
+  return estimateApproxBytes(record, WORKER_OFFLOAD_MIN_BYTES, 0, new WeakSet()) >= WORKER_OFFLOAD_MIN_BYTES;
 }
 
 /**

@@ -19,6 +19,9 @@ import { sanitizeCustomCssForPrivacy } from '../services/storage/cssPrivacy';
 import { classifyProxyErrorStatus } from '../../server/http';
 import { isAllowedRequestHost } from '../../server/security';
 import { hasCrossParagraphDisplayRule } from '../components/StreamingMessageBody';
+import { ThreadSlabSyncMirror } from './slabSync';
+import { collectTransferables } from './workerProtocol';
+import { preprocessMarkdownForSafeHtml } from './safeHtml';
 
 test('Experience presets normalize, match, and compile to lightweight CSS vars', () => {
   assert.equal(EXPERIENCE_PRESETS.length, 6);
@@ -193,3 +196,64 @@ test('isAllowedRequestHost does not trust arbitrary *.run.app when APP_URL and A
     else process.env.K_SERVICE = prevKService;
   }
 });
+
+test('ThreadSlabSyncMirror detects neuralVec and neuralModel updates in buildPatch', () => {
+  const mirror = new ThreadSlabSyncMirror();
+  const baseDigest = {
+    id: 'd1',
+    rangeStart: 0,
+    rangeEnd: 4,
+    text: 'A lantern flickered in the rain.',
+    keywords: ['lantern', 'rain'],
+    createdAt: 1700000000000,
+  };
+  const first = mirror.buildPatch('t1', [], [baseDigest]);
+  assert.equal(first.fullReset, true);
+  assert.equal(first.upsertDigests.length, 1);
+
+  const unchanged = mirror.buildPatch('t1', [], [baseDigest]);
+  assert.equal(unchanged.upsertDigests.length, 0);
+
+  const withVec = { ...baseDigest, neuralVec: 'AQIDBA==', neuralModel: 'gemini-embedding-2' };
+  const second = mirror.buildPatch('t1', [], [withVec]);
+  assert.equal(second.upsertDigests.length, 1);
+  assert.equal(second.upsertDigests[0].neuralVec, 'AQIDBA==');
+
+  const modelChanged = { ...withVec, neuralModel: 'gemini-embedding-3' };
+  const third = mirror.buildPatch('t1', [], [modelChanged]);
+  assert.equal(third.upsertDigests.length, 1);
+  assert.equal(third.upsertDigests[0].neuralModel, 'gemini-embedding-3');
+});
+
+test('CSS privacy filter enforces identifier boundary on image-set type() and handles form-feed @import', () => {
+  const spoofed = `.a { background: image-set(mytype("https://evil.example/x.png") 1x); }`;
+  const outSpoofed = sanitizeCustomCssForPrivacy(spoofed, true);
+  assert.ok(!outSpoofed.includes('evil.example'), `Expected spoofed mytype() to be blocked, got: ${outSpoofed}`);
+
+  const legit = `.a { background: image-set(url(/ok.png) type("image/png") 1x); }`;
+  const outLegit = sanitizeCustomCssForPrivacy(legit, true);
+  assert.ok(outLegit.includes('/ok.png'), `Expected local image-set to remain allowed, got: ${outLegit}`);
+
+  const formFeedImport = `@import\furl("https://evil.example/ff.css");\n.keep { color: blue; }`;
+  const outFf = sanitizeCustomCssForPrivacy(formFeedImport, true);
+  assert.ok(!outFf.includes('evil.example'), `Expected form-feed @import to be stripped, got: ${outFf}`);
+  assert.ok(outFf.includes('.keep { color: blue; }'));
+});
+
+test('preprocessMarkdownForSafeHtml keeps textarea/title blocks intact for DOMParser stripping', () => {
+  const raw = 'Before <textarea>**not bold**</textarea> after **bold**';
+  const out = preprocessMarkdownForSafeHtml(raw);
+  assert.ok(out.includes('<textarea>**not bold**</textarea>'));
+  assert.ok(out.includes('<strong>bold</strong>'));
+});
+
+test('collectTransferables deduplicates full buffers from arrays and skips slices', () => {
+  const full1 = new Uint8Array([1, 2, 3, 4]);
+  const backing = new Uint8Array([10, 20, 30, 40]);
+  const slice = backing.subarray(1, 3);
+  const empty = new Uint8Array(0);
+  const transfers = collectTransferables([full1, full1, slice, empty]);
+  assert.equal(transfers.length, 1);
+  assert.equal(transfers[0], full1.buffer);
+});
+

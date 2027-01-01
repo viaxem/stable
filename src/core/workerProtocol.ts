@@ -134,18 +134,36 @@ export function isWorkerResponseEnvelope(
 
 /**
  * Returns transferable ArrayBuffers for zero-copy structured cloning when safe.
- * Avoids transferring shared, empty, or subarray-sliced buffers that could
- * detach sibling views or throw in postMessage.
+ * Accepts a standalone `Uint8Array` or an array of `Uint8Array`s and skips
+ * shared, empty, or subarray-sliced buffers that could detach sibling views
+ * or throw in postMessage.
  */
 export function collectTransferables(value: unknown): Transferable[] {
-  if (
-    value instanceof Uint8Array &&
-    value.byteLength > 0 &&
-    value.buffer instanceof ArrayBuffer &&
-    value.byteOffset === 0 &&
-    value.byteLength === value.buffer.byteLength
-  ) {
-    return [value.buffer];
+  const pushIfSafe = (item: unknown, seen: Set<ArrayBuffer>, out: Transferable[]) => {
+    if (
+      item instanceof Uint8Array &&
+      item.byteLength > 0 &&
+      item.buffer instanceof ArrayBuffer &&
+      item.byteOffset === 0 &&
+      item.byteLength === item.buffer.byteLength &&
+      !seen.has(item.buffer)
+    ) {
+      seen.add(item.buffer);
+      out.push(item.buffer);
+    }
+  };
+  if (value instanceof Uint8Array) {
+    const out: Transferable[] = [];
+    pushIfSafe(value, new Set(), out);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    const seen = new Set<ArrayBuffer>();
+    const out: Transferable[] = [];
+    for (let i = 0; i < value.length; i++) {
+      pushIfSafe(value[i], seen, out);
+    }
+    return out;
   }
   return [];
 }

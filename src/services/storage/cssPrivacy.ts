@@ -243,7 +243,7 @@ function hasUnsafeBareStringInImageSet(inner: string): boolean {
   let m: RegExpExecArray | null;
   while ((m = re.exec(inner)) !== null) {
     const before = inner.slice(0, m.index).trimEnd();
-    if (/type\s*\($/i.test(before)) {
+    if (/(?:^|[^a-zA-Z0-9_-])type\s*\($/i.test(before)) {
       continue;
     }
     if (!isAllowedCssUrlValue(m[0])) {
@@ -367,11 +367,11 @@ function stripCssAtImports(css: string): string {
         } else if (parenDepth === 0 && c === ';') {
           j += 1;
           break;
-        } else if (parenDepth === 0 && (c === '\n' || c === '\r')) {
+        } else if (parenDepth === 0 && isCssNewline(c)) {
           if (sawTarget) {
             // Stop at newline only once we've seen the @import target (unless semicolon follows on next non-ws char)
             let k = j + 1;
-            while (k < css.length && (css[k] === ' ' || css[k] === '\t' || css[k] === '\r' || css[k] === '\n')) {
+            while (k < css.length && (css[k] === ' ' || css[k] === '\t' || isCssNewline(css[k]))) {
               k += 1;
             }
             if (css[k] === ';') {
@@ -445,7 +445,7 @@ function stripUnsafeFontFaceBlocks(css: string): string {
   return out;
 }
 
-const MAX_CSS_PRIVACY_CACHE = 64;
+const MAX_CSS_PRIVACY_CACHE = 24;
 const MAX_CSS_PRIVACY_CACHE_LEN = 512_000;
 const cssPrivacyCache = new Map<string, string>();
 

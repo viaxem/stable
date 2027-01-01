@@ -92,23 +92,35 @@ pub(crate) async fn resolve_effective_vault_paths(
 ) -> Result<Option<(PathBuf, PathBuf, std::fs::Metadata)>, std::io::Error> {
     let primary_snap = vault_dir.join("vault.stblsync");
     let primary_meta = vault_dir.join("vault.meta.json");
-    match tokio::fs::metadata(&primary_snap).await {
-        Ok(stat) => return Ok(Some((primary_snap, primary_meta, stat))),
+    match tokio::fs::symlink_metadata(&primary_snap).await {
+        Ok(stat) if !stat.file_type().is_symlink() => {
+            return Ok(Some((primary_snap, primary_meta, stat)));
+        }
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Vault snapshot must not be a symlink.",
+            ));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
     let legacy_snap = vault_dir.join("sync-snapshot.stblsync");
     let legacy_meta = vault_dir.join("sync-meta.json");
-    match tokio::fs::metadata(&legacy_snap).await {
-        Ok(stat) => Ok(Some((legacy_snap, legacy_meta, stat))),
+    match tokio::fs::symlink_metadata(&legacy_snap).await {
+        Ok(stat) if !stat.file_type().is_symlink() => Ok(Some((legacy_snap, legacy_meta, stat))),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Vault snapshot must not be a symlink.",
+        )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
 }
 
 pub(crate) async fn read_vault_meta(meta_path: &Path) -> Option<VaultMetaRecord> {
-    let stat = match tokio::fs::metadata(meta_path).await {
-        Ok(s) if s.is_file() => s,
+    let stat = match tokio::fs::symlink_metadata(meta_path).await {
+        Ok(s) if !s.file_type().is_symlink() && s.is_file() => s,
         _ => {
             if let Ok(mut guard) = vault_meta_cache().lock() {
                 if guard.as_ref().map(|c| c.meta_path == meta_path).unwrap_or(false) {

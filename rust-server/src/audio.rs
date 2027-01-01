@@ -31,11 +31,17 @@ pub(crate) fn is_allowed_audio_mime(mime: &str) -> bool {
 }
 
 pub(crate) fn decode_base64_capped(raw: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, &'static str> {
-    let clean = raw
-        .trim()
-        .split_once(";base64,")
-        .map(|(_, after)| after)
-        .unwrap_or_else(|| raw.trim());
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let clean = if lower.starts_with("data:") {
+        if let Some(idx) = lower.find(";base64,") {
+            &trimmed[idx + 8..]
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
     let mut out = Vec::with_capacity((clean.len() / 4).saturating_mul(3).min(max_decoded_bytes));
     let mut quad = [0u8; 4];
     let mut qlen = 0usize;
@@ -48,8 +54,8 @@ pub(crate) fn decode_base64_capped(raw: &str, max_decoded_bytes: usize) -> Resul
             b'A'..=b'Z' => b - b'A',
             b'a'..=b'z' => b - b'a' + 26,
             b'0'..=b'9' => b - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
+            b'+' => 62,
+            b'/' => 63,
             b'=' => 255,
             _ => return Err("Audio recording must be valid base64."),
         };

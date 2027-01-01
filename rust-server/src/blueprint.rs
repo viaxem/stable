@@ -183,7 +183,13 @@ pub(crate) async fn list_modules() -> impl IntoResponse {
             {
                 continue;
             }
-            candidates.push((name, candidate, system_time_ms(&meta), meta.len()));
+            let Ok(real_candidate) = tokio::fs::canonicalize(&candidate).await else {
+                continue;
+            };
+            if !real_candidate.starts_with(&real_base) {
+                continue;
+            }
+            candidates.push((name, real_candidate, system_time_ms(&meta), meta.len()));
         }
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0));

@@ -666,19 +666,23 @@ pub(crate) fn split_host_and_port(authority: &str) -> (&str, Option<u16>) {
 }
 
 pub(crate) fn is_allowed_cloud_run_hostname(clean: &str, app_url_hostname: &str) -> bool {
-    if !app_url_hostname.is_empty() {
-        if clean == app_url_hostname {
-            return true;
-        }
-        if let Some(rest) = app_url_hostname.strip_prefix("ais-dev-") {
-            return clean.strip_prefix("ais-pre-") == Some(rest);
-        }
-        if let Some(rest) = app_url_hostname.strip_prefix("ais-pre-") {
-            return clean.strip_prefix("ais-dev-") == Some(rest);
-        }
+    if app_url_hostname.is_empty() {
         return false;
     }
-    clean.ends_with(".run.app")
+    if clean == app_url_hostname {
+        return true;
+    }
+    if let Some(rest) = app_url_hostname.strip_prefix("ais-dev-") {
+        return clean.strip_prefix("ais-pre-") == Some(rest);
+    }
+    if let Some(rest) = app_url_hostname.strip_prefix("ais-pre-") {
+        return clean.strip_prefix("ais-dev-") == Some(rest);
+    }
+    false
+}
+
+pub(crate) fn resolve_body_reserve_bytes(declared_len: Option<usize>, route_limit: usize) -> usize {
+    declared_len.unwrap_or(route_limit)
 }
 
 #[cfg(test)]
@@ -1023,7 +1027,7 @@ pub(crate) async fn api_guard(
                     );
                 }
             }
-            let reserve_bytes = declared_len.unwrap_or_else(|| route_limit.min(1024 * 1024));
+            let reserve_bytes = resolve_body_reserve_bytes(declared_len, route_limit);
             match InflightBodyGuard::try_reserve(state.inflight_body_bytes.clone(), reserve_bytes) {
                 Some(guard) => _body_guard = Some(guard),
                 None => {

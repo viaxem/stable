@@ -352,6 +352,12 @@ pub(crate) async fn proxy_gemini_models(
         };
         let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         if !status.is_success() {
+            if status.is_redirection() {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Upstream redirects are blocked for security.",
+                );
+            }
             let err_txt = tokio::time::timeout(
                 UPSTREAM_GET_TIMEOUT,
                 read_body_capped(resp, MAX_UPSTREAM_ERROR_BYTES),
@@ -396,7 +402,7 @@ pub(crate) async fn proxy_gemini_models(
             .get("nextPageToken")
             .and_then(|v| v.as_str())
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && *s != page_token)
         {
             page_token = next_tok.to_string();
         } else {

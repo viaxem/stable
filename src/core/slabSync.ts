@@ -34,6 +34,8 @@ interface CachedDigestSig {
   title: string;
   text: string;
   vec: string | undefined;
+  neuralVec: string | undefined;
+  neuralModel: string;
   kwSig: string;
   sig: string;
 }
@@ -179,6 +181,7 @@ export class ThreadSlabSyncMirror {
       const pinned = Boolean(d.pinned);
       const title = d.title ?? '';
       const kwSig = (d.keywords ?? []).join(',');
+      const neuralModel = d.neuralModel ?? '';
       const prevEntry = prev?.digestCache.get(d.id);
       let cached: CachedDigestSig;
       let sig: string;
@@ -191,6 +194,8 @@ export class ThreadSlabSyncMirror {
         prevEntry.title === title &&
         prevEntry.text === d.text &&
         prevEntry.vec === d.vec &&
+        prevEntry.neuralVec === d.neuralVec &&
+        prevEntry.neuralModel === neuralModel &&
         prevEntry.kwSig === kwSig
       ) {
         cached = prevEntry;
@@ -198,7 +203,8 @@ export class ThreadSlabSyncMirror {
       } else {
         const textHash = fnv1a32(d.text).toString(36);
         const vecHash = d.vec ? fnv1a32(d.vec).toString(36) : '0';
-        sig = `${d.rangeStart}-${d.rangeEnd}:${pinned ? 1 : 0}:${title}:${d.text.length}:${textHash}:${vecHash}:${fnv1a32(kwSig).toString(36)}`;
+        const neuralVecHash = d.neuralVec ? fnv1a32(d.neuralVec).toString(36) : '0';
+        sig = `${d.rangeStart}-${d.rangeEnd}:${pinned ? 1 : 0}:${title}:${d.text.length}:${textHash}:${vecHash}:${neuralVecHash}:${neuralModel}:${fnv1a32(kwSig).toString(36)}`;
         cached = {
           ref: d,
           rangeStart: d.rangeStart,
@@ -207,6 +213,8 @@ export class ThreadSlabSyncMirror {
           title,
           text: d.text,
           vec: d.vec,
+          neuralVec: d.neuralVec,
+          neuralModel,
           kwSig,
           sig,
         };

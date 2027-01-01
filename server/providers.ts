@@ -234,12 +234,12 @@ export function registerAnthropicRoutes(app: express.Express): void {
           seen.add(entry.id);
           allEntries.push(entry);
         }
-        if (
-          parsedJson?.has_more === true &&
-          typeof parsedJson?.last_id === 'string' &&
-          parsedJson.last_id.trim()
-        ) {
-          afterId = parsedJson.last_id.trim();
+        const nextCursor =
+          parsedJson?.has_more === true && typeof parsedJson?.last_id === 'string'
+            ? parsedJson.last_id.trim()
+            : '';
+        if (nextCursor && nextCursor !== afterId) {
+          afterId = nextCursor;
         } else {
           break;
         }

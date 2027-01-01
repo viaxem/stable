@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 55+ across TypeScript client/core/worker/storage, Express `server.ts` / `server/*.ts`, Rust `rust-server/src/main.rs`, PWA service worker (`public/sw.js`), CSP headers, and all UI components
-**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery fixes + 5 full-stack Experiences-release hardening fixes patched
+**Reviewed Files**: 60+ across TypeScript client/core/worker/storage, Express `server.ts` / `server/*.ts`, Rust `rust-server/src/*.rs`, PWA service worker (`public/sw.js`), CSP headers, and UI components
+**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery fixes + 5 Experiences-release hardening fixes + 11 deep multi-layer audit & turbocharge fixes patched
 
 This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Express (`server.ts`), Rust (`rust-server/src/main.rs`), IndexedDB v3 storage & fallback paths, Web Worker (`stableWorker.ts`), PWA service worker (`public/sw.js`), and UI rendering paths.
 
@@ -314,3 +314,61 @@ Extracted `collectCardImages` into `src/core/media.ts`, validating `idb-asset://
 - `SSE line framing (2000 events, split)`: **1.50 ms → 1.44 ms** | `byte-scan`: **2.76 ms → 1.77 ms** | `cursor-indexOf`: **1.02 ms → 1.42 ms**
 - Bundle sizes (gzip): `index.js` **54.40 → 55.18 kB** (+0.78 kB), `ChatView.js` **56.44 → 56.72 kB** (+0.28 kB), `SettingsView.js` **19.49 → 19.89 kB** (+0.40 kB), lazy `ThemePickerModal.js` **5.23 → 9.50 kB** (+4.27 kB)
 
+---
+
+### 14. Deep Multi-Layer Audit & Performance Turbocharge
+
+#### Summary
+| Field | Value |
+|---|---|
+| Affected Layers | Frontend & Web Worker, Express/Node server, Rust/Axum parity server |
+| Compatibility | Full Character Card V2 and Tack Room compatibility preserved |
+| Regression Tests | `npx tsx --test server.test.ts server.embeddings.test.ts src/core/*.test.ts` (**286 / 286 passing**, 0 failures, ~4.66s) |
+
+#### Security & Reliability Fixes Trace
+| # | Issue | Layer & File | What Was Happening | Fix Applied |
+|---|---|---|---|---|
+| 1 | Cross-tenant Cloud Run host fallback | `rust-server/src/security.rs` | When `APP_URL` was unset on Cloud Run, `is_allowed_cloud_run_hostname` fell back to accepting any `*.run.app` hostname (unlike the Node server). | Removed the wildcard `*.run.app` fallback so only explicitly configured hosts or loopback origins pass. Updated `same_origin_cloud_run_https_fallback` test and added unit coverage. |
+| 2 | Chunked request memory reservation cap | `rust-server/src/security.rs` | Requests omitting `Content-Length` reserved only `min(route_limit, 1 MiB)` instead of the full route cap (up to 32 MiB on vault push). | Added `resolve_body_reserve_bytes` reserving the full `route_limit` when `Content-Length` is absent, matching Node parity. |
+| 3 | Vault symlink following | `server/vault.ts`, `rust-server/src/vault.rs` | Both servers checked vault snapshot and metadata files via `stat` / `metadata`, which follow symbolic links. | Switched Node to `lstat` + symlink rejection + `realpath` containment check inside `vaultBaseDir`; switched Rust to `symlink_metadata` + symlink rejection on snapshot and meta lookups. |
+| 4 | Module discovery canonical containment | `rust-server/src/blueprint.rs` | `list_modules` verified `symlink_metadata` per file without re-checking that the canonicalized path remained under `real_base`. | Added `canonicalize` + `starts_with(&real_base)` check before queuing any discovered module manifest. |
+| 5 | Permissive audio base64 data-URI stripping | `rust-server/src/audio.rs` | `decode_base64_capped` stripped `;base64,` from any string (even without a `data:` prefix) and accepted URL-safe `-`/`_` characters. | Matched Node `server/audio.ts` strictly: require a case-insensitive `data:` prefix before stripping `;base64,` and allow standard base64 alphabet only. |
+| 6 | Redirect rejection, cursor cycles & SSE stop parity | `rust-server/src/providers.rs`, `rust-server/src/gemini.rs`, `server/providers.ts` | Rust Anthropic/Gemini routes missed explicit 3xx redirect errors, model pagination lacked repeated-cursor guards, and Rust Anthropic SSE waited on idle timeout after `message_stop`. | Added explicit `502` redirect rejections, stopped pagination on repeated cursors in both Node and Rust, and flushed usage + `done` immediately on `message_stop`. |
+| 7 | Stale neural embeddings in worker slab sync | `src/core/slabSync.ts` | `ThreadSlabSyncMirror.buildPatch` omitted `neuralVec` and `neuralModel` from its cache comparison and emitted signature, leaving worker neural recall stale after embedding updates. | Tracked and compared both `neuralVec` and `neuralModel` in `CachedDigestSig` and `buildPatch` to match `computeDigestSyncSignature`. |
+| 8 | CSS `image-set()` `type()` boundary & form-feed `@import` | `src/services/storage/cssPrivacy.ts` | `/type\s*\($/i` matched spoofed prefixes like `mytype("https://...")`, and `@import` newline scanning missed `\f` form-feed characters. Also reduced cache cap from 64 to 24 entries. | Anchored identifier boundary (`(?:^|[^a-zA-Z0-9_-])type\s*\($`) and unified newline checks with `isCssNewline`. |
+| 9 | Markdown preprocessing across raw HTML blocks | `src/core/safeHtml.ts` | `textarea`, `title`, `frameset`, `portal`, and `fencedframe` were dropped by `DOMParser` but not split out before markdown preprocessing. | Added those tags to `dropBlockRe` so markdown transforms cannot cross their boundaries before inert stripping. |
+| 10 | LoreScript literal heap & param guards | `src/core/loreScript.ts` | Array and object literals inside loops didn't charge heap budget, and function parameter binding didn't re-verify `isSafeKey`. | Charged heap units for array/object literal allocations and checked `isSafeKey(param)` during closure binding. |
+
+#### Performance Turbocharge Metrics
+- **Zero-Copy Worker & Store Optimizations**:
+  - Upgraded `collectTransferables` (`src/core/workerProtocol.ts`) to accept arrays of `Uint8Array`s with unique full-buffer `ArrayBuffer` deduplication and used it in `stableWorker.ts`.
+  - Replaced synchronous `JSON.stringify(record).length` inside `shouldOffloadCompress` (`src/services/workerClient.ts`) with a bounded O(N) structural size estimator (`estimateApproxBytes`) that stops as soon as the 8 KiB offload threshold is reached.
+  - Reused existing `threadById` and `characterById` Maps inside `workspaceStore.ts` `diffIds`, removing an O(N) Map rebuild on every thread/character transition.
+  - Guarded `idle_duration` regex checks in `ChatView.tsx` with a fast `includes('{')` pre-check so normal prose rows skip regex matching during renders and idle prewarming.
+- **Code-Splitting Improvements (`dist/assets/` raw sizes)**:
+  - `BackupStatsModal`: **101 kB → 46.17 kB (10.43 kB gz)** (**−54%**) by lazy-loading `StblInspectorModal` (24.88 kB), `SyncVaultPanel` (22.90 kB), and `OptimizationConfirmModal` (12.23 kB)
+  - `ConnectionsView`: **93 kB → 77.29 kB (15.66 kB gz)** (**−17%**) by lazy-loading `SecretsModal` (17.94 kB)
+  - `SettingsView`: **76 kB → 70.33 kB (13.38 kB gz)** (**−8%**) by lazy-loading `RustBlueprintPanel` (8.04 kB)
+  - Full production build: **851 ms** (with Brotli + Gzip sidecars verified)
+
+#### Blast-Radius Matrix
+| Layer | Change | Blast Radius | Verification |
+|---|---|---|---|
+| Rust HTTP security | Strict Cloud Run host allowlist + full chunked reserve | `/api/*` admission guard & Host/Origin validation | Updated & added unit tests in `rust-server/src/tests.rs` (verify locally with `cargo test`) |
+| Node + Rust vault | Reject symlinks + canonical base containment | `/api/vault/status`, `/api/vault/push`, `/api/vault/pull` | `server.test.ts` vault suites pass (all 15/15) |
+| Rust blueprints | Canonical path containment in `list_modules` | `/api/modules` | `module_discovery_scans_valid_json_and_skips_invalid_files` |
+| Rust audio | Strict `data:` prefix & standard base64 alphabet | `/api/audio/transcriptions` | `decode_base64_capped_requires_data_prefix_and_standard_alphabet` |
+| Node + Rust proxies | Explicit 3xx errors, cursor cycle break, `message_stop` flush | Anthropic & Gemini model/chat routes | `server.test.ts` + Rust compile/test locally |
+| Worker slab mirror | Track `neuralVec` and `neuralModel` in `buildPatch` | Hybrid/Neural recall worker freshness | `experiencesAndAudit.test.ts` (`ThreadSlabSyncMirror detects neuralVec and neuralModel updates`) |
+| CSS privacy & safe HTML | `type()` boundary, `\f` newline, raw HTML block split | Custom CSS & Creator's Notes rendering | `experiencesAndAudit.test.ts` |
+| LoreScript sandbox | Literal heap charges + param key guard | Tack Room & Lorebook scripts | Full `tackRoom*.test.ts` + `engines.test.ts` pass |
+| Worker & Store perf | Batch `collectTransferables`, bounded estimator, Map reuse | Offload checks, STBL worker decode, state updates | `experiencesAndAudit.test.ts` + full test suite |
+| Bundle splitting | Lazy-load 5 secondary modals/panels | Backup, Connections, Settings open latency | Full `npm run build` + `tsc --noEmit` |
+
+#### Local Rust Verification Commands
+`cargo` and `rustc` are not installed in this container, so run the following locally on your machine to compile and verify all Rust patches:
+```bash
+cd rust-server
+cargo test
+cargo build --release
+```

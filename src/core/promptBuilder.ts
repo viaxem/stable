@@ -26,7 +26,11 @@ import {
   isUnsafeObjectKey,
 } from './coreUtils';
 import { estimateTokens, scanLorebooks } from './lorebook';
-import { getModelCalibrationMultiplier } from './tokenEstimator';
+import {
+  estimateMessageTokensCached,
+  getModelCalibrationMultiplier,
+  getPureTurnCached,
+} from './tokenEstimator';
 import { analyzeLoreScriptUsage, runLoreScript } from './loreScript';
 import { resolveMacros } from './macros';
 import {
@@ -38,24 +42,7 @@ import {
 import { applyRegexRules, splitReasoning, stripHiddenTags } from './prose';
 import { DEFAULT_OOC_SYSTEM_PROMPT } from './seedData';
 
-export { getActiveMessageText };
-
-const PURE_TURN_CACHE = new WeakMap<ChatMessage, { rawText: string; text: string; tokens: number }>();
-
-/**
- * Cached token estimator for an individual message's active swipe text.
- * Used by both prompt assembly and the pre-send recall cutoff scan.
- */
-export function estimateMessageTokensCached(msg: ChatMessage, rawText?: string): number {
-  const raw = rawText ?? getActiveMessageText(msg);
-  let cached = PURE_TURN_CACHE.get(msg);
-  if (!cached || cached.rawText !== raw) {
-    const trimmed = raw.trim();
-    cached = { rawText: raw, text: trimmed, tokens: trimmed ? estimateTokens(trimmed) : 0 };
-    PURE_TURN_CACHE.set(msg, cached);
-  }
-  return cached.tokens;
-}
+export { getActiveMessageText, estimateMessageTokensCached };
 
 const VOLATILE_MACRO_RE = /\{\{\s*(?:last(?:User|Char)?Message|random|roll|pick|time|date|weekday|idle_duration)\b/i;
 
@@ -67,14 +54,24 @@ function computeMaxLoreWindow(
   books: Array<CharacterBook | undefined>,
   globalLoreSettings?: GlobalLoreSettings
 ): number {
+  let firstScanDepth: number | undefined;
+  for (let i = 0; i < books.length; i++) {
+    const book = books[i];
+    if (!book || book.format === 'script' || book.enabled === false) continue;
+    if (typeof book.scan_depth === 'number') {
+      firstScanDepth = book.scan_depth;
+      break;
+    }
+  }
+  const defaultDepth = globalLoreSettings?.scanDepth ?? firstScanDepth ?? 12;
   let maxLoreWindow = 0;
   for (let i = 0; i < books.length; i++) {
     const book = books[i];
     if (!book || book.format === 'script' || book.enabled === false) continue;
     const baseDepth =
-      book.useGlobalSettings && globalLoreSettings
-        ? globalLoreSettings.scanDepth
-        : (book.scan_depth ?? globalLoreSettings?.scanDepth ?? 8);
+      book.useGlobalSettings === false
+        ? (book.scan_depth ?? defaultDepth)
+        : (globalLoreSettings ? globalLoreSettings.scanDepth : defaultDepth);
     let maxState = 0;
     const entries = book.entries ?? [];
     for (let j = 0; j < entries.length; j++) {
@@ -578,8 +575,9 @@ export function assemblePrompt(params: {
   const thinkOpen = reasoning?.prefix || '<think>';
   const thinkClose = reasoning?.suffix || '</think>';
   const recentTexts = nonSystemMsgs.map((m, idx) => {
+    if (idx < loreStripStart) return '';
     const raw = getActiveMessageText(m);
-    if (idx < loreStripStart || m.role !== 'assistant') return raw;
+    if (m.role !== 'assistant') return raw;
     return splitReasoning(raw, thinkOpen, thinkClose).content;
   });
   const lore = scanLorebooks({
@@ -1083,12 +1081,7 @@ export function assemblePrompt(params: {
               : rawText.toLowerCase().includes(reasoningPrefixLower))));
 
     if (!hasMacros && !hasPromptRegex && !needsGroupPrefix && !mayHaveReasoningTransform) {
-      let cached = PURE_TURN_CACHE.get(msg);
-      if (!cached || cached.rawText !== rawText) {
-        const trimmed = rawText.trim();
-        cached = { rawText, text: trimmed, tokens: trimmed ? estimateTokens(trimmed) : 0 };
-        PURE_TURN_CACHE.set(msg, cached);
-      }
+      const cached = getPureTurnCached(msg, rawText);
       if (!cached.text && !hasAttachments) continue;
       processedTurns.push({
         origIdx: i,

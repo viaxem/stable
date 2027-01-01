@@ -1,5 +1,7 @@
 import type { CharacterBook, UserPersona } from '../types/sable';
 
+const PERSONA_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
+
 export const FALLBACK_PERSONA: UserPersona = {
   id: 'persona-default-empty',
   name: 'User',
@@ -51,7 +53,7 @@ export function groupPersonas(
     if (!seenGroups.has(key)) seenGroups.set(key, raw);
   }
   const groupNames = Array.from(seenGroups.values()).sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'base' })
+    PERSONA_COLLATOR.compare(a, b)
   );
 
   const q = query.trim().toLowerCase();
@@ -99,7 +101,7 @@ export function groupPersonas(
   }
 
   const grouped = Array.from(buckets.values()).sort((a, b) =>
-    a.group.localeCompare(b.group, undefined, { sensitivity: 'base' })
+    PERSONA_COLLATOR.compare(a.group, b.group)
   );
 
   return {

@@ -71,7 +71,7 @@ const TackRoomModal = lazy(() =>
 );
 import { getShellDefinition, normalizeShellId } from '../core/shells';
 
-export const APP_VERSION = 'v0.1.1-beta';
+export const APP_VERSION = 'v0.1.1';
 
 interface SettingsViewProps {
   store: SableStoreState;

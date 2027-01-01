@@ -40,6 +40,12 @@ export function stripHiddenTags(
   options?: { preserveMediaTags?: boolean }
 ): string {
   if (!raw) return '';
+  if (!raw.includes('<') && !raw.includes('~~~')) {
+    return raw
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
   const chunks = raw.split(FENCED_CODE_SPLIT_RE);
   const cleaned = chunks
     .map((chunk, chunkIdx) => {

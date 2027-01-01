@@ -38,6 +38,9 @@ import { deferredDownload } from '../core/media';
 import { useResolvedAssetUrl } from '../services/assetStore';
 import { AvatarPortrait, StackedRoomAvatars } from './AvatarPortrait';
 
+const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const TAG_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
+
 const GalleryPortraitCover: React.FC<{
   src?: string;
   name: string;
@@ -223,7 +226,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
 
         const threadPersona = personaById.get(thread.personaId) ?? activePersona;
         const displayTitle = isRoom
-          ? getThreadDisplayName(thread, characters)
+          ? getThreadDisplayName(thread, memberCards.length > 0 ? memberCards : leadChar ? [leadChar] : [])
           : getCharacterDisplayTitle(leadChar!);
         const lastMsg = thread.messages[thread.messages.length - 1];
         const speakerCharName = lastMsg?.speakerName || thread.lastSpeakerName || leadChar?.name || 'AI';
@@ -275,9 +278,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         if (!byLower.has(lower)) byLower.set(lower, clean);
       }
     }
-    return Array.from(byLower.values()).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: 'base' })
-    );
+    return Array.from(byLower.values()).sort((a, b) => TAG_COLLATOR.compare(a, b));
   }, [characters]);
 
   const combinedTags = useMemo(() => {
@@ -294,9 +295,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
       const lower = clean.toLowerCase();
       if (!byLower.has(lower)) byLower.set(lower, clean);
     }
-    return Array.from(byLower.values()).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: 'base' })
-    );
+    return Array.from(byLower.values()).sort((a, b) => TAG_COLLATOR.compare(a, b));
   }, [managedTags, allTags]);
 
   const handleExportAllCharacters = () => {
@@ -338,10 +337,7 @@ export const CharactersView: React.FC<CharactersViewProps> = ({
         );
       })
       .sort((a, b) =>
-        getCharacterDisplayTitle(a).localeCompare(getCharacterDisplayTitle(b), undefined, {
-          sensitivity: 'base',
-          numeric: true,
-        })
+        TITLE_COLLATOR.compare(getCharacterDisplayTitle(a), getCharacterDisplayTitle(b))
       );
   }, [characters, activeTagFilter, query]);
 

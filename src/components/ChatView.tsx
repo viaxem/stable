@@ -99,7 +99,8 @@ import {
   CHAT_LOREBOOK_MODE_ORDER,
   GLOBAL_DEFAULT_BOOK_ID,
   normalizeChatLorebookMode,
-} from '../core/lorebook';
+} from '../core/lorebookLite';
+const IDLE_DURATION_MACRO_RE = /\{\{\s*idle_duration\b/i;
 import { findMatchingCssPresetMeta } from '../core/cssPresetMeta';
 import {
   DEFAULT_TACK_ROOM_SETTINGS,
@@ -3644,7 +3645,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
                     macroCtx={macroCtx}
                     lastMessageAt={(() => {
                       const raw = getActiveMessageText(msg);
-                      return raw.includes('{') && /\{\{\s*idle_duration\b/i.test(raw)
+                      return raw.includes('{') && IDLE_DURATION_MACRO_RE.test(raw)
                         ? lastMessageAt
                         : undefined;
                     })()}

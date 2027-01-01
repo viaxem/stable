@@ -6,6 +6,8 @@
  * and punctuation clusters. Much closer to real model token counts than
  * naive `Math.ceil(text.length / 4)`.
  */
+import type { ChatMessage } from '../types/sable';
+import { getActiveMessageText } from './coreUtils';
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -271,3 +273,34 @@ export function estimateTokensCalibrated(text: string, modelKey?: string): numbe
   const factor = getModelCalibrationMultiplier(modelKey);
   return factor === 1.0 ? base : Math.max(1, Math.ceil(base * factor));
 }
+
+export interface PureTurnCacheEntry {
+  rawText: string;
+  text: string;
+  tokens: number;
+}
+
+const PURE_TURN_CACHE = new WeakMap<ChatMessage, PureTurnCacheEntry>();
+
+/**
+ * Shared WeakMap cache for a message's trimmed active swipe text and token count.
+ */
+export function getPureTurnCached(msg: ChatMessage, rawText?: string): PureTurnCacheEntry {
+  const raw = rawText ?? getActiveMessageText(msg);
+  let cached = PURE_TURN_CACHE.get(msg);
+  if (!cached || cached.rawText !== raw) {
+    const trimmed = raw.trim();
+    cached = { rawText: raw, text: trimmed, tokens: trimmed ? estimateTokensCalibrated(trimmed) : 0 };
+    PURE_TURN_CACHE.set(msg, cached);
+  }
+  return cached;
+}
+
+/**
+ * Cached token estimator for an individual message's active swipe text.
+ * Used by both prompt assembly and the pre-send recall cutoff scan.
+ */
+export function estimateMessageTokensCached(msg: ChatMessage, rawText?: string): number {
+  return getPureTurnCached(msg, rawText).tokens;
+}
+

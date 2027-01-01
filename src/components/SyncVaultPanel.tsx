@@ -11,7 +11,7 @@ import type { SyncTombstones, UserSettings } from '../types/stable';
 import type { SableStoreState } from '../services/storage';
 import { BetaLabel } from './BetaLabel';
 import { SegmentedToggle } from './SegmentedToggle';
-import { GLOBAL_DEFAULT_BOOK_ID } from '../core/lorebook';
+import { GLOBAL_DEFAULT_BOOK_ID } from '../core/lorebookLite';
 import type { FullWorkspaceLike } from '../core/stblDelta';
 import {
   exportDeltaStblFile,

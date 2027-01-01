@@ -372,3 +372,37 @@ cd rust-server
 cargo test
 cargo build --release
 ```
+
+---
+
+### 15. `v0.1.1` Release Graduation, Boot Decoupling & Pinned Roadmap
+
+#### Release Graduation (`v0.1.1-beta` → `v0.1.1`)
+- Updated canonical release metadata and runtime version reporting across `package.json`, `vite.config.ts`, `server/config.ts`, `server.test.ts`, `src/components/SettingsView.tsx`, `src/components/ExtrasWhiteboard.tsx`, `README.md`, `rust-server/Cargo.toml`, and `rust-server/README.md`.
+
+#### Boot-Path & Runtime Optimizations
+- **Extracted Lightweight Primitives**: Split `CHAT_LOREBOOK_MODE_ORDER`, `GLOBAL_DEFAULT_BOOK_ID`, `normalizeChatLorebookMode`, `getNextChatLorebookMode`, and `resolveThreadLorebooks` into `src/core/lorebookLite.ts`, and moved `getPureTurnCached` + `estimateMessageTokensCached` into `src/core/tokenEstimator.ts` (with full re-exports preserved on `lorebook.ts` and `promptBuilder.ts`).
+- **Lazy-Loaded Chat & Generation Engines in `src/App.tsx`**: Converted `promptBuilder.ts`, `services/storage/streamingClient.ts`, `slashCommands.ts`, and `audioCues.ts` to cached dynamic imports with background prewarm when opening a chat or switching to Lorebooks, and switched `App.tsx` storage imports to direct sub-modules (`themes`, `normalization`, `shared`, `cssPrivacy`).
+- **Isolating Heavy Lazy Chunks (`vite.config.ts`)**: Added `manualChunks` isolation for `streamingClient.ts` (`16.26 kB`, `5.08 kB` gzip) and `storage-core`, keeping `promptBuilder` (`30.43 kB`), `memoryRecall` (`29.49 kB`), `lorebook` (`28.17 kB`), `stbl` (`41.66 kB`), `cardV2` (`16.93 kB`), and `slashCommands` (`2.91 kB`) completely out of initial boot preloads (`<link rel="modulepreload">`).
+- **Hot-Path Micro-Optimizations**:
+  - `src/core/prose.ts`: Added early fast-path in `stripHiddenTags` when `!raw.includes('<') && !raw.includes('~~~')`, bypassing fenced-code splitting and HTML/tilde tag regex passes on plain prose.
+  - `src/core/promptBuilder.ts`: Aligned `computeMaxLoreWindow` default scan-depth fallback (`12`) with `scanLorebooks` and skipped extracting active swipe text (`getActiveMessageText` + `splitReasoning`) for messages strictly older than the max lore/sticky/cooldown window while preserving exact array indices.
+  - `src/components/CharactersView.tsx` & `src/core/personas.ts`: Hoisted shared `Intl.Collator` instances (`TITLE_COLLATOR`, `TAG_COLLATOR`, `PERSONA_COLLATOR`) and reused `memberCards` / `leadChar` in `CharactersView` room title resolution instead of linearly rescanning all characters.
+  - `src/components/ChatView.tsx`: Hoisted `IDLE_DURATION_MACRO_RE` outside `renderRow`.
+
+#### Pinned Brainstorming Roadmap (`v0.1.1+`)
+1. **Leaner Cold-Start Worker & Shared Core Separation**: Further separate light UI primitives from shared worker/runtime helpers (`workerProtocol` chunk) so cold initial paint downloads only roster UI + IndexedDB hydration.
+2. **Incremental Binary Delta Sync (`DLT2`) over `/api/vault`**: Push/pull compact encrypted delta chunks over `/api/vault` instead of full workspace snapshots on repeat syncs.
+3. **Zero-API Local Neural Recall (ONNX/WASM Embeddings in `stableWorker.ts`)**: Run small quantized embedding models strictly offline in `stableWorker.ts` when no external embedding endpoint is configured.
+4. **Live Prompt, Lorebook & Regex Profiler**: Per-section timing breakdown, Aho-Corasick/regex hit timing, and exact token-budget flame view inside Prompt Inspector.
+5. **Room/Character Sensory Profiles & Branch Diff/Merge (`ChatTreeCanvas`)**: Per-room/card ambience, soundscape, and visual atmosphere bindings paired with visual branch diffing and cherry-pick merging on `ChatTreeCanvas`.
+
+#### SillyTavern Feature Parity & Remaining Gaps
+- **Already At or Ahead of Parity**: Card V2/V3 PNG+JSON+`.stbl`, single-pass Aho-Corasick Lorebooks + recursive scanning + LoreScript sandbox, Prompt Manager + Instruct templates, KV-cache Anchor Sink + Stride Eviction, hybrid BM25 + Int8 vector Memory Slab (`SceneDigest` + PPR), Group chats (`natural`/`pooled`/`manual`/weights/mute), OOC side-chat, checkpoints & visual branch tree (`ChatTreeCanvas`), slash pipelines, 4-placement regex rules, 21 CSS layouts + dual themes + Saddle shells, Status HUD & Dice Engine, and optional zero-build/no-deps Rust server.
+- **Remaining Gaps to Close vs SillyTavern**:
+  1. **Exact Model Tokenizers (`tiktoken` / SentencePiece WASM)** instead of heuristic + EWMA calibration.
+  2. **Visual Novel Expressions, Stage Backgrounds & Live2D/VRM** (multi-expression classifier & sprite overlays beyond Tack Room mood avatars).
+  3. **Plugin / Extension Ecosystem & External RAG** (third-party extension API, Data Bank PDF/TXT document chunker, Chroma/Qdrant/LanceDB adapters, live web search, and built-in SD/ComfyUI image generation).
+  4. **Full STscript & Native Sampler Parity** (nested `/if`/`/while`/`/ask` control flow, closure macros, DRY, Smoothing Factor, Mirostat, Dynamic Temperature).
+  5. **Voice Pipeline & Auxiliary Extensions** (ElevenLabs/XTTS/Silero voice cloning, per-character auto-play TTS routing, hands-free VAD push-to-talk, and inline auto-translation).
+

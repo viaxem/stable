@@ -45,7 +45,7 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     }
   });
 
-  it('GET /api/health returns ok, version 0.1.1-beta, and microphone=(self) policy', async () => {
+  it('GET /api/health returns ok, version 0.1.1, and microphone=(self) policy', async () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
@@ -53,7 +53,7 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
     assert.match(String(res.headers.get('permissions-policy') || ''), /microphone=\(self\)/);
     const body = (await res.json()) as { ok: boolean; version: string };
     assert.equal(body.ok, true);
-    assert.equal(body.version, '0.1.1-beta');
+    assert.equal(body.version, '0.1.1');
   });
 
   it('GET /api/rust-blueprint returns Cargo.toml and main.rs strings', async () => {

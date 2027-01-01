@@ -46,7 +46,6 @@ import {
   mergeRegexRules,
   resolveEffectiveTackRoomSettings,
 } from './core/tackRoomRuntime';
-import { playTackRoomAudioCue } from './core/audioCues';
 import {
   formatDiceRollForModel,
   formatDiceRollOutcomeText,
@@ -68,14 +67,11 @@ import {
   safeGetOwnString,
   stripPrototypeKeys,
 } from './core/coreUtils';
-import {
-  assembleOocPrompt,
-  assemblePrompt,
-  estimateMessageTokensCached,
-} from './core/promptBuilder';
+import type { assemblePrompt } from './core/promptBuilder';
 import type { MemoryRecallResult } from './core/memoryRecall';
-import { resolveThreadLorebooks } from './core/lorebook';
+import { resolveThreadLorebooks } from './core/lorebookLite';
 import {
+  estimateMessageTokensCached,
   estimateTokensCalibrated as estimateTokens,
   getModelCalibrationMultiplier,
   hydrateTokenCalibrationFromStorage,
@@ -147,20 +143,16 @@ import {
 import {
   DEFAULT_USER_SETTINGS,
   THEME_OPTIONS,
+  applyLayoutPresetToSettings,
   clearAllComposerDrafts,
   clearDraftForThread,
-  createInitialState,
   getThemeProseDefaults,
   isLightTheme,
-  loadStoreState,
-  maskSecretValue,
-  runQuietPrompt,
-  sanitizeCustomCssForPrivacy,
-  setAccessToken,
-  setStorageErrorHandler,
-  streamCompletion,
   type SableStoreState,
-} from './services/storage';
+} from './services/storage/themes';
+import { createInitialState, loadStoreState } from './services/storage/normalization';
+import { maskSecretValue, setAccessToken, setStorageErrorHandler } from './services/storage/shared';
+import { sanitizeCustomCssForPrivacy } from './services/storage/cssPrivacy';
 import { ToastHost, showToast } from './services/toastStore';
 import type {
   BackendConfig,
@@ -184,11 +176,9 @@ import type {
 } from './types/sable';
 import { CharactersView } from './components/CharactersView';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { executeSlashPipeline, parseSlashPipeline } from './core/slashCommands';
 import { findMatchingCssPresetMeta } from './core/cssPresetMeta';
 import { applyExperienceToDocument } from './core/experiences';
 import { applyShellToDocument, normalizeShellId, normalizeShellPrefs } from './core/shells';
-import { applyLayoutPresetToSettings } from './services/storage';
 import { StableHorseLogo } from './components/StableHorseLogo';
 import { UltraZenBlobNav } from './components/UltraZenBlobNav';
 import type { PaletteAction, PaletteSearchThread } from './components/CommandPalette';
@@ -255,6 +245,34 @@ const LazyViewFallback: React.FC = () => (
 
 type AppTab = 'system' | 'extras' | 'characters' | 'personas' | 'lorebooks' | 'api' | 'settings';
 
+type PromptBuilderModule = typeof import('./core/promptBuilder');
+let cachedPromptBuilderMod: PromptBuilderModule | null = null;
+let promptBuilderLoadPromise: Promise<PromptBuilderModule> | null = null;
+function loadPromptBuilder(): Promise<PromptBuilderModule> {
+  if (cachedPromptBuilderMod) return Promise.resolve(cachedPromptBuilderMod);
+  if (!promptBuilderLoadPromise) {
+    promptBuilderLoadPromise = import('./core/promptBuilder').then((m) => {
+      cachedPromptBuilderMod = m;
+      return m;
+    });
+  }
+  return promptBuilderLoadPromise;
+}
+
+type StreamingClientModule = typeof import('./services/storage/streamingClient');
+let cachedStreamingClientMod: StreamingClientModule | null = null;
+let streamingClientLoadPromise: Promise<StreamingClientModule> | null = null;
+function loadStreamingClient(): Promise<StreamingClientModule> {
+  if (cachedStreamingClientMod) return Promise.resolve(cachedStreamingClientMod);
+  if (!streamingClientLoadPromise) {
+    streamingClientLoadPromise = import('./services/storage/streamingClient').then((m) => {
+      cachedStreamingClientMod = m;
+      return m;
+    });
+  }
+  return streamingClientLoadPromise;
+}
+
 export default function App() {
   const workspaceStoreRef = useRef<WorkspaceStoreInstance | null>(null);
   if (!workspaceStoreRef.current) {
@@ -291,6 +309,16 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('characters');
   const [chatOpen, setChatOpen] = useState(false);
+  const [promptBuilderReady, setPromptBuilderReady] = useState(() => Boolean(cachedPromptBuilderMod));
+  useEffect(() => {
+    if (!chatOpen && activeTab !== 'lorebooks') return;
+    if (!cachedPromptBuilderMod) {
+      void loadPromptBuilder().then(() => setPromptBuilderReady(true));
+    }
+    if (chatOpen && !cachedStreamingClientMod) {
+      void loadStreamingClient();
+    }
+  }, [chatOpen, activeTab]);
   const [zenMode, setZenMode] = useState(false);
   const [chatboxStudioOpen, setChatboxStudioOpen] = useState(false);
   const [globalCustomizeOpen, setGlobalCustomizeOpen] = useState(false);
@@ -1299,8 +1327,17 @@ export default function App() {
         totalTokens: 0,
       };
     }
-    return assemblePrompt(promptBuildParams);
-  }, [promptBuildParams, isHeavyPromptPreview, threadForInspector?.id, workerAssembledPreview]);
+    if (!cachedPromptBuilderMod) {
+      return {
+        systemInstruction: '',
+        messages: [],
+        sections: [],
+        triggeredLore: [],
+        totalTokens: 0,
+      };
+    }
+    return cachedPromptBuilderMod.assemblePrompt(promptBuildParams);
+  }, [promptBuildParams, isHeavyPromptPreview, threadForInspector?.id, workerAssembledPreview, promptBuilderReady]);
 
   useEffect(() => {
     if (!promptBuildParams || !isHeavyPromptPreview) return;
@@ -1840,6 +1877,9 @@ export default function App() {
       currentStore.presets[0] ??
       activePreset;
 
+    const promptBuilderPromise = loadPromptBuilder();
+    const streamingClientPromise = loadStreamingClient();
+
     const targetLore = resolveLorebooksForThread(
       currentStore,
       threadObj,
@@ -2004,6 +2044,15 @@ export default function App() {
       .map((s) => s.trim())
       .filter(Boolean)
       .join('\n\n');
+
+    const [{ assemblePrompt }, { streamCompletion }] = await Promise.all([
+      promptBuilderPromise,
+      streamingClientPromise,
+    ]);
+    if (activeRunIdRef.current !== runId) {
+      endRun(runId, targetAssistantMsgId);
+      return;
+    }
 
     const prevCalibrationFactor = getModelCalibrationMultiplier(activeModelName);
     const assembled = assemblePrompt({
@@ -2328,8 +2377,12 @@ export default function App() {
               })
             : null;
         if (turnEndHook) {
-          for (const cue of turnEndHook.audioCues) {
-            playTackRoomAudioCue(cue);
+          if (turnEndHook.audioCues.length > 0) {
+            void import('./core/audioCues').then(({ playTackRoomAudioCue }) => {
+              for (const cue of turnEndHook.audioCues) {
+                playTackRoomAudioCue(cue);
+              }
+            });
           }
           for (const toast of turnEndHook.toasts) {
             notify(toast.message);
@@ -2819,10 +2872,12 @@ export default function App() {
       return;
     }
 
-    const pipeline = parseSlashPipeline(trimmed);
-    if (pipeline) {
-      let workingVars: Record<string, string> = cloneSafeStringRecord(thread.chatVariables);
-      await executeSlashPipeline(pipeline, {
+    if (trimmed.startsWith('/')) {
+      const { parseSlashPipeline, executeSlashPipeline } = await import('./core/slashCommands');
+      const pipeline = parseSlashPipeline(trimmed);
+      if (pipeline) {
+        let workingVars: Record<string, string> = cloneSafeStringRecord(thread.chatVariables);
+        await executeSlashPipeline(pipeline, {
         send: async (msgText) => {
           const latestThread =
             latestStoreRef.current.threads.find((t) => t.id === thread.id) ?? thread;
@@ -2886,9 +2941,10 @@ export default function App() {
             })
             .map((e) => e.comment || e.keys[0] || 'entry');
         },
-        notify,
-      });
-      return;
+          notify,
+        });
+        return;
+      }
     }
 
     await sendPlainMessageText(thread, trimmed, attachments);
@@ -2984,6 +3040,7 @@ export default function App() {
             variables: targetThread.chatVariables,
           })
         : `Write the next in-character message strictly from the perspective of ${targetPersona.name}. Match the scene's tone and formatting. Output only the message text, no labels or quotes around the whole reply.`;
+      const { runQuietPrompt } = await loadStreamingClient();
       const draft = await runQuietPrompt({
         systemInstruction: impersonateSystem,
         prompt: `Character: ${targetChar.name}\nUser persona (${targetPersona.name}): ${targetPersona.description || 'N/A'}\n\nRecent transcript:\n${recent}\n\nNext reply as ${targetPersona.name}:`,
@@ -3196,6 +3253,7 @@ export default function App() {
           return `${who}: ${m.swipes[m.activeSwipeIndex] ?? ''}`;
         })
         .join('\n\n');
+      const { runQuietPrompt } = await loadStreamingClient();
       const summary = await runQuietPrompt({
         systemInstruction:
           'Write a crisp, factual roleplay memory summary covering key plot events, relationships, promises, and active scene state. Max 160 words. Plain prose or tight bullets.',
@@ -3298,6 +3356,7 @@ export default function App() {
         notify('Selected turns had no text to compress.');
         return;
       }
+      const { runQuietPrompt } = await loadStreamingClient();
       const compressed = await runQuietPrompt({
         systemInstruction:
           'Compress this roleplay scene into a tight factual episodic memory card (max 85 words). Capture names, promises, discoveries, injuries, items, and location changes. Output plain concise facts only.',
@@ -3359,6 +3418,7 @@ export default function App() {
       })
       .join('\n\n');
     try {
+      const { runQuietPrompt } = await loadStreamingClient();
       const raw = await runQuietPrompt({
         systemInstruction:
           'Extract current scene state strictly as short "Key: Value" lines (max 6 lines). Suggested keys: Location, Time, Mood, Characters, Items, Goal. Output only the Key: Value lines.',
@@ -3426,6 +3486,7 @@ export default function App() {
       .map((s) => `${s.role === 'user' ? 'User' : 'Assistant'}: ${s.content}`)
       .join('\n');
     try {
+      const { runQuietPrompt } = await loadStreamingClient();
       const reply = await runQuietPrompt({
         systemInstruction:
           'You are a concise out-of-character story assistant helping the user brainstorm, recall details, or check continuity for their roleplay. Stay brief and helpful. Do not advance the story.',
@@ -3484,6 +3545,10 @@ export default function App() {
     }
     const target = await requireHydratedThread(threadId, 'send an OOC message');
     if (!target) return;
+    const [{ assembleOocPrompt }, { streamCompletion }] = await Promise.all([
+      loadPromptBuilder(),
+      loadStreamingClient(),
+    ]);
     const currentStore = latestStoreRef.current;
 
     const baseChar =
@@ -3677,6 +3742,7 @@ export default function App() {
   );
 
   const handleAiDraftLore = async (text: string) => {
+    const { runQuietPrompt } = await loadStreamingClient();
     const current = latestStoreRef.current;
     const targetPreset =
       current.presets.find((p) => p.id === current.activePresetId) ?? activePreset;

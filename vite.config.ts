@@ -114,8 +114,8 @@ export default defineConfig(() => {
           }
           const pkgJsonPath = path.resolve(ROOT_DIR, 'package.json');
           const version = fs.existsSync(pkgJsonPath)
-            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.1-beta')
-            : '0.1.1-beta';
+            ? String((JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }).version || '0.1.1')
+            : '0.1.1';
           const buildHash = hasher.digest('hex').slice(0, 8);
           const cacheName = `stable-shell-v${version}-${buildHash}`;
 
@@ -173,6 +173,13 @@ export default defineConfig(() => {
             }
             if (id.includes('node_modules/lucide-react')) {
               return 'vendor-icons';
+            }
+            const normId = id.replace(/\\/g, '/');
+            if (normId.endsWith('/src/services/storage/streamingClient.ts')) {
+              return 'streamingClient';
+            }
+            if (/\/src\/services\/storage\/(themes|normalization|shared|cssPrivacy)\.ts$/.test(normId)) {
+              return 'storage-core';
             }
             return undefined;
           },

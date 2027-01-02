@@ -1,13 +1,13 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
-  Code2,
+  Blocks,
   Database,
+  Flame,
   Keyboard,
-  Maximize2,
   MessageSquareText,
   Palette,
+  Pause,
+  Play,
   RotateCcw,
   Sparkles,
   Store,
@@ -37,8 +37,8 @@ const RustBlueprintPanel = lazy(() =>
 const BackupStatsModal = lazy(() =>
   import('./BackupStatsModal').then((m) => ({ default: m.BackupStatsModal }))
 );
-const RichTextEditorModal = lazy(() =>
-  import('./RichTextEditorModal').then((m) => ({ default: m.RichTextEditorModal }))
+const TheForgeModal = lazy(() =>
+  import('./forge/TheForgeModal').then((m) => ({ default: m.TheForgeModal }))
 );
 const ThemePickerModal = lazy(() =>
   import('./ThemePickerModal').then((m) => ({ default: m.ThemePickerModal }))
@@ -52,9 +52,6 @@ const ExtrasModal = lazy(() =>
 const KeyboardShortcutsModal = lazy(() =>
   import('./KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
-const ShellBlueprintPanel = lazy(() =>
-  import('./ShellBlueprintPanel').then((m) => ({ default: m.ShellBlueprintPanel }))
-);
 const TackRoomModal = lazy(() =>
   import('./TackRoomModal').then((m) => ({ default: m.TackRoomModal }))
 );
@@ -63,7 +60,6 @@ const ResetConfirmModal = lazy(() =>
 );
 
 export const APP_VERSION = 'v0.1.2-alpha';
-const CSS_DEBOUNCE_MS = 400;
 
 interface SettingsViewProps {
   store: SableStoreState;
@@ -150,8 +146,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
   const showCat = (cat: OutriderSettingsCategory) => !isOutrider || activeCategory === cat;
 
-  const [customCssOpen, setCustomCssOpen] = useState(false);
-  const [cssEditorExpanded, setCssEditorExpanded] = useState(false);
+  const [forgeModalOpen, setForgeModalOpen] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [chatboxModalOpen, setChatboxModalOpen] = useState(false);
   const [extrasModalOpen, setExtrasModalOpen] = useState(false);
@@ -160,60 +155,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tackRoomModalOpen, setTackRoomModalOpen] = useState(false);
   const [resetModalMode, setResetModalMode] = useState<null | 'settings' | 'factory'>(null);
 
-  // Keep latest settings in a ref so debounced/callback commits never overwrite fresh fields
+  // Keep latest settings in a ref so callback commits never overwrite fresh fields
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const onUpdateRef = useRef(onUpdateSettings);
   onUpdateRef.current = onUpdateSettings;
 
-  const [customCssText, setCustomCssText] = useState(() =>
-    settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS
-  );
-  const cssTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingCssRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (pendingCssRef.current !== null) return;
-    setCustomCssText(settings.customCss?.trim() ? settings.customCss : DEFAULT_CUSTOM_CSS);
-  }, [settings.customCss]);
-
-  const flushPendingCss = useCallback(() => {
-    if (cssTimerRef.current) {
-      clearTimeout(cssTimerRef.current);
-      cssTimerRef.current = null;
-    }
-    if (pendingCssRef.current !== null) {
-      const nextCss = pendingCssRef.current;
-      pendingCssRef.current = null;
-      onUpdateRef.current({ ...settingsRef.current, customCss: nextCss });
-    }
-  }, []);
-
-  useEffect(() => flushPendingCss, [flushPendingCss]);
-
-  const queueCssUpdate = (nextCss: string) => {
-    setCustomCssText(nextCss);
-    pendingCssRef.current = nextCss;
-    if (cssTimerRef.current) clearTimeout(cssTimerRef.current);
-    cssTimerRef.current = setTimeout(flushPendingCss, CSS_DEBOUNCE_MS);
-  };
-
   const patchSettings = useCallback(
     (patch: Partial<UserSettings>, notice?: string) => {
-      flushPendingCss();
       onUpdateRef.current({ ...settingsRef.current, ...patch });
       if (notice) onNotify(notice);
     },
-    [flushPendingCss, onNotify]
+    [onNotify]
   );
 
   const handleResetCustomCss = () => {
-    if (cssTimerRef.current) {
-      clearTimeout(cssTimerRef.current);
-      cssTimerRef.current = null;
-    }
-    pendingCssRef.current = null;
-    setCustomCssText(DEFAULT_CUSTOM_CSS);
     onUpdateRef.current({ ...settingsRef.current, customCss: DEFAULT_CUSTOM_CSS });
     onNotify('Reset custom CSS to defaults');
   };
@@ -259,7 +215,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p className="text-[11px] text-[var(--text-muted)]">
           {isOutrider
             ? activeCategoryMeta.hint
-            : 'Appearance, voice, backups, custom CSS, and server blueprint. Changes apply immediately.'}
+            : 'Appearance, The Forge, voice, backups, and server blueprint.'}
         </p>
       </div>
 
@@ -566,120 +522,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </section>
           )}
 
-          {/* Custom CSS (live debounced save) */}
+          {/* The Forge — multi-window live CSS & widget studio */}
           {showCat('appearance') && (
             <section
-              aria-label="Custom CSS"
+              aria-label="The Forge"
               className={isOutrider ? 'pt-1' : 'border-t border-[var(--border-subtle)] pt-4'}
             >
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-                <button
-                  type="button"
-                  data-testid="toggle-custom-css"
-                  aria-expanded={customCssOpen}
-                  onClick={() => setCustomCssOpen((v) => !v)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] transition-colors"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Code2 className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                    <div className="min-w-0">
+                <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--accent)] shrink-0">
+                      <Flame className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
                       <div className="font-display text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                        <span>Custom CSS</span>
-                        <BetaLabel title="Experimental workspace stylesheet customization." />
+                        <span>The Forge</span>
+                        <BetaLabel title="Dockable live preview studio for CSS, presets, snapshots, and custom widgets." />
                       </div>
-                      <div className="text-[11px] text-[var(--text-muted)] truncate">
-                        Pick a reading style preset or customize theme variables and layout rules (auto-saves).
-                      </div>
-                    </div>
-                  </div>
-                  {customCssOpen ? (
-                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
-                  )}
-                </button>
-
-                {customCssOpen && (
-                  <div className="border-t border-[var(--border-subtle)] p-4 space-y-3 bg-[var(--bg-input)]">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                      <span>
-                        Active layout:{' '}
-                        <strong className="font-semibold text-[var(--text-primary)]">
-                          {findMatchingCssPresetMeta(customCssText || '')?.label ?? 'Custom CSS'}
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setThemeModalOpen(true)}
-                        className="font-medium text-[var(--accent)] hover:underline"
-                      >
-                        Browse Layouts...
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        Edit <code className="font-mono">--bg-app</code>,{' '}
-                        <code className="font-mono">--accent</code>,{' '}
-                        <code className="font-mono">--text-primary</code> — auto-applies shortly after typing stops.
+                      <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                        Edit CSS visually or in code, build custom widgets, and test everything inside a safe live Virtual Stable before applying.
                       </p>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          data-testid="expand-custom-css-btn"
-                          onClick={() => setCssEditorExpanded(true)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]"
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                        <span>
+                          Layout:{' '}
+                          <strong className="font-medium text-[var(--text-secondary)]">
+                            {activeLayoutPreset?.label ?? 'Custom CSS'}
+                          </strong>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Blocks className="w-3 h-3" />
+                          {settings.forgeWidgets?.length ?? 3} widgets
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            settings.customCssDisabled
+                              ? 'text-[var(--danger)] font-medium'
+                              : 'text-[var(--text-secondary)]'
+                          }
                         >
-                          <Maximize2 className="w-3 h-3 text-[var(--accent)]" />
-                          Expand
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetCustomCss}
-                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--danger)] hover:opacity-90"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          Reset CSS
-                        </button>
+                          {settings.customCssDisabled ? 'CSS paused' : 'Safe draft mode'}
+                        </span>
                       </div>
                     </div>
-
-                    <textarea
-                      rows={8}
-                      spellCheck={false}
-                      aria-label="Custom CSS stylesheet"
-                      value={customCssText}
-                      onChange={(e) => queueCssUpdate(e.target.value)}
-                      onBlur={flushPendingCss}
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 text-xs font-mono leading-relaxed text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none overflow-y-auto"
-                    />
-
-                    <Suspense fallback={null}>
-                      <ShellBlueprintPanel
-                        customCssDisabled={Boolean(settings.customCssDisabled)}
-                        onToggleCustomCssDisabled={(disabled) =>
-                          patchSettings(
-                            { customCssDisabled: disabled },
-                            disabled ? 'Custom CSS paused safely' : 'Custom CSS resumed'
-                          )
-                        }
-                        onInsertSnippet={(snippet) => {
-                          const nextCss = customCssText.trim()
-                            ? `${customCssText.trimEnd()}\n\n${snippet}\n`
-                            : `${snippet}\n`;
-                          setCustomCssText(nextCss);
-                          pendingCssRef.current = null;
-                          if (cssTimerRef.current) {
-                            clearTimeout(cssTimerRef.current);
-                            cssTimerRef.current = null;
-                          }
-                          onUpdateRef.current({ ...settingsRef.current, customCss: nextCss });
-                          onNotify('Appended and applied CSS snippet');
-                        }}
-                      />
-                    </Suspense>
                   </div>
-                )}
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="open-forge-btn"
+                      onClick={() => setForgeModalOpen(true)}
+                      className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[11px] font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Flame className="w-3.5 h-3.5" />
+                      Open The Forge
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-input)] px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setThemeModalOpen(true)}
+                      className="font-medium text-[var(--accent)] hover:underline whitespace-nowrap"
+                    >
+                      Browse Layouts...
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="toggle-custom-css-paused-btn"
+                      onClick={() => {
+                        const nextDisabled = !settings.customCssDisabled;
+                        patchSettings(
+                          { customCssDisabled: nextDisabled },
+                          nextDisabled ? 'Custom CSS paused safely' : 'Custom CSS resumed'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors whitespace-nowrap"
+                    >
+                      {settings.customCssDisabled ? (
+                        <>
+                          <Play className="w-3 h-3 text-[var(--accent)]" />
+                          Resume CSS
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="w-3 h-3" />
+                          Pause CSS
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reset-custom-css-btn"
+                    onClick={handleResetCustomCss}
+                    className="inline-flex items-center gap-1 font-medium text-[var(--danger)] hover:opacity-80 transition-opacity whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset CSS
+                  </button>
+                </div>
               </div>
             </section>
           )}
@@ -743,10 +688,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <Suspense fallback={null}>
           <ExtrasModal
             settings={settings}
-            onUpdateSettings={(next) => {
-              flushPendingCss();
-              onUpdateRef.current(next);
-            }}
+            onUpdateSettings={(next) => onUpdateRef.current(next)}
             onNotify={onNotify}
             onClose={() => setExtrasModalOpen(false)}
           />
@@ -766,13 +708,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onPatchSettings={patchSettings}
             onSelectTheme={onSelectTheme}
             onSelectLayout={(preset: CustomCssPreset) => {
-              flushPendingCss();
               const keptCustom = settingsRef.current.formattingPresetId === 'custom';
               const nextSettings = applyLayoutPresetToSettings(settingsRef.current, preset);
-              const nextCss = nextSettings.customCss?.trim()
-                ? nextSettings.customCss
-                : DEFAULT_CUSTOM_CSS;
-              setCustomCssText(nextCss);
               onUpdateRef.current(nextSettings);
               onNotify(
                 keptCustom
@@ -786,25 +723,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         </Suspense>
       )}
-      {cssEditorExpanded && (
+      {forgeModalOpen && (
         <Suspense fallback={null}>
-          <RichTextEditorModal
-            title="Custom CSS"
-            initialValue={customCssText}
-            placeholder={DEFAULT_CUSTOM_CSS}
-            monospace
-            onSave={(val) => {
-              if (cssTimerRef.current) {
-                clearTimeout(cssTimerRef.current);
-                cssTimerRef.current = null;
-              }
-              pendingCssRef.current = null;
-              setCustomCssText(val);
-              onUpdateRef.current({ ...settingsRef.current, customCss: val });
-              setCssEditorExpanded(false);
-              onNotify('Applied custom CSS');
+          <TheForgeModal
+            settings={settings}
+            onApply={({ customCss, customCssDisabled, forgeWidgets }) => {
+              onUpdateRef.current({
+                ...settingsRef.current,
+                customCss,
+                customCssDisabled,
+                forgeWidgets,
+              });
+              onNotify('Applied Forge changes to Stable');
             }}
-            onClose={() => setCssEditorExpanded(false)}
+            onSaveWidgetToTackRoom={(manifest) => {
+              const current = settingsRef.current.tackRoom ?? DEFAULT_TACK_ROOM_SETTINGS;
+              const existingIndex = current.customModules.findIndex((m) => m.id === manifest.id);
+              const nextCustomModules =
+                existingIndex >= 0
+                  ? current.customModules.map((m, idx) => (idx === existingIndex ? manifest : m))
+                  : [...current.customModules, manifest];
+              const nextInstalledIds = current.installedIds.includes(manifest.id)
+                ? current.installedIds
+                : [...current.installedIds, manifest.id];
+              onUpdateRef.current({
+                ...settingsRef.current,
+                tackRoom: {
+                  ...current,
+                  customModules: nextCustomModules,
+                  installedIds: nextInstalledIds,
+                },
+              });
+              onNotify(`Saved "${manifest.name}" to Tack Room`);
+            }}
+            onNotify={onNotify}
+            onClose={() => setForgeModalOpen(false)}
           />
         </Suspense>
       )}

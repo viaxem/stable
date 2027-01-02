@@ -44,6 +44,7 @@ import {
 } from '../../core/recallLite';
 import { normalizeChatWindowSize } from '../../core/chatWindow';
 import { DEFAULT_TACK_ROOM_SETTINGS, sanitizeTackRoomSettings } from '../../core/tackRoom';
+import { sanitizeForgeWidgets } from '../../core/forge';
 import { sanitizeDiceRollRecord, type DiceRollRecord } from '../../core/diceEngine';
 import { sanitizeAdditionalParamsJson } from '../../core/providerUtils';
 import { notifyStorageError } from './shared';
@@ -806,6 +807,9 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
             ? stripStyleBreakout(rawSettings.customCss.slice(0, 200_000))
             : '',
         customCssDisabled: Boolean(rawSettings.customCssDisabled),
+        ...(Array.isArray(rawSettings.forgeWidgets)
+          ? { forgeWidgets: sanitizeForgeWidgets(rawSettings.forgeWidgets) }
+          : {}),
         autoScrollOnStream: rawSettings.autoScrollOnStream ?? true,
         sendOnEnter: rawSettings.sendOnEnter ?? true,
         stripOocTags: rawSettings.stripOocTags ?? true,

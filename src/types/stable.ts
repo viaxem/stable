@@ -798,6 +798,8 @@ export interface UserSettings {
   customCss: string;
   /** Safe-reset toggle: temporarily pause Custom CSS without deleting it */
   customCssDisabled?: boolean;
+  /** User-authored Forge widgets persisted alongside appearance customization */
+  forgeWidgets?: import('../core/forge').ForgeWidgetDef[];
   autoScrollOnStream: boolean;
   sendOnEnter: boolean;
   stripOocTags: boolean;

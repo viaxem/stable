@@ -6,7 +6,7 @@
  * regex transforms, custom tags, star commands, header actions, Status HUD
  * widgets) with the sandboxed, zero-eval LoreScript interpreter.
  */
-import { stripPrototypeKeys } from './coreUtils';
+import { isUnsafeObjectKey, sanitizeHeaderValue, stripPrototypeKeys } from './coreUtils';
 import {
   buildDicePromptInstruction,
   DEFAULT_DICE_ROLL_CONFIG,
@@ -926,7 +926,7 @@ function sanitizeEngine(raw: unknown): TackRoomModuleEngine | undefined {
     for (const [k, v] of Object.entries(obj.config as Record<string, unknown>)) {
       if (count >= MAX_CONFIG_KEYS) break;
       const key = k.trim();
-      if (!key || key.length > 40 || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      if (!key || key.length > 40 || isUnsafeObjectKey(key)) {
         continue;
       }
       if (typeof v === 'string') {
@@ -1229,7 +1229,8 @@ export async function discoverServerModules(
 ): Promise<{ available: boolean; modules: DiscoveredTackRoomModule[] }> {
   try {
     const headers: Record<string, string> = {};
-    if (accessToken) headers['x-stable-token'] = accessToken;
+    const safeToken = accessToken ? sanitizeHeaderValue(accessToken) : '';
+    if (safeToken) headers['x-stable-token'] = safeToken;
     const resp = await fetch('/api/modules', { headers });
     if (
       resp.status === 401 &&

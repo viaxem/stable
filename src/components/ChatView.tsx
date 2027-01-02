@@ -198,6 +198,12 @@ const ManageChatsModal = lazy(() =>
 const NeuralRecallPanel = lazy(() =>
   import('./chat/NeuralRecallPanel').then((m) => ({ default: m.NeuralRecallPanel }))
 );
+const ExportCharacterModal = lazy(() =>
+  import('./chat/ChatUtilityModals').then((m) => ({ default: m.ExportCharacterModal }))
+);
+const AskPromptModal = lazy(() =>
+  import('./chat/ChatUtilityModals').then((m) => ({ default: m.AskPromptModal }))
+);
 
 const ChatTreeCanvas = lazy(() =>
   import('./ChatTreeCanvas').then((m) => ({ default: m.ChatTreeCanvas }))
@@ -6885,107 +6891,25 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </Suspense>
       )}
       {exportPromptFormat && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Export character options"
-          onClick={() => setExportPromptFormat(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="stable-modal-panel w-full max-w-sm rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-4"
-          >
-            <div className="space-y-1.5">
-              <h3 className="font-display text-base font-semibold text-[var(--text-primary)]">
-                Export {exportPromptFormat.toUpperCase()} Card
-              </h3>
-              <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                {linkedAndChatBooksForExport.length > 0
-                  ? `Bundle ${linkedAndChatBooksForExport.length} linked/chat lorebook${linkedAndChatBooksForExport.length === 1 ? '' : 's'} into the exported card, or export the character card only?`
-                  : 'Choose whether to include your chat-only edits in this export.'}
-              </p>
-            </div>
-            {overriddenKeys.length > 0 && (
-              <label className="flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                <SegmentedToggle
-                  ariaLabel="Include chat edits"
-                  checked={exportIncludeOverrides}
-                  onChange={setExportIncludeOverrides}
-                />
-                <span>Include chat edits ({overriddenKeys.length})</span>
-              </label>
-            )}
-            {exportPromptFormat === 'json' && (
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-[var(--text-muted)] shrink-0">Spec:</span>
-                <button
-                  type="button"
-                  onClick={() => setExportJsonVersion('v3')}
-                  className={`flex-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
-                    exportJsonVersion === 'v3'
-                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  CCv3 (Modern)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExportJsonVersion('v2')}
-                  className={`flex-1 rounded-lg border px-2.5 py-1.5 font-medium transition-colors ${
-                    exportJsonVersion === 'v2'
-                      ? 'border-[var(--accent)] bg-[var(--bg-active)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  CCv2 (Legacy)
-                </button>
-              </div>
-            )}
-            <div className="flex flex-col gap-2">
-              {linkedAndChatBooksForExport.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const fmt = exportPromptFormat;
-                    setExportPromptFormat(null);
-                    if (fmt === 'png') void executeExportPng(true, exportIncludeOverrides);
-                    else if (fmt === 'stbl') void executeExportStbl(true, exportIncludeOverrides);
-                    else executeExportJson(true, exportIncludeOverrides, exportJsonVersion);
-                  }}
-                  className="w-full rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-                >
-                  Include Lorebooks
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const fmt = exportPromptFormat;
-                  setExportPromptFormat(null);
-                  if (fmt === 'png') void executeExportPng(false, exportIncludeOverrides);
-                  else if (fmt === 'stbl') void executeExportStbl(false, exportIncludeOverrides);
-                  else executeExportJson(false, exportIncludeOverrides, exportJsonVersion);
-                }}
-                className={`w-full rounded-lg px-3.5 py-2 text-xs font-semibold ${
-                  linkedAndChatBooksForExport.length > 0
-                    ? 'border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] hover:border-[var(--accent)] font-medium'
-                    : 'bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
-                }`}
-              >
-                {linkedAndChatBooksForExport.length > 0 ? 'Character Only' : `Export ${exportPromptFormat.toUpperCase()}`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setExportPromptFormat(null)}
-                className="w-full rounded-lg px-3.5 py-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <ExportCharacterModal
+            format={exportPromptFormat}
+            linkedBooksCount={linkedAndChatBooksForExport.length}
+            overriddenKeysCount={overriddenKeys.length}
+            includeOverrides={exportIncludeOverrides}
+            jsonVersion={exportJsonVersion}
+            onIncludeOverridesChange={setExportIncludeOverrides}
+            onJsonVersionChange={setExportJsonVersion}
+            onExport={(includeLorebooks) => {
+              const fmt = exportPromptFormat;
+              setExportPromptFormat(null);
+              if (fmt === 'png') void executeExportPng(includeLorebooks, exportIncludeOverrides);
+              else if (fmt === 'stbl') void executeExportStbl(includeLorebooks, exportIncludeOverrides);
+              else executeExportJson(includeLorebooks, exportIncludeOverrides, exportJsonVersion);
+            }}
+            onClose={() => setExportPromptFormat(null)}
+          />
+        </Suspense>
       )}
 
       {/* Side-by-Side Swipe Compare Modal */}
@@ -7091,57 +7015,23 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
         </Suspense>
       )}
       {askModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 shadow-2xl space-y-3">
-            <div className="text-xs font-semibold text-[var(--text-primary)]">{askModal.prompt}</div>
-            <input
-              type="text"
-              autoFocus
-              value={askInput}
-              onChange={(e) => setAskInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  const res = askModal.resolve;
-                  setAskModal(null);
-                  res(askInput);
-                } else if (e.key === 'Escape') {
-                  const res = askModal.resolve;
-                  setAskModal(null);
-                  res(null);
-                }
-              }}
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const res = askModal.resolve;
-                  setAskModal(null);
-                  res(null);
-                }}
-                className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const res = askModal.resolve;
-                  setAskModal(null);
-                  res(askInput);
-                }}
-                className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--bg-primary)]"
-              >
-                Submit
-              </button>
-            </div>
-          </div>
-        </div>
+        <Suspense fallback={null}>
+          <AskPromptModal
+            prompt={askModal.prompt}
+            value={askInput}
+            onChange={setAskInput}
+            onCancel={() => {
+              const res = askModal.resolve;
+              setAskModal(null);
+              res(null);
+            }}
+            onSubmit={() => {
+              const res = askModal.resolve;
+              setAskModal(null);
+              res(askInput);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

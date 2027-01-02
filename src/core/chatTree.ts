@@ -7,9 +7,10 @@ import type {
   MessageAttachment,
   MessageGenStats,
 } from '../types/sable';
+import { BoundedCache, safeJsonParse } from './coreUtils';
 
 let idSeq = 0;
-const SPEAKER_MENTION_CACHE = new Map<string, RegExp>();
+const SPEAKER_MENTION_CACHE = new BoundedCache<string, RegExp>(128);
 
 export function makeId(prefix: string): string {
   idSeq = (idSeq + 1) % 100000;
@@ -592,10 +593,6 @@ export function selectNextGroupSpeaker(
       if (!re) {
         const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         re = new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu');
-        if (SPEAKER_MENTION_CACHE.size >= 128) {
-          const oldest = SPEAKER_MENTION_CACHE.keys().next().value;
-          if (oldest !== undefined) SPEAKER_MENTION_CACHE.delete(oldest);
-        }
         SPEAKER_MENTION_CACHE.set(cleanName, re);
       }
       return re.test(lastText);
@@ -663,18 +660,6 @@ export function exportThreadAsJsonl(
 
 const MAX_JSONL_IMPORT_BYTES = 25 * 1024 * 1024;
 const MAX_JSONL_MESSAGES = 10_000;
-const UNSAFE_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function stripUnsafeKeys(val: unknown, depth = 0): unknown {
-  if (depth > 16 || val === null || typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map((item) => stripUnsafeKeys(item, depth + 1));
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-    if (UNSAFE_JSON_KEYS.has(k)) continue;
-    out[k] = stripUnsafeKeys(v, depth + 1);
-  }
-  return out;
-}
 
 /**
  * Imports a JSONL chat transcript into a ChatThread.
@@ -706,7 +691,7 @@ export function importThreadFromJsonl(
   const messages: ChatMessage[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const parsedRaw = stripUnsafeKeys(JSON.parse(lines[i]));
+    const parsedRaw = safeJsonParse<unknown>(lines[i]);
     if (!parsedRaw || typeof parsedRaw !== 'object' || Array.isArray(parsedRaw)) continue;
     const obj = parsedRaw as Record<string, unknown>;
     if (i === 0 && !('mes' in obj) && ('user_name' in obj || 'character_name' in obj || 'chat_metadata' in obj)) {

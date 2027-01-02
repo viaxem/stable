@@ -164,7 +164,7 @@ pub(crate) const MAX_TTS_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_STT_AUDIO_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const DEFAULT_VAULT_DIR: &str = ".stable-vault";
 
-pub(crate) const PROD_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+pub(crate) const PROD_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; worker-src 'self' blob:; frame-src 'none'; frame-ancestors 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 pub(crate) const MAX_EMBEDDING_BATCH: usize = 64;
 pub(crate) const MAX_EMBEDDING_TEXT_CHARS: usize = 8_000;

@@ -120,7 +120,24 @@ export function stripPrototypeKeys<T>(value: T): T {
   return out as T;
 }
 
+/**
+ * Strips CR, LF, and NUL control characters from HTTP header values to prevent header injection.
+ */
+export function sanitizeHeaderValue(raw: string): string {
+  return String(raw ?? '').replace(/[\r\n\0]+/g, '').trim();
+}
+
+/**
+ * Prototype-pollution-safe JSON.parse that drops `__proto__`, `constructor`, and `prototype`
+ * keys during parsing at every nesting depth.
+ */
+export function safeJsonParse<T = unknown>(raw: string): T {
+  return JSON.parse(raw, (key, value) => {
+    if (UNSAFE_OBJECT_KEYS.has(key)) return undefined;
+    return value;
+  }) as T;
+}
+
 export function isStblFilename(name: string): boolean {
   return name.toLowerCase().endsWith('.stbl');
 }
-

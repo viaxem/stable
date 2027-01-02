@@ -26,7 +26,7 @@ export interface MessageDisplayCacheInput {
 }
 
 const EMPTY_RULES: RegexRule[] = [];
-const MAX_DISPLAY_CACHE_ENTRIES = 512;
+const MAX_DISPLAY_CACHE_ENTRIES = 320;
 const MAX_DISPLAY_CACHE_TEXT_LEN = 32_768;
 
 const displayCache = new Map<string, CachedMessageDisplay>();

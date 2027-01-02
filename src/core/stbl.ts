@@ -56,10 +56,10 @@ import {
   type StblThreadSlabIndex,
   type StblTocEntry,
 } from './stblChunks';
-import { isStblFilename } from './coreUtils';
+import { isStblFilename, safeJsonParse } from './coreUtils';
 import type { ChatMessage, SceneDigest } from '../types/sable';
 
-export { isStblFilename };
+export { isStblFilename, safeJsonParse };
 
 export type { StblAssetLink, StblThreadSlabIndex, StblTocEntry, DecodedVectorEntry } from './stblChunks';
 export {
@@ -561,18 +561,7 @@ export async function inflateRawBytes(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Prototype-pollution-safe JSON parsing
-// ---------------------------------------------------------------------------
-
-const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-export function safeJsonParse<T = unknown>(raw: string): T {
-  return JSON.parse(raw, (key, value) => {
-    if (DANGEROUS_KEYS.has(key)) return undefined;
-    return value;
-  }) as T;
-}
+// Prototype-pollution-safe JSON parsing (centralized in ./coreUtils)
 
 function stripEndpointCredentials(endpoint: unknown): unknown {
   if (!endpoint || typeof endpoint !== 'object') return endpoint;

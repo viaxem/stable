@@ -15,6 +15,7 @@ import type {
   ThemeId,
   UserSettings,
 } from '../types/stable';
+import { safeJsonParse } from './coreUtils';
 
 export interface ExperiencePresetDefinition {
   id: Exclude<ExperiencePresetId, 'custom'>;
@@ -588,7 +589,7 @@ export function parseImportedExperience(rawJson: string): SavedExperiencePreset 
   if (typeof rawJson !== 'string' || rawJson.length > MAX_EXPERIENCE_IMPORT_BYTES) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawJson);
+    parsed = safeJsonParse(rawJson);
   } catch {
     return null;
   }

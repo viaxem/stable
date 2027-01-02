@@ -7,7 +7,7 @@
  * naive `Math.ceil(text.length / 4)`.
  */
 import type { ChatMessage } from '../types/sable';
-import { getActiveMessageText } from './coreUtils';
+import { getActiveMessageText, safeJsonParse } from './coreUtils';
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -134,7 +134,9 @@ export function hydrateTokenCalibrationFromStorage(): void {
   try {
     const raw = window.localStorage.getItem(CALIBRATION_STORAGE_KEY);
     if (!raw) return;
-    loadTokenCalibrationSnapshot(JSON.parse(raw) as Record<string, { factor?: unknown; samples?: unknown }>);
+    loadTokenCalibrationSnapshot(
+      safeJsonParse<Record<string, { factor?: unknown; samples?: unknown }>>(raw)
+    );
   } catch {
     // Ignore storage access or corrupt snapshot errors
   }

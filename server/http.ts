@@ -119,7 +119,12 @@ function requestPinnedUpstreamOnce(params: {
     const targetUrl = new URL(target);
     const isHttps = targetUrl.protocol === 'https:';
     const transport = isHttps ? https : http;
-    const reqHeaders: Record<string, string> = { ...headers };
+    const reqHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(headers)) {
+      const cleanKey = k.replace(/[\r\n\0:]+/g, '').trim();
+      if (!cleanKey) continue;
+      reqHeaders[cleanKey] = String(v ?? '').replace(/[\r\n\0]+/g, '');
+    }
     if (body !== undefined) {
       reqHeaders['Content-Length'] = String(Buffer.byteLength(body));
     }

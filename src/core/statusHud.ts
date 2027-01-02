@@ -10,7 +10,7 @@
  * - Per-branch isolation: live values live in `thread.chatVariables` under `sh_`
  *   keys and preserve explicit empty values so clearing items never snaps back.
  */
-import { stripPrototypeKeys } from './coreUtils';
+import { safeJsonParse, stripPrototypeKeys } from './coreUtils';
 import { formatDeltaMarker, parseTagAttributes } from './tackRoomBlocks';
 import type { TackRoomHudTone } from './tackRoom';
 
@@ -626,9 +626,9 @@ export function applyInventoryDiff(
 export function parseEquippedGear(raw: string | undefined): Record<string, string> {
   if (!raw || !raw.trim()) return {};
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed = safeJsonParse<unknown>(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const cleaned = stripPrototypeKeys(parsed) as Record<string, unknown>;
+    const cleaned = parsed as Record<string, unknown>;
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(cleaned)) {
       if (typeof v === 'string' && v.trim()) {
@@ -656,12 +656,12 @@ export function serializeEquippedGear(gear: Record<string, string>): string {
 export function parseConditions(raw: string | undefined): StatusHudCondition[] {
   if (!raw || !raw.trim()) return [];
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed = safeJsonParse<unknown>(raw);
     if (!Array.isArray(parsed)) return [];
     const out: StatusHudCondition[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const rec = stripPrototypeKeys(item) as Record<string, unknown>;
+      const rec = item as Record<string, unknown>;
       const name = safeStr(rec.name, MAX_STATUS_HUD_CONDITION_NAME_CHARS);
       if (!name) continue;
       const kind: StatusHudConditionKind =

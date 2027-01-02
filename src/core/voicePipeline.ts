@@ -598,6 +598,123 @@ export async function getNeuralVoiceCacheSummary(): Promise<NeuralCacheSummary> 
   }
 }
 
+export interface KokoroCacheStatus {
+  plan: KokoroExecutionPlan;
+  baseCached: boolean;
+  voiceCached: boolean;
+  fullyCached: boolean;
+}
+
+export function getKokoroCacheStatus(
+  summary: NeuralCacheSummary | null,
+  voiceId: string,
+  preference: TtsComputeBackend | undefined,
+  hasWebGpu: boolean
+): KokoroCacheStatus {
+  const plan = resolveKokoroDownloadPlan(preference, hasWebGpu);
+  if (!summary) {
+    return { plan, baseCached: false, voiceCached: false, fullyCached: false };
+  }
+  const baseCached = plan.dtype === 'fp32' ? summary.hasKokoroFp32Model : summary.hasKokoroQ8Model;
+  const voiceCached = summary.cachedVoices.includes(`kokoro:${voiceId}`);
+  return {
+    plan,
+    baseCached,
+    voiceCached,
+    fullyCached: baseCached && voiceCached,
+  };
+}
+
+export function isPiperVoiceCached(summary: NeuralCacheSummary | null, voiceId: string): boolean {
+  if (!summary) return false;
+  return summary.cachedVoices.includes(`piper:${voiceId}`);
+}
+
+export interface CachedNeuralItem {
+  key: string;
+  label: string;
+  engine: 'kokoro' | 'piper';
+  kind: 'model' | 'voice';
+  approxLabel: string;
+  removable: boolean;
+}
+
+export function listCachedNeuralVoiceItems(summary: NeuralCacheSummary | null): CachedNeuralItem[] {
+  if (!summary) return [];
+  const items: CachedNeuralItem[] = [];
+  if (summary.hasKokoroFp32Model) {
+    items.push({
+      key: 'model:kokoro-fp32',
+      label: 'Kokoro FP32 Base Model (WebGPU)',
+      engine: 'kokoro',
+      kind: 'model',
+      approxLabel: '~326 MB',
+      removable: false,
+    });
+  }
+  if (summary.hasKokoroQ8Model) {
+    items.push({
+      key: 'model:kokoro-q8',
+      label: 'Kokoro Q8 Base Model (WASM)',
+      engine: 'kokoro',
+      kind: 'model',
+      approxLabel: '~86 MB',
+      removable: false,
+    });
+  }
+  for (const entry of summary.cachedVoices) {
+    if (entry.startsWith('kokoro:')) {
+      const id = entry.slice('kokoro:'.length);
+      const spec = KOKORO_VOICES.find((v) => v.id === id);
+      items.push({
+        key: entry,
+        label: spec?.label ?? id,
+        engine: 'kokoro',
+        kind: 'voice',
+        approxLabel: spec ? `~${spec.approxMb} MB` : '~1 MB',
+        removable: true,
+      });
+    } else if (entry.startsWith('piper:')) {
+      const id = entry.slice('piper:'.length);
+      const spec = PIPER_VOICES.find((v) => v.id === id);
+      items.push({
+        key: entry,
+        label: spec?.label ?? id,
+        engine: 'piper',
+        kind: 'voice',
+        approxLabel: spec ? `~${spec.approxMb} MB` : '~60 MB',
+        removable: true,
+      });
+    }
+  }
+  return items;
+}
+
+export async function removeCachedNeuralVoice(voiceKey: string): Promise<void> {
+  if (typeof caches === 'undefined') return;
+  const targets: string[] = [];
+  if (voiceKey.startsWith('kokoro:')) {
+    const spec = KOKORO_VOICES.find((v) => v.id === voiceKey.slice('kokoro:'.length));
+    if (spec) targets.push(spec.downloadUrl);
+  } else if (voiceKey.startsWith('piper:')) {
+    const spec = PIPER_VOICES.find((v) => v.id === voiceKey.slice('piper:'.length));
+    if (spec) {
+      targets.push(spec.downloadUrl);
+      if (spec.jsonConfigUrl) targets.push(spec.jsonConfigUrl);
+    }
+  }
+  if (targets.length === 0) return;
+  const cacheNames = [NEURAL_TTS_CACHE_NAME, KOKORO_VOICES_CACHE_NAME, TRANSFORMERS_CACHE_NAME];
+  for (const name of cacheNames) {
+    try {
+      const cache = await caches.open(name);
+      await Promise.all(targets.map((url) => cache.delete(url)));
+    } catch {
+      // ignore missing/unreadable caches
+    }
+  }
+}
+
 export async function clearNeuralVoiceCache(): Promise<void> {
   if (typeof caches === 'undefined') return;
   try {
@@ -618,3 +735,4 @@ export async function clearNeuralVoiceCache(): Promise<void> {
     // ignore
   }
 }
+

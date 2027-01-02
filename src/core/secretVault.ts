@@ -1,4 +1,5 @@
 import type { SecretEntry } from '../types/sable';
+import { safeJsonParse } from './coreUtils';
 
 export const VAULT_PBKDF2_ITERATIONS = 600_000;
 export const MIN_NEW_PASSPHRASE_LENGTH = 8;
@@ -260,7 +261,7 @@ export async function decryptSecretsWithPassphrase(
   const text = new TextDecoder().decode(plainBuf);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = safeJsonParse(text);
   } catch {
     throw new Error('Decrypted secrets vault payload is unreadable.');
   }

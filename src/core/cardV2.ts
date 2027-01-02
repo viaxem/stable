@@ -1,5 +1,5 @@
 import type { CharacterAsset, CharacterBook, CharacterCard, LoreEntry, LorePosition, LoreSelectiveLogic, OptimizationTier, PromptRole } from '../types/sable';
-import { stripPrototypeKeys } from './coreUtils';
+import { safeJsonParse, stripPrototypeKeys } from './coreUtils';
 import { crc32, decodeStblBundle, encodeStblBundle, sha256Bytes, type StblBinaryAsset } from './stbl';
 
 export { stripPrototypeKeys };
@@ -608,7 +608,7 @@ export function extractCardFromPng(pngBytes: Uint8Array, avatarDataUrl = ''): Ch
   if (chosen.length > MAX_CHUNK_BYTES) {
     throw new Error('Decoded PNG character metadata exceeds safety limit.');
   }
-  return normalizeCardJson(JSON.parse(chosen), { avatar: avatarDataUrl });
+  return normalizeCardJson(safeJsonParse(chosen), { avatar: avatarDataUrl });
 }
 
 async function decodeItxtChunkAsync(
@@ -738,7 +738,7 @@ export async function extractCardFromPngAsync(
   if (chosen.length > MAX_CHUNK_BYTES) {
     throw new Error('Decoded PNG character metadata exceeds safety limit.');
   }
-  return normalizeCardJson(JSON.parse(chosen), { avatar: avatarDataUrl });
+  return normalizeCardJson(safeJsonParse(chosen), { avatar: avatarDataUrl });
 }
 
 export function embedCardInPng(pngBytes: Uint8Array, card: CharacterCard): Uint8Array {

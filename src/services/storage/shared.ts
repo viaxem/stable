@@ -6,6 +6,7 @@ import {
   getSupportedGeminiThinkingLevels,
   supportsGeminiMinimalThinking,
 } from '../../core/providerUtils';
+import { sanitizeHeaderValue } from '../../core/coreUtils';
 
 export function getSupportedGeminiDepths(
   model: string
@@ -77,7 +78,7 @@ let inMemoryAccessToken = '';
 let storageErrorHandler: ((message: string) => void) | null = null;
 
 export function setAccessToken(token: string): void {
-  inMemoryAccessToken = token.trim();
+  inMemoryAccessToken = sanitizeHeaderValue(token);
 }
 
 export function getAccessToken(): string {
@@ -94,8 +95,9 @@ export function notifyStorageError(message: string): void {
 
 export function buildProxyHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (inMemoryAccessToken) {
-    headers['x-stable-token'] = inMemoryAccessToken;
+  const safeToken = sanitizeHeaderValue(inMemoryAccessToken);
+  if (safeToken) {
+    headers['x-stable-token'] = safeToken;
   }
   return headers;
 }

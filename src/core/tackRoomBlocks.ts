@@ -5,6 +5,7 @@
  * fenced code blocks.
  */
 import type { TackRoomHudTone } from './tackRoom';
+import { isUnsafeObjectKey } from './coreUtils';
 
 export type TackRoomMessageBlock =
   | {
@@ -69,7 +70,7 @@ export function parseTagAttributes(raw: string): Record<string, string> {
       while (i < len && !/\s/.test(raw[i])) i++;
       value = raw.slice(vStart, i);
     }
-    if (key !== '__proto__' && key !== 'constructor' && key !== 'prototype') {
+    if (!isUnsafeObjectKey(key)) {
       attrs[key] = value.trim().slice(0, 240);
     }
   }

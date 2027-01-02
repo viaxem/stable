@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import type express from 'express';
 import { MAX_VAULT_BYTES, isCloudRunEnv } from './config';
+import { safeJsonParse } from '../src/core/coreUtils';
 
 interface VaultMeta {
   revision: number;
@@ -109,7 +110,7 @@ export function registerVaultRoutes(app: express.Express, rootDir: string): void
         return cachedMeta.meta;
       }
       const rawText = await fs.promises.readFile(metaPath, 'utf8');
-      const raw = JSON.parse(rawText);
+      const raw = safeJsonParse<Record<string, unknown>>(rawText);
       const revision = Number(raw?.revision);
       const sizeBytes = Number(raw?.sizeBytes);
       const updatedAt = Number(raw?.updatedAt);

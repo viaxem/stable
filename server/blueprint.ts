@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { safeJsonParse } from '../src/core/coreUtils';
 
 const MAX_RUST_BLUEPRINT_BYTES = 2 * 1024 * 1024;
 const MAX_RUST_FILES = 128;
@@ -218,7 +219,7 @@ function getTackRoomModulesCache(rootDir: string): ModulesCacheEntry | null {
   for (const c of candidates) {
     try {
       const rawText = fs.readFileSync(c.fullPath, 'utf8');
-      const parsed = JSON.parse(rawText) as unknown;
+      const parsed = safeJsonParse<unknown>(rawText);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
       const obj = parsed as Record<string, unknown>;
       if (typeof obj.id !== 'string' || typeof obj.name !== 'string') continue;

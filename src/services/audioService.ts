@@ -20,6 +20,7 @@ import {
   resolveVoiceCascade,
   splitIntoSentences,
 } from '../core/voicePipeline';
+import { sanitizeHeaderValue } from '../core/coreUtils';
 
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeAudioUrl: string | null = null;
@@ -354,7 +355,8 @@ async function fetchProxySpeechBlob(options: {
 }): Promise<Blob> {
   const clean = options.text.trim().slice(0, 4096);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (options.accessToken) headers['X-Stable-Token'] = options.accessToken;
+  const safeToken = options.accessToken ? sanitizeHeaderValue(options.accessToken) : '';
+  if (safeToken) headers['X-Stable-Token'] = safeToken;
   const payload: Record<string, unknown> = {
     baseUrl: options.baseUrl,
     apiKey: options.apiKey || undefined,
@@ -394,29 +396,25 @@ async function playAudioBlob(blob: Blob, runId: number): Promise<void> {
   activeAudioUrl = url;
   activeAudioEl = audio;
 
+  const cleanupAudio = () => {
+    if (activeAudioUrl === url) {
+      URL.revokeObjectURL(url);
+      activeAudioUrl = null;
+    }
+    if (activeAudioEl === audio) activeAudioEl = null;
+  };
+
   await new Promise<void>((resolve, reject) => {
     audio.onended = () => {
-      if (activeAudioUrl === url) {
-        URL.revokeObjectURL(url);
-        activeAudioUrl = null;
-      }
-      if (activeAudioEl === audio) activeAudioEl = null;
+      cleanupAudio();
       resolve();
     };
     audio.onerror = () => {
-      if (activeAudioUrl === url) {
-        URL.revokeObjectURL(url);
-        activeAudioUrl = null;
-      }
-      if (activeAudioEl === audio) activeAudioEl = null;
+      cleanupAudio();
       reject(new Error('Could not play generated audio.'));
     };
     audio.play().catch((err) => {
-      if (activeAudioUrl === url) {
-        URL.revokeObjectURL(url);
-        activeAudioUrl = null;
-      }
-      if (activeAudioEl === audio) activeAudioEl = null;
+      cleanupAudio();
       reject(err);
     });
   });
@@ -809,7 +807,8 @@ export async function transcribeAudioBlob(options: {
 }): Promise<string> {
   const audioBase64 = await blobToBase64(options.blob);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (options.accessToken) headers['X-Stable-Token'] = options.accessToken;
+  const safeToken = options.accessToken ? sanitizeHeaderValue(options.accessToken) : '';
+  if (safeToken) headers['X-Stable-Token'] = safeToken;
   const res = await fetch('/api/audio/transcriptions', {
     method: 'POST',
     headers,

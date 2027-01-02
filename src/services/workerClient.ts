@@ -526,3 +526,41 @@ export async function workerDecryptSecretVault(
     return decryptSecretsWithPassphrase(record, passphrase);
   }
 }
+
+export async function workerParseTiktokenTable(
+  rawText: string,
+  family?: string
+): Promise<{ ranks: Map<string, number>; vocabSize: number }> {
+  if (typeof Worker === 'undefined' || workerDisabled) {
+    const { parseTiktokenRankTable } = await import('../core/bpeTokenizer');
+    return parseTiktokenRankTable(rawText);
+  }
+  try {
+    return await runWorkerTask<{ ranks: Map<string, number>; vocabSize: number }>({
+      type: 'parse-tiktoken-table',
+      rawText,
+      family,
+    });
+  } catch {
+    const { parseTiktokenRankTable } = await import('../core/bpeTokenizer');
+    return parseTiktokenRankTable(rawText);
+  }
+}
+
+export async function workerCountBpeTokens(
+  family: string,
+  text: string
+): Promise<number | null> {
+  if (typeof Worker === 'undefined' || workerDisabled) {
+    return null;
+  }
+  try {
+    return await runWorkerTask<number>({
+      type: 'count-bpe-tokens',
+      family,
+      text,
+    });
+  } catch {
+    return null;
+  }
+}

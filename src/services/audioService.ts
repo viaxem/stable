@@ -45,6 +45,11 @@ function getTtsWorker(): Worker | null {
           fn({ type: 'error', id, error: 'Neural TTS worker failed to start.' });
         }
         workerWaiters.clear();
+        try {
+          ttsWorkerInstance?.terminate();
+        } catch {
+          // ignore
+        }
         ttsWorkerInstance = null;
       };
     } catch {
@@ -52,6 +57,26 @@ function getTtsWorker(): Worker | null {
     }
   }
   return ttsWorkerInstance;
+}
+
+const MAX_FALLBACK_TTS_ASSET_BYTES = 250 * 1024 * 1024;
+
+function isSafeFallbackTtsUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'https:') return true;
+    if (u.protocol === 'http:') {
+      const h = u.hostname.toLowerCase();
+      return (
+        h === '127.0.0.1' ||
+        h === 'localhost' ||
+        (typeof window !== 'undefined' && window.location?.origin === u.origin)
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function downloadNeuralTtsAsset(options: {
@@ -66,9 +91,19 @@ export function downloadNeuralTtsAsset(options: {
     // Fallback main-thread fetch into CacheStorage if Workers are unavailable
     const controller = new AbortController();
     const promise = (async () => {
+      if (!isSafeFallbackTtsUrl(options.url)) {
+        throw new Error(`Blocked unsafe URL for ${options.label}.`);
+      }
       const res = await fetch(options.url, { signal: controller.signal, mode: 'cors' });
       if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${options.label}`);
+      const contentLen = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
+      if (contentLen > MAX_FALLBACK_TTS_ASSET_BYTES) {
+        throw new Error(`${options.label} exceeds maximum allowed size.`);
+      }
       const blob = await res.blob();
+      if (blob.size > MAX_FALLBACK_TTS_ASSET_BYTES) {
+        throw new Error(`${options.label} exceeded maximum allowed size.`);
+      }
       if (typeof caches !== 'undefined') {
         const cache = await caches.open('stable-neural-tts-v1');
         await cache.put(
@@ -215,6 +250,16 @@ export function downloadPiperPack(
   };
 }
 
+export function unloadNeuralTtsModels(): void {
+  if (ttsWorkerInstance) {
+    try {
+      ttsWorkerInstance.postMessage({ type: 'unload' });
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function stopAllSpeech(): void {
   activePipelineRunId += 1;
   for (const [id, fn] of workerWaiters.entries()) {
@@ -224,7 +269,8 @@ export function stopAllSpeech(): void {
   }
   if (ttsWorkerInstance) {
     try {
-      ttsWorkerInstance.postMessage({ type: 'cancel' });
+      // Send cancel_synth so stopping speech never aborts active voice-pack downloads.
+      ttsWorkerInstance.postMessage({ type: 'cancel_synth' });
     } catch {
       // ignore
     }

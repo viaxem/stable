@@ -140,7 +140,10 @@ impl DnsPinCache {
         let key = canonical_dns_host(host);
         if let Some((addrs, expires_at)) = self.entries.get(&key) {
             if now < *expires_at {
-                return Some(addrs.clone());
+                let result = addrs.clone();
+                self.order.retain(|k| k != &key);
+                self.order.push_back(key);
+                return Some(result);
             }
         }
         self.entries.remove(&key);

@@ -90,13 +90,21 @@ export function registerEmbeddingRoutes(app: express.Express): void {
               : undefined
         );
         const ai = createGeminiClient(overrideKey);
-        const result = await ai.models.embedContent({
-          model: rawModel,
-          contents: texts,
-          ...(requestedDim !== undefined
-            ? { config: { outputDimensionality: requestedDim } }
-            : {}),
-        });
+        const embedAbort = new AbortController();
+        const embedTimer = setTimeout(() => embedAbort.abort(new DOMException('Embedding request timed out.', 'TimeoutError')), UPSTREAM_GET_TIMEOUT_MS);
+        let result;
+        try {
+          result = await ai.models.embedContent({
+            model: rawModel,
+            contents: texts,
+            config: {
+              ...(requestedDim !== undefined ? { outputDimensionality: requestedDim } : {}),
+              abortSignal: embedAbort.signal,
+            },
+          });
+        } finally {
+          clearTimeout(embedTimer);
+        }
         const embeddings = (result.embeddings ?? [])
           .map((e) => (Array.isArray(e.values) ? e.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)) : []))
           .filter((vec) => vec.length > 0);

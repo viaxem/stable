@@ -146,12 +146,16 @@ pub(crate) async fn test_anthropic(
             .unwrap_or_default();
             json_error(status, sanitize_upstream_error(&err_txt, status))
         }
-        Ok(Err(e)) => json_error(
-            StatusCode::BAD_REQUEST,
-            sanitize_upstream_error(&e.to_string(), StatusCode::BAD_REQUEST),
-        ),
+        Ok(Err(e)) => {
+            let status = if e.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_error(status, sanitize_upstream_error(&e.to_string(), status))
+        }
         Err(_) => json_error(
-            StatusCode::BAD_REQUEST,
+            StatusCode::GATEWAY_TIMEOUT,
             "Upstream Anthropic test timed out.",
         ),
     }
@@ -228,14 +232,16 @@ pub(crate) async fn proxy_anthropic_models(
         {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    sanitize_upstream_error(&e.to_string(), StatusCode::BAD_REQUEST),
-                )
+                let status = if e.is_timeout() {
+                    StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                return json_error(status, sanitize_upstream_error(&e.to_string(), status));
             }
             Err(_) => {
                 return json_error(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::GATEWAY_TIMEOUT,
                     "Upstream Anthropic model list timed out.",
                 )
             }
@@ -494,14 +500,16 @@ pub(crate) async fn proxy_anthropic_chat(
             return json_error(status, sanitize_upstream_error(&err_txt, status));
         }
         Ok(Err(e)) => {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                sanitize_upstream_error(&e.to_string(), StatusCode::BAD_REQUEST),
-            );
+            let status = if e.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            return json_error(status, sanitize_upstream_error(&e.to_string(), status));
         }
         Err(_) => {
             return json_error(
-                StatusCode::BAD_REQUEST,
+                StatusCode::GATEWAY_TIMEOUT,
                 "Upstream Anthropic request timed out.",
             );
         }
@@ -718,7 +726,7 @@ pub(crate) async fn proxy_openai_models(
                 .unwrap_or(StatusCode::BAD_GATEWAY);
             if status.is_redirection() {
                 return json_error(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::BAD_GATEWAY,
                     "Upstream redirects are blocked for security.",
                 );
             }
@@ -765,12 +773,16 @@ pub(crate) async fn proxy_openai_models(
             let (models, entries) = normalize_discovered_models_payload(&parsed_json);
             Json(json!({ "models": models, "entries": entries })).into_response()
         }
-        Ok(Err(err)) => json_error(
-            StatusCode::BAD_REQUEST,
-            sanitize_upstream_error(&err.to_string(), StatusCode::BAD_REQUEST),
-        ),
+        Ok(Err(err)) => {
+            let status = if err.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_error(status, sanitize_upstream_error(&err.to_string(), status))
+        }
         Err(_) => json_error(
-            StatusCode::BAD_REQUEST,
+            StatusCode::GATEWAY_TIMEOUT,
             "Upstream server timed out waiting for model list.",
         ),
     }
@@ -1048,16 +1060,21 @@ pub(crate) async fn proxy_openai_chat(
             return json_error(status, sanitize_upstream_error(&err_txt, status));
         }
         Ok(Err(e)) => {
+            let status = if e.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
             let msg = if e.is_timeout() {
                 "Upstream server timed out waiting for response.".to_string()
             } else {
-                sanitize_upstream_error(&e.to_string(), StatusCode::BAD_REQUEST)
+                sanitize_upstream_error(&e.to_string(), status)
             };
-            return json_error(StatusCode::BAD_REQUEST, msg);
+            return json_error(status, msg);
         }
         Err(_) => {
             return json_error(
-                StatusCode::BAD_REQUEST,
+                StatusCode::GATEWAY_TIMEOUT,
                 "Upstream server timed out waiting for response headers.",
             );
         }

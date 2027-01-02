@@ -409,41 +409,121 @@ export function evaluateSafeMath(expr: string): number | null {
   return Number.isInteger(res) ? res : Number(res.toFixed(6));
 }
 
+const MAX_STSCRIPT_STRING_CHARS = 32_768;
+const MAX_COND_DEPTH = 24;
+
+function clampScriptString(value: string, state?: ExecState): string {
+  if (value.length <= MAX_STSCRIPT_STRING_CHARS) return value;
+  if (state && !state.abortedReason) {
+    state.abortedReason = `Stopped: string length exceeded ${MAX_STSCRIPT_STRING_CHARS} characters.`;
+  }
+  return value.slice(0, MAX_STSCRIPT_STRING_CHARS);
+}
+
 function interpolateVars(
   raw: string,
   pipe: string,
   locals: Map<string, string>,
   handlers: StScriptHandlers
 ): string {
+  let totalLen = raw.length;
   return raw.replace(/\{\{\s*(pipe|var::([^}\s]+)|getvar::([^}\s]+)|getglobal::([^}\s]+))\s*\}\}/gi, (match, full, v1, v2, v3) => {
     const low = String(full).toLowerCase();
-    if (low === 'pipe') return pipe;
-    const key = String(v1 || v2 || v3 || '').trim();
-    if (!key || isUnsafeObjectKey(key)) return '';
-    if (low.startsWith('getglobal::')) return handlers.getGlobalVar?.(key) ?? '';
-    if (locals.has(key)) return locals.get(key) ?? '';
-    return handlers.getVar(key) ?? '';
+    let replacement = '';
+    if (low === 'pipe') {
+      replacement = pipe;
+    } else {
+      const key = String(v1 || v2 || v3 || '').trim();
+      if (key && !isUnsafeObjectKey(key)) {
+        if (low.startsWith('getglobal::')) replacement = handlers.getGlobalVar?.(key) ?? '';
+        else if (locals.has(key)) replacement = locals.get(key) ?? '';
+        else replacement = handlers.getVar(key) ?? '';
+      }
+    }
+    totalLen += replacement.length - match.length;
+    if (totalLen > MAX_STSCRIPT_STRING_CHARS) {
+      const room = Math.max(0, MAX_STSCRIPT_STRING_CHARS - (totalLen - replacement.length));
+      totalLen = MAX_STSCRIPT_STRING_CHARS;
+      return replacement.slice(0, room);
+    }
+    return replacement;
   });
 }
 
-function evaluateCondition(condRaw: string): boolean {
+function splitQuoteAware(input: string, sep: string): string[] {
+  const parts: string[] = [];
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (input.startsWith(sep, i)) {
+      parts.push(input.slice(start, i));
+      i += sep.length - 1;
+      start = i + 1;
+    }
+  }
+  parts.push(input.slice(start));
+  return parts;
+}
+
+function findQuoteAware(input: string, op: string, caseInsensitive = false): number {
+  let quote: string | null = null;
+  const hay = caseInsensitive ? input.toLowerCase() : input;
+  const needle = caseInsensitive ? op.toLowerCase() : op;
+  for (let i = 0; i <= input.length - needle.length; i++) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (hay.startsWith(needle, i)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function evaluateCondition(condRaw: string, depth = 0): boolean {
+  if (depth > MAX_COND_DEPTH) return false;
   const cond = condRaw.trim();
   if (!cond) return false;
 
-  // Logical OR / AND
-  if (cond.includes('||')) {
-    return cond.split('||').some((part) => evaluateCondition(part));
+  // Quote-aware logical OR / AND
+  const orParts = splitQuoteAware(cond, '||');
+  if (orParts.length > 1) {
+    return orParts.some((part) => evaluateCondition(part, depth + 1));
   }
-  if (cond.includes('&&')) {
-    return cond.split('&&').every((part) => evaluateCondition(part));
+  const andParts = splitQuoteAware(cond, '&&');
+  if (andParts.length > 1) {
+    return andParts.every((part) => evaluateCondition(part, depth + 1));
   }
   if (cond.startsWith('!')) {
-    return !evaluateCondition(cond.slice(1));
+    return !evaluateCondition(cond.slice(1), depth + 1);
   }
 
   const ops = ['===', '!==', '==', '!=', '>=', '<=', '>', '<', ' contains '];
   for (const op of ops) {
-    const idx = cond.toLowerCase().indexOf(op);
+    const idx = findQuoteAware(cond, op, op === ' contains ');
     if (idx > 0) {
       const lhsRaw = stripOuterQuotes(cond.slice(0, idx).trim());
       const rhsRaw = stripOuterQuotes(cond.slice(idx + op.length).trim());
@@ -648,8 +728,9 @@ async function runBlock(
           handlers.notify(`Usage: /${cmd.name} <key> <value>`);
           break;
         }
-        state.locals.set(parsed.key, parsed.value);
-        pipe = parsed.value;
+        const safeVal = clampScriptString(parsed.value, state);
+        state.locals.set(parsed.key, safeVal);
+        pipe = safeVal;
         break;
       }
       case 'setvar': {
@@ -658,9 +739,10 @@ async function runBlock(
           handlers.notify('Usage: /setvar <key> <value>');
           break;
         }
-        handlers.setVar(parsed.key, parsed.value);
-        pipe = parsed.value;
-        handlers.notify(`Set ${parsed.key} = "${parsed.value}"`);
+        const safeVal = clampScriptString(parsed.value, state);
+        handlers.setVar(parsed.key, safeVal);
+        pipe = safeVal;
+        handlers.notify(`Set ${parsed.key} = "${safeVal}"`);
         break;
       }
       case 'getvar': {
@@ -669,8 +751,8 @@ async function runBlock(
           key && !isUnsafeObjectKey(key)
             ? (state.locals.has(key) ? state.locals.get(key) : handlers.getVar(key)) ?? ''
             : '';
-        pipe = val;
-        handlers.notify(key ? `${key}: ${val || '(empty)'}` : 'Usage: /getvar <key>');
+        pipe = clampScriptString(val, state);
+        handlers.notify(key ? `${key}: ${pipe || '(empty)'}` : 'Usage: /getvar <key>');
         break;
       }
       case 'setglobal': {
@@ -679,8 +761,9 @@ async function runBlock(
           handlers.notify('Usage: /setglobal <key> <value>');
           break;
         }
-        handlers.setGlobalVar?.(parsed.key, parsed.value);
-        pipe = parsed.value;
+        const safeVal = clampScriptString(parsed.value, state);
+        handlers.setGlobalVar?.(parsed.key, safeVal);
+        pipe = safeVal;
         break;
       }
       case 'getglobal': {
@@ -710,10 +793,12 @@ async function runBlock(
           : handlers.getVar(parsed.key) ?? '';
         const cn = Number(cur || 0);
         const an = Number(parsed.value);
-        const nextVal =
+        const nextVal = clampScriptString(
           Number.isFinite(cn) && Number.isFinite(an) && parsed.value !== ''
             ? String(cn + an)
-            : `${cur}${parsed.value}`;
+            : `${cur}${parsed.value}`,
+          state
+        );
         if (state.locals.has(parsed.key)) state.locals.set(parsed.key, nextVal);
         else handlers.setVar(parsed.key, nextVal);
         pipe = nextVal;
@@ -765,7 +850,7 @@ async function runBlock(
         const delim = stripOuterQuotes(arg) || ', ';
         try {
           const parsed = JSON.parse(pipe);
-          pipe = Array.isArray(parsed) ? parsed.join(delim) : pipe;
+          pipe = Array.isArray(parsed) ? clampScriptString(parsed.join(delim), state) : pipe;
         } catch {
           pipe = pipe;
         }
@@ -779,7 +864,7 @@ async function runBlock(
         }
         const find = stripOuterQuotes(parts[0]);
         const repl = stripOuterQuotes(parts.slice(1).join(' '));
-        pipe = find ? pipe.split(find).join(repl) : pipe;
+        pipe = find ? clampScriptString(pipe.split(find).join(repl), state) : pipe;
         break;
       }
       case 'regex': {
@@ -792,7 +877,7 @@ async function runBlock(
         }
         try {
           const re = new RegExp(rawPat, 'gi');
-          pipe = pipe.replace(re, repl);
+          pipe = clampScriptString(pipe.replace(re, repl), state);
         } catch {
           handlers.notify('Invalid regex pattern.');
         }

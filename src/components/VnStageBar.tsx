@@ -18,6 +18,7 @@ interface VnStageBarProps {
   dimPercent: number;
   spriteScalePercent: number;
   autoMood: boolean;
+  forbidExternalMedia?: boolean;
   onToggleExpanded: () => void;
   onCloseStage: () => void;
   onSelectMood: (mood: string) => void;
@@ -58,11 +59,15 @@ const StageSpriteImg: React.FC<{
   );
 };
 
-const StageBackdropLayer: React.FC<{ backdrop?: string; dimPercent: number }> = ({
-  backdrop,
-  dimPercent,
-}) => {
-  const resolvedSpec = useMemo(() => resolveBackdropStyle(backdrop), [backdrop]);
+const StageBackdropLayer: React.FC<{
+  backdrop?: string;
+  dimPercent: number;
+  forbidExternalMedia?: boolean;
+}> = ({ backdrop, dimPercent, forbidExternalMedia = false }) => {
+  const resolvedSpec = useMemo(
+    () => resolveBackdropStyle(backdrop, { forbidExternalMedia }),
+    [backdrop, forbidExternalMedia]
+  );
   const resolvedImg = useResolvedAssetUrl(resolvedSpec.imageUrl);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -102,6 +107,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
   dimPercent,
   spriteScalePercent,
   autoMood,
+  forbidExternalMedia = false,
   onToggleExpanded,
   onCloseStage,
   onSelectMood,
@@ -183,7 +189,11 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
       {/* Collapsible sprite & atmospheric backdrop viewport */}
       {expanded && (
         <div className="relative h-36 sm:h-48 w-full overflow-hidden border-t border-[var(--border)]/60">
-          <StageBackdropLayer backdrop={effectiveBackdrop} dimPercent={dimPercent} />
+          <StageBackdropLayer
+            backdrop={effectiveBackdrop}
+            dimPercent={dimPercent}
+            forbidExternalMedia={forbidExternalMedia}
+          />
 
           <div className="relative z-10 flex h-full items-end justify-center px-4 pt-2">
             {spriteSrc ? (

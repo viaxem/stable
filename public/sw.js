@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stable-shell-v0.1.1-beta';
+const CACHE_NAME = 'stable-shell-v0.1.2-alpha';
 const FONT_CACHE_NAME = 'stable-fonts-v1';
 const MEDIA_CACHE_NAME = 'stable-media-v1';
 const META_CACHE_NAME = 'stable-meta-v1';
@@ -134,11 +134,12 @@ async function trimMediaCache() {
   try {
     const cache = await caches.open(MEDIA_CACHE_NAME);
     const keys = await cache.keys();
+    const matchedList = await Promise.all(keys.map((req) => cache.match(req)));
     const opaqueKeys = [];
-    for (const req of keys) {
-      const matched = await cache.match(req);
+    for (let i = 0; i < keys.length; i++) {
+      const matched = matchedList[i];
       if (matched && matched.type === 'opaque') {
-        opaqueKeys.push(req);
+        opaqueKeys.push(keys[i]);
       }
     }
     if (opaqueKeys.length > MAX_OPAQUE_MEDIA_ENTRIES) {
@@ -269,7 +270,7 @@ self.addEventListener('fetch', (event) => {
         }
         try {
           const resp = await fetch(request);
-          if (putFontEpoch === fontCacheEpoch && ((resp.ok && !isHtmlResponse(resp)) || resp.type === 'opaque')) {
+          if (putFontEpoch === fontCacheEpoch && ((resp.status === 200 && !isHtmlResponse(resp)) || resp.type === 'opaque')) {
             await cache.put(request, resp.clone());
             if (putFontEpoch === fontCacheEpoch) {
               await trimCache(FONT_CACHE_NAME, MAX_FONT_ENTRIES);
@@ -394,7 +395,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((resp) => {
-          if (resp.ok && !isHtmlResponse(resp)) {
+          if (resp.status === 200 && !isHtmlResponse(resp)) {
             const clone = resp.clone();
             event.waitUntil(
               caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {})
@@ -411,15 +412,29 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Built assets & root PWA icons: cache-first with HTML-poisoning guard
+  // Mirror Vite precache exclusions so heavy lazy ML/WASM/worker bundles stay out of shell cache
+  const isExcludedHeavyAsset =
+    url.pathname.includes('rustBlueprint-') ||
+    url.pathname.includes('ttsWorker') ||
+    url.pathname.includes('kokoro') ||
+    url.pathname.includes('transformers') ||
+    url.pathname.includes('phonemizer') ||
+    url.pathname.includes('ort.') ||
+    url.pathname.includes('ort-') ||
+    url.pathname.includes('onnx') ||
+    url.pathname.endsWith('.wasm') ||
+    url.pathname.endsWith('.onnx') ||
+    url.pathname.endsWith('.map');
   const isStaticAsset =
-    url.pathname.startsWith('/assets/') ||
-    url.pathname.startsWith('/src/assets/') ||
-    url.pathname.endsWith('.png') ||
-    url.pathname.endsWith('.webp') ||
-    url.pathname.endsWith('.jpg') ||
-    url.pathname.endsWith('.jpeg') ||
-    url.pathname.endsWith('.svg') ||
-    url.pathname.endsWith('.woff2');
+    !isExcludedHeavyAsset &&
+    (url.pathname.startsWith('/assets/') ||
+      url.pathname.startsWith('/src/assets/') ||
+      url.pathname.endsWith('.png') ||
+      url.pathname.endsWith('.webp') ||
+      url.pathname.endsWith('.jpg') ||
+      url.pathname.endsWith('.jpeg') ||
+      url.pathname.endsWith('.svg') ||
+      url.pathname.endsWith('.woff2'));
 
   if (isStaticAsset) {
     event.respondWith(
@@ -441,7 +456,7 @@ self.addEventListener('fetch', (event) => {
         }
         try {
           const resp = await fetch(request);
-          if (resp.ok && !isHtmlResponse(resp)) {
+          if (resp.status === 200 && !isHtmlResponse(resp)) {
             const clone = resp.clone();
             event.waitUntil(
               caches

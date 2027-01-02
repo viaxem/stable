@@ -11,6 +11,7 @@ import {
   encryptSecretsWithPassphrase,
 } from '../core/secretVault';
 import { WorkerThreadSlabPool } from '../core/slabSync';
+import { countBpeTokens, parseTiktokenRankTable } from '../core/bpeTokenizer';
 import {
   collectTransferables,
   createWorkerError,
@@ -21,6 +22,7 @@ import {
 
 const slabPool = new WorkerThreadSlabPool();
 const slabSessions = new Map<string, MemorySlabSession>();
+const workerTokenizerTables = new Map<string, Map<string, number>>();
 
 function getOrCreateSlabSession(threadId: string): MemorySlabSession {
   let session = slabSessions.get(threadId);
@@ -147,6 +149,24 @@ self.onmessage = async (event: MessageEvent<WorkerRequestEnvelope>) => {
           msg.task.passphrase
         );
         postToMain(createWorkerSuccess(msg.id, entries));
+        return;
+      }
+      case 'parse-tiktoken-table': {
+        const parsed = parseTiktokenRankTable(msg.task.rawText);
+        if (msg.task.family && parsed.ranks.size > 0) {
+          workerTokenizerTables.set(msg.task.family, parsed.ranks);
+        }
+        postToMain(createWorkerSuccess(msg.id, parsed));
+        return;
+      }
+      case 'count-bpe-tokens': {
+        const table = workerTokenizerTables.get(msg.task.family);
+        if (!table) {
+          postToMain(createWorkerError(msg.id, `Tokenizer table "${msg.task.family}" is not cached in worker.`));
+          return;
+        }
+        const count = countBpeTokens(msg.task.text, table, msg.task.family);
+        postToMain(createWorkerSuccess(msg.id, count));
         return;
       }
       default: {

@@ -308,8 +308,16 @@ export function sanitizeInlineStyle(rawStyle: string): Record<string, string> {
     const camel = ALLOWED_STYLE_PROPS.get(prop);
     if (!camel) continue;
 
-    const val = stripControlAndWhitespace(decl.slice(colonIdx + 1));
+    let val = stripControlAndWhitespace(decl.slice(colonIdx + 1));
     if (!val || val.length > 240) continue;
+    // Iteratively strip CSS comments to prevent `url/*bypass*/(...)` obfuscation
+    for (let i = 0; i < 8; i++) {
+      const next = val.replace(/\/\*[\s\S]*?\*\//g, '');
+      if (next === val) break;
+      val = next;
+    }
+    val = stripControlAndWhitespace(val);
+    if (!val || val.includes('/*') || val.includes('*/')) continue;
     // Block CSS escapes, external fetches, legacy script expressions, and rule breaks
     if (
       /[\\{}<>]/.test(val) ||
@@ -836,8 +844,14 @@ export function interpolateHudVariables(
  */
 export function parseScopedHudCss(cssText: string): ScopedHudCssRule[] {
   if (!cssText || cssText.length > 16_000) return [];
-  // Strip CSS comments safely
-  const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  // Strip CSS comments safely in a bounded loop to block nested comment obfuscation
+  let stripped = cssText;
+  for (let i = 0; i < 8; i++) {
+    const next = stripped.replace(/\/\*[\s\S]*?\*\//g, '');
+    if (next === stripped) break;
+    stripped = next;
+  }
+  if (stripped.includes('/*') || stripped.includes('*/')) return [];
   const rules: ScopedHudCssRule[] = [];
   const ruleRe = /([^{}@;]+)\{([^{}]+)\}/g;
   let m: RegExpExecArray | null;

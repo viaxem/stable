@@ -278,12 +278,16 @@ pub(crate) async fn test_gemini(
             .unwrap_or_default();
             json_error(status, sanitize_upstream_error(&err_txt, status))
         }
-        Ok(Err(err)) => json_error(
-            StatusCode::BAD_REQUEST,
-            sanitize_upstream_error(&err.to_string(), StatusCode::BAD_REQUEST),
-        ),
+        Ok(Err(err)) => {
+            let status = if err.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_error(status, sanitize_upstream_error(&err.to_string(), status))
+        }
         Err(_) => json_error(
-            StatusCode::BAD_REQUEST,
+            StatusCode::GATEWAY_TIMEOUT,
             "Upstream server timed out waiting for response.",
         ),
     }
@@ -338,14 +342,16 @@ pub(crate) async fn proxy_gemini_models(
         {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    sanitize_upstream_error(&e.to_string(), StatusCode::BAD_REQUEST),
-                )
+                let status = if e.is_timeout() {
+                    StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                return json_error(status, sanitize_upstream_error(&e.to_string(), status));
             }
             Err(_) => {
                 return json_error(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::GATEWAY_TIMEOUT,
                     "Upstream Gemini model list timed out.",
                 )
             }
@@ -581,7 +587,7 @@ pub(crate) async fn chat_gemini(
                 .unwrap_or(StatusCode::BAD_GATEWAY);
             if status.is_redirection() {
                 return json_error(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::BAD_GATEWAY,
                     "Upstream redirects are blocked for security.",
                 );
             }
@@ -596,10 +602,12 @@ pub(crate) async fn chat_gemini(
             return json_error(status, sanitize_upstream_error(&err_txt, status));
         }
         Ok(Err(err)) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                sanitize_upstream_error(&err.to_string(), StatusCode::INTERNAL_SERVER_ERROR),
-            );
+            let status = if err.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            return json_error(status, sanitize_upstream_error(&err.to_string(), status));
         }
         Err(_) => {
             return json_error(

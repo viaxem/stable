@@ -727,7 +727,12 @@ export function registerOpenAiRoutes(app: express.Express): void {
           .slice(0, 16);
         if (cleanedStops.length > 0) payload.stop = cleanedStops;
       }
-      if (typeof body.seed === 'number' && Number.isFinite(body.seed) && body.seed > 0) {
+      if (
+        typeof body.seed === 'number' &&
+        Number.isFinite(body.seed) &&
+        body.seed > 0 &&
+        body.seed <= Number.MAX_SAFE_INTEGER
+      ) {
         payload.seed = Math.floor(body.seed);
       }
       Object.assign(payload, sanitizeAdditionalParams(body.additionalParams));

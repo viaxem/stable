@@ -71,12 +71,22 @@ interface CancelMsg {
   id?: string;
 }
 
+interface CancelSynthMsg {
+  type: 'cancel_synth';
+}
+
+interface UnloadMsg {
+  type: 'unload';
+}
+
 type WorkerInMsg =
   | DownloadMsg
   | DownloadKokoroMsg
   | DownloadPiperMsg
   | SynthesizeMsg
-  | CancelMsg;
+  | CancelMsg
+  | CancelSynthMsg
+  | UnloadMsg;
 
 interface PiperVoiceConfig {
   audio?: { sample_rate?: number };
@@ -92,9 +102,17 @@ interface LoadedKokoroState {
   dtype: 'fp32' | 'q8';
 }
 
+const IDLE_UNLOAD_MS = 90_000;
+const MAX_TTS_ASSET_BYTES = 250 * 1024 * 1024;
+const MAX_PIPER_CONFIG_BYTES = 2 * 1024 * 1024;
+const MAX_SYNTH_TEXT_CHARS = 4_096;
+const MAX_CANCELLED_SYNTH_IDS = 256;
+
 const activeControllers = new Map<string, AbortController>();
 const cancelledSynthIds = new Set<string>();
 let globalSynthEpoch = 0;
+let activeSynthCount = 0;
+let idleUnloadTimer: ReturnType<typeof setTimeout> | null = null;
 
 let wasmConfigured = false;
 let webGpuCheckPromise: Promise<boolean> | null = null;
@@ -104,6 +122,92 @@ const piperSessions = new Map<
   string,
   Promise<{ session: OrtTypes.InferenceSession; config: PiperVoiceConfig; backend: 'webgpu' | 'wasm' }>
 >();
+
+function addCancelledSynthId(id: string): void {
+  if (cancelledSynthIds.has(id)) return;
+  if (cancelledSynthIds.size >= MAX_CANCELLED_SYNTH_IDS) {
+    const oldest = cancelledSynthIds.values().next().value;
+    if (oldest !== undefined) cancelledSynthIds.delete(oldest);
+  }
+  cancelledSynthIds.add(id);
+}
+
+function isSafeTtsAssetUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'https:') return true;
+    if (u.protocol === 'http:') {
+      const h = u.hostname.toLowerCase();
+      return (
+        h === '127.0.0.1' ||
+        h === 'localhost' ||
+        (typeof self !== 'undefined' && self.location?.origin === u.origin)
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function releasePiperSessionEntry(
+  entry: Promise<{ session: OrtTypes.InferenceSession; config: PiperVoiceConfig; backend: 'webgpu' | 'wasm' }>
+): void {
+  void entry
+    .then(({ session }) => {
+      const releasable = session as unknown as { release?: () => Promise<void> | void };
+      return releasable.release?.();
+    })
+    .catch(() => {
+      // ignore release errors during teardown
+    });
+}
+
+function clearIdleUnloadTimer(): void {
+  if (idleUnloadTimer !== null) {
+    clearTimeout(idleUnloadTimer);
+    idleUnloadTimer = null;
+  }
+}
+
+function unloadIdleModels(): void {
+  clearIdleUnloadTimer();
+  if (activeSynthCount > 0 || activeControllers.size > 0) return;
+
+  const prevKokoro = kokoroLoadPromise;
+  kokoroLoadPromise = null;
+  kokoroLoadedKey = null;
+  if (prevKokoro) {
+    void prevKokoro
+      .then((loaded) => {
+        const inst = loaded.instance as unknown as {
+          dispose?: () => Promise<void> | void;
+          model?: { dispose?: () => Promise<void> | void };
+        };
+        if (typeof inst.dispose === 'function') return inst.dispose();
+        if (typeof inst.model?.dispose === 'function') return inst.model.dispose();
+        return undefined;
+      })
+      .catch(() => {
+        // ignore dispose errors
+      });
+  }
+
+  for (const entry of piperSessions.values()) {
+    releasePiperSessionEntry(entry);
+  }
+  piperSessions.clear();
+}
+
+function scheduleIdleUnload(): void {
+  clearIdleUnloadTimer();
+  if (activeSynthCount > 0 || activeControllers.size > 0) return;
+  if (!kokoroLoadPromise && piperSessions.size === 0) return;
+  idleUnloadTimer = setTimeout(() => {
+    idleUnloadTimer = null;
+    unloadIdleModels();
+  }, IDLE_UNLOAD_MS);
+}
 
 function post(payload: Record<string, unknown>, transfer?: Transferable[]): void {
   if (transfer && transfer.length > 0) {
@@ -171,11 +275,17 @@ async function fetchAndCacheFile(
   controller: AbortController,
   onChunk?: (received: number, total: number) => void
 ): Promise<number> {
+  if (!isSafeTtsAssetUrl(url)) {
+    throw new Error(`Blocked unsafe URL for ${label}.`);
+  }
   const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} downloading ${label}`);
   }
   const contentLength = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
+  if (contentLength > MAX_TTS_ASSET_BYTES) {
+    throw new Error(`${label} exceeds maximum allowed size (${MAX_TTS_ASSET_BYTES} bytes).`);
+  }
   const contentType = res.headers.get('content-type') || 'application/octet-stream';
 
   let blob: Blob;
@@ -186,8 +296,12 @@ async function fetchAndCacheFile(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      chunks.push(value);
       received += value.byteLength;
+      if (received > MAX_TTS_ASSET_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${label} exceeded maximum allowed download size.`);
+      }
+      chunks.push(value);
       if (onChunk) {
         onChunk(received, contentLength);
       } else {
@@ -198,6 +312,9 @@ async function fetchAndCacheFile(
     blob = new Blob(chunks, { type: contentType });
   } else {
     blob = await res.blob();
+    if (blob.size > MAX_TTS_ASSET_BYTES) {
+      throw new Error(`${label} exceeded maximum allowed download size.`);
+    }
   }
 
   if (typeof caches !== 'undefined') {
@@ -436,9 +553,12 @@ async function handleDownloadPiper(msg: DownloadPiperMsg): Promise<void> {
       msg.id,
       controller
     );
-    // Clear cached sessions for this voice in case it was refreshed
-    for (const key of piperSessions.keys()) {
-      if (key.startsWith(`${msg.onnxUrl}::`)) piperSessions.delete(key);
+    // Release and clear cached sessions for this voice in case it was refreshed
+    for (const [key, entry] of piperSessions.entries()) {
+      if (key.startsWith(`${msg.onnxUrl}::`)) {
+        releasePiperSessionEntry(entry);
+        piperSessions.delete(key);
+      }
     }
     post({
       type: 'download_done',
@@ -488,12 +608,22 @@ async function getOrCreatePiperSession(
 
     let jsonResp = await cache.match(jsonUrl);
     if (!jsonResp) {
+      if (!isSafeTtsAssetUrl(jsonUrl)) {
+        throw new Error('Blocked unsafe Piper config URL.');
+      }
       const fetched = await fetch(jsonUrl, { mode: 'cors' });
       if (!fetched.ok) {
         throw new Error(`Could not fetch Piper voice config (${fetched.status}).`);
       }
-      await cache.put(jsonUrl, fetched.clone());
-      jsonResp = fetched;
+      const jsonText = await fetched.text();
+      if (jsonText.length > MAX_PIPER_CONFIG_BYTES) {
+        throw new Error('Piper voice config exceeds maximum allowed size.');
+      }
+      const safeResp = new Response(jsonText, {
+        headers: { 'Content-Type': 'application/json' },
+      });
+      await cache.put(jsonUrl, safeResp.clone());
+      jsonResp = safeResp;
     }
 
     const [modelBuf, config] = await Promise.all([
@@ -537,6 +667,15 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
     return;
   }
 
+  const safeText = String(msg.text || '').slice(0, MAX_SYNTH_TEXT_CHARS).trim();
+  if (!safeText) {
+    post({ type: 'synth_fallback', id: msg.id, engine: msg.engine, reason: 'Empty speech text.' });
+    return;
+  }
+
+  clearIdleUnloadTimer();
+  activeSynthCount += 1;
+
   try {
     if (msg.engine === 'kokoro') {
       const [gpuReady, cachedVariants] = await Promise.all([
@@ -573,7 +712,7 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
           : 'af_heart'
       ) as keyof KokoroTTS['voices'];
 
-      const rawAudio = await loaded.instance.generate(msg.text, {
+      const rawAudio = await loaded.instance.generate(safeText, {
         voice: chosenVoice,
         speed: clampSpeed(msg.speed),
       });
@@ -640,7 +779,7 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
     }
 
     const espeakVoice = config.espeak?.voice || 'en-us';
-    const phonemeLines = await phonemize(msg.text, espeakVoice);
+    const phonemeLines = await phonemize(safeText, espeakVoice);
     const ids = piperTextToPhonemeIds(phonemeLines, config.phoneme_id_map ?? {});
     if (ids.length === 0) {
       throw new Error('Could not phonemize text for Piper synthesis.');
@@ -682,6 +821,9 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
       engine: msg.engine,
       reason: err instanceof Error ? err.message : `Local ${msg.engine} inference failed.`,
     });
+  } finally {
+    activeSynthCount = Math.max(0, activeSynthCount - 1);
+    scheduleIdleUnload();
   }
 }
 
@@ -696,9 +838,15 @@ self.onmessage = (ev: MessageEvent<WorkerInMsg>) => {
     void handleDownloadPiper(msg);
   } else if (msg.type === 'synthesize') {
     void handleSynthesize(msg);
+  } else if (msg.type === 'cancel_synth') {
+    // Only cancel speech synthesis without aborting active model/voice-pack downloads.
+    globalSynthEpoch += 1;
+    scheduleIdleUnload();
+  } else if (msg.type === 'unload') {
+    unloadIdleModels();
   } else if (msg.type === 'cancel') {
     if (msg.id) {
-      cancelledSynthIds.add(msg.id);
+      addCancelledSynthId(msg.id);
       activeControllers.get(msg.id)?.abort();
       activeControllers.delete(msg.id);
     } else {
@@ -706,5 +854,6 @@ self.onmessage = (ev: MessageEvent<WorkerInMsg>) => {
       for (const c of activeControllers.values()) c.abort();
       activeControllers.clear();
     }
+    scheduleIdleUnload();
   }
 };

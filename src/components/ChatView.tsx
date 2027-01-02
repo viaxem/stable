@@ -3657,6 +3657,7 @@ export const ChatView: React.FC<ChatViewProps> = React.memo(({
               dimPercent={settings.vnStageDim ?? 35}
               spriteScalePercent={settings.vnStageSpriteScale ?? 100}
               autoMood={settings.vnStageAutoMood !== false}
+              forbidExternalMedia={settings.forbidExternalMedia}
               onToggleExpanded={() =>
                 onUpdateSettings?.({ vnStageExpanded: settings.vnStageExpanded === false })
               }

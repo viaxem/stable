@@ -1,7 +1,7 @@
 # Security Summary
 
 **Reviewed Files**: 60+ across TypeScript client/core/worker/storage, Express `server.ts` / `server/*.ts`, Rust `rust-server/src/*.rs`, PWA service worker (`public/sw.js`), CSP headers, and UI components
-**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery fixes + 5 Experiences-release hardening fixes + 11 deep multi-layer audit & turbocharge fixes patched
+**Issues Resolved**: 4 prior follow-up items + 9 v0.6.6 audit findings + 3 v0.6.6 hardening fixes + 2 deep-audit parity & gallery fixes + 5 Experiences-release hardening fixes + 11 deep multi-layer audit & turbocharge fixes + 19 full-stack v0.1.2-alpha hill-climbing fixes patched
 
 This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Express (`server.ts`), Rust (`rust-server/src/main.rs`), IndexedDB v3 storage & fallback paths, Web Worker (`stableWorker.ts`), PWA service worker (`public/sw.js`), and UI rendering paths.
 
@@ -42,6 +42,15 @@ This audit deep-scanned the full Stable `v0.6.6` codebase across TypeScript, Exp
 | Upstream proxy timeout cleanup & status classification | `server/http.ts`, `server/providers.ts`, `server/audio.ts`, `server/embeddings.ts` | — | `req.setTimeout` remained active on pooled connections after headers arrived, and upstream failures returned hardcoded `400` instead of distinguishing timeouts and network/redirect failures. | Low–Medium | Fixed | Cleared `req.setTimeout(0)` once response headers arrive (and on error), marked idle timeouts as `TimeoutError`, and added `classifyProxyErrorStatus` (`504` timeouts, `502` network/redirect errors, `400` validation errors). |
 | IndexedDB page backfill write serialization | `src/services/idbStore.ts` | — | `backfillMissingPageThreadIds` could run outside the exclusive persist queue/lock, risking overlapping writes during startup or sync. | Low–Medium | Fixed | Serialized `backfillMissingPageThreadIds` inside `persistQueue` and `withDbLock('exclusive', ...)`. |
 | Light/dark root class sync | `src/App.tsx`, `src/components/ChatView.tsx`, `src/index.css` | — | `index.html` started with `class="dark"` and never toggled it when switching to a light theme, causing light-mode surface detection in chat to treat surfaces as dark. | Low | Fixed | Added `@custom-variant dark (&:where(.dark, .dark *));` and synced `document.documentElement.classList.toggle('dark', !isLightTheme(...))` and `ChatView`'s `isDarkSurface` with the active theme. |
+| Chunked request body budget exhaustion | `server.ts` | 165–169 | `release()` only ran on `finish`/`close` or body-parser error, keeping up to 24 MiB per chunked chat request locked for the entire 10-minute streaming response. | High | Fixed | Released the body-parser reservation unconditionally in `wrapNext` once request parsing completes while keeping `finish`/`close` as abort safety nets. |
+| Overly broad jsDelivr script allowlist | `server.ts`, `rust-server/src/config.rs` | 67; 167 | Production CSP allowed all of `https://cdn.jsdelivr.net` for scripts instead of only the exact lazy WebAssembly runtime path. | High | Fixed | Tightened `script-src` in both Node and Rust servers to `https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/`. |
+| Upstream status parity, timeouts, and LRU eviction | `server/http.ts`, `server/gemini.ts`, `server/embeddings.ts`, `server/providers.ts`, `rust-server/src/{gemini,providers,embeddings,audio,main,security}.rs` | various | Malformed upstream JSON (`SyntaxError`) returned `400` instead of `502`; Gemini `embedContent` lacked an abort timeout; Rust upstream redirects/transport/timeout failures returned `400`/`500`; `pinnedAgents`, `geminiClientCache`, and `DnsPinCache` evicted FIFO instead of LRU; OpenAI `seed` lacked `MAX_SAFE_INTEGER` cap; Rust Cloud Run check omitted hosted `APP_URL` patterns. | Medium–High | Fixed | Mapped `SyntaxError`, redirects, and upstream transport failures to `502` and timeouts to `504` across Node and Rust; added `AbortController` timeout on Gemini embeddings; switched all three caches to true LRU; bounded OpenAI `seed`; aligned Rust Cloud Run hostname checks safely. |
+| CSS comment obfuscation bypass | `src/core/safeHtml.ts` | 311–321, 838–845 | Inline styles did not strip CSS comments before checking blocked functions (`url/*bypass*/(...)`), and HUD CSS only ran one comment-stripping pass. | High | Fixed | Added bounded iterative CSS comment stripping and rejected leftover `/*`/`*/` tokens in both `sanitizeInlineStyle` and `parseScopedHudCss`. |
+| Visual Novel backdrop SVG data URI & external-media gap | `src/core/vnExpressions.ts`, `src/components/VnStageBar.tsx`, `src/components/ChatView.tsx` | 72–145 | `resolveBackdropStyle` allowed `data:image/svg+xml` and ignored `forbidExternalMedia`, and `detectMoodFromText` recompiled regexes on every call. | High | Fixed | Validated backdrops with `sanitizeMediaUrl` + strict `idb-asset://` pattern, threaded `forbidExternalMedia` from `ChatView` through `VnStageBar`, and precompiled mood regexes once. |
+| STScript quoted operators, deep negation, & exponential string growth | `src/core/stScript.ts` | 412–530, 645–885 | `evaluateCondition` split `||`/`&&`/` contains ` inside quotes and had no depth guard; repeated `/addvar`, `/replace`, `/regex`, or `/join` could grow strings exponentially. | High | Fixed | Implemented quote-aware operator scanning, added a 24-level condition depth cap, and enforced a 32 KB string cap across interpolation, variables, and string transforms. |
+| Service worker caching heavy ML/WASM assets | `public/sw.js` | 1, 136–143, 270, 394, 410–446 | Runtime fetches of `.wasm`/`.onnx`/worker chunks matched `/assets/*` and filled shell cache; `trimMediaCache` checked entries sequentially; `cache.put` ran on non-200 `ok` responses; fallback cache version lagged at `v0.1.1-beta`. | High | Fixed | Mirrored Vite's ML/WASM/worker exclusions plus `.wasm`/`.onnx`/`.map`, parallelized `trimMediaCache`, required `resp.status === 200` before caching, and updated fallback cache name to `stable-shell-v0.1.2-alpha`. |
+| Speech stop aborting active voice downloads & pinned mobile RAM | `src/services/audioService.ts`, `src/workers/ttsWorker.ts` | various | `stopAllSpeech()` sent bare `{ type: 'cancel' }`, aborting active Kokoro/Piper downloads; loaded models stayed pinned in RAM forever; asset fetches lacked URL/size caps; old Piper sessions weren't released on refresh; errored workers weren't terminated. | Critical / High | Fixed | Split `{ type: 'cancel_synth' }` from download cancellation, added 90-second idle auto-unload (`dispose()`/`release()`) plus `{ type: 'unload' }`, enforced HTTPS + 250 MB download caps, clamped synth text to 4096 chars, bounded `cancelledSynthIds` (256), released old Piper sessions, and called `terminate()` on worker error. |
+| BPE tokenizer main-thread blocking, FIFO cache, & unbounded fetch | `src/core/bpeTokenizer.ts`, `src/core/workerProtocol.ts`, `src/workers/stableWorker.ts`, `src/services/workerClient.ts` | various | Large `.tiktoken` parsing ran on the UI thread, chunk cache used FIFO eviction, and tokenizer fetches had no HTTPS or byte-size limit. | Medium–High | Fixed | Added `parse-tiktoken-table` and `count-bpe-tokens` worker tasks with fallback, switched `CHUNK_TOKEN_CACHE` to true LRU, and enforced HTTPS + 16 MB download cap with reader cancellation. |
 
 ### Safeguards Verified
 
@@ -300,6 +309,30 @@ Extracted `collectCardImages` into `src/core/media.ts`, validating `idb-asset://
 
 #### Conclusion
 **Fix Verified** — Removed the blanket Cloud Run `*.run.app` wildcard fallback, fixed multiline CSS `@import` stripping, serialized IndexedDB page backfill under the exclusive write lock, cleared upstream keep-alive timeouts after response headers with proper `504`/`502`/`400` status mapping, and synced the root `dark` class with the active theme.
+
+---
+
+### Full-Stack `v0.1.2-alpha` Hill-Climbing Audit & Regression Verification
+
+#### Summary
+| Field | Value |
+|---|---|
+| Affected Files | `server.ts`, `server/{http,gemini,embeddings,providers}.ts`, `rust-server/src/{config,main,gemini,providers,embeddings,audio,security,tests}.rs`, `public/sw.js`, `src/core/{safeHtml,vnExpressions,stScript,bpeTokenizer,workerProtocol}.ts`, `src/workers/{ttsWorker,stableWorker}.ts`, `src/services/{audioService,workerClient}.ts`, `src/components/{VnStageBar,ChatView}.tsx` |
+| Regression Tests | `server.test.ts` + `src/core/deepAuditFixes.test.ts` (**308/308 total JS/TS tests passing**); Rust tests added in `rust-server/src/tests.rs` (run `cd rust-server && cargo test` locally) |
+
+#### Step-by-Step Verification Trace
+| Check | Test Scenario | Outcome |
+|---|---|---|
+| Node CSP & Body Budget | `GET /api/health` header check + 4 chunked `POST /api/chat/gemini` requests + `SyntaxError` passed to `classifyProxyErrorStatus` | CSP pins `@huggingface/transformers@3.8.1/dist/`, malformed upstream JSON returns `502`, chunked body reservations release right after parse (zero `503` exhaustion). |
+| CSS Comment Bypass | `background: url/*bypass*/(https://tracker.invalid/px)`, nested `u/*a/*b*/c*/rl(...)`, and unclosed `/*` | All blocked from both inline styles and scoped HUD CSS. |
+| VN Backdrop Hardening | `data:image/svg+xml;base64,...`, `idb-asset://../evil`, external URL with `forbidExternalMedia: true` | SVG data URI and bad `idb-asset://` rejected; external backdrop suppressed when external media is forbidden. |
+| STScript Safety | Quoted `||` / `&&` / ` contains `, 200-level `!` prefix, and `/times 40 {: /addvar x {{var::x}} :}` | Quoted literals compare accurately, deep negation exits cleanly without overflowing, and exponential doubling aborts at 32 KB. |
+| Service Worker Exclusions | Static verification of `public/sw.js` | ML/WASM/worker bundles and `.wasm`/`.onnx`/`.map` excluded from shell cache; `trimMediaCache` parallelized; caching requires `status === 200`. |
+| TTS Cancel & Idle Unload | Static & worker-protocol checks of `audioService.ts` + `ttsWorker.ts` | `stopAllSpeech()` sends `cancel_synth` (preserving active downloads); 90s idle unload disposes/releases in-memory models while keeping cached packs. |
+| Tokenizer Limits & Worker Offload | Mocked `32 MB` `content-length` response to `downloadTokenizerFamily('cl100k')` | Download rejected cleanly before reading body; parsing offloads to `stableWorker` with safe fallback. |
+
+#### Conclusion
+**Fix Verified** — All 308 JS/TS tests pass (`0` failures), production CSP is tightened in both Node and Rust, heavy ML/WASM assets stay outside the shell cache, and TTS stop/download interference and mobile idle RAM retention are resolved. *(Note: `cargo` is not installed in this container; run `cd rust-server && cargo test` locally.)*
 
 ---
 

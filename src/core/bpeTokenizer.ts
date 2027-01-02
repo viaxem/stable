@@ -255,6 +255,8 @@ export function countBpeTokens(
     const cacheKey = `${cachePrefix}:${chunk}`;
     const cached = CHUNK_TOKEN_CACHE.get(cacheKey);
     if (cached !== undefined) {
+      CHUNK_TOKEN_CACHE.delete(cacheKey);
+      CHUNK_TOKEN_CACHE.set(cacheKey, cached);
       total += cached;
       continue;
     }
@@ -381,6 +383,23 @@ export async function getCachedTokenizerStatus(family: TokenizerFamily): Promise
   };
 }
 
+const MAX_TOKENIZER_BYTES = 16 * 1024 * 1024;
+
+async function parseTableOffMainThread(
+  text: string,
+  family: TokenizerFamily
+): Promise<{ ranks: Map<string, number>; vocabSize: number }> {
+  if (typeof Worker !== 'undefined') {
+    try {
+      const { workerParseTiktokenTable } = await import('../services/workerClient');
+      return await workerParseTiktokenTable(text, family);
+    } catch {
+      // Fall back to synchronous parse if worker import fails
+    }
+  }
+  return parseTiktokenRankTable(text);
+}
+
 export async function preloadCachedTokenizer(family: TokenizerFamily): Promise<boolean> {
   if (isExactTokenizerLoaded(family)) return true;
   const entry = TOKENIZER_CATALOG[family];
@@ -390,7 +409,8 @@ export async function preloadCachedTokenizer(family: TokenizerFamily): Promise<b
     const match = await cache.match(getCacheUrl(family));
     if (!match) return false;
     const text = await match.text();
-    const { ranks } = parseTiktokenRankTable(text);
+    if (text.length > MAX_TOKENIZER_BYTES) return false;
+    const { ranks } = await parseTableOffMainThread(text, family);
     if (ranks.size === 0) return false;
     registerTokenizerTable(family, ranks, text.length);
     return true;
@@ -408,11 +428,23 @@ export async function downloadTokenizerFamily(
   if (!entry.url) {
     return getCachedTokenizerStatus(family);
   }
-  const res = await fetch(entry.url, { signal, mode: 'cors' });
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(entry.url);
+  } catch {
+    throw new Error(`Invalid tokenizer URL for ${entry.label}.`);
+  }
+  if (parsedUrl.protocol !== 'https:') {
+    throw new Error(`Blocked insecure tokenizer URL for ${entry.label}.`);
+  }
+  const res = await fetch(parsedUrl.toString(), { signal, mode: 'cors' });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${entry.label} table (${res.status}).`);
   }
   const totalHeader = Number.parseInt(res.headers.get('content-length') || '0', 10);
+  if (Number.isFinite(totalHeader) && totalHeader > MAX_TOKENIZER_BYTES) {
+    throw new Error(`${entry.label} table exceeds maximum allowed size (${MAX_TOKENIZER_BYTES} bytes).`);
+  }
   const expectedTotal = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : entry.approxBytes;
 
   let text = '';
@@ -424,6 +456,10 @@ export async function downloadTokenizerFamily(
       const { done, value } = await reader.read();
       if (done) break;
       received += value.byteLength;
+      if (received > MAX_TOKENIZER_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`${entry.label} table exceeded maximum allowed download size.`);
+      }
       text += decoder.decode(value, { stream: true });
       if (expectedTotal > 0) {
         onProgress?.(Math.min(99, Math.round((received / expectedTotal) * 100)), received);
@@ -432,10 +468,13 @@ export async function downloadTokenizerFamily(
     text += decoder.decode();
   } else {
     text = await res.text();
+    if (text.length > MAX_TOKENIZER_BYTES) {
+      throw new Error(`${entry.label} table exceeded maximum allowed size.`);
+    }
     received = text.length;
   }
 
-  const { ranks } = parseTiktokenRankTable(text);
+  const { ranks } = await parseTableOffMainThread(text, family);
   if (ranks.size < 100) {
     throw new Error(`Downloaded ${entry.label} table appears invalid or incomplete.`);
   }

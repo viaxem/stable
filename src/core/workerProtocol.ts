@@ -72,6 +72,16 @@ export type StableWorkerTask =
       type: 'decrypt-secret-vault';
       record: EncryptedSecretVaultRecord;
       passphrase: string;
+    }
+  | {
+      type: 'parse-tiktoken-table';
+      rawText: string;
+      family?: string;
+    }
+  | {
+      type: 'count-bpe-tokens';
+      family: string;
+      text: string;
     };
 
 export interface WorkerRequestEnvelope {

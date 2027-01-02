@@ -616,5 +616,62 @@ describe('Express server HTTP & optimization checks (prod mode)', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
-});
 
+  it('pins jsDelivr CSP, returns 502 on malformed upstream JSON, and releases chunked body reservations after parse', async () => {
+    const { classifyProxyErrorStatus } = await import('./server/http');
+    assert.equal(classifyProxyErrorStatus(new SyntaxError('Unexpected token < in JSON')), 502);
+
+    const { httpServer } = await createStableApp({ prod: true });
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === 'object');
+    const port = addr.port;
+
+    try {
+      const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+      const csp = healthRes.headers.get('content-security-policy') || '';
+      assert.ok(
+        csp.includes('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/'),
+        'CSP script-src must pin Transformers.js dist prefix'
+      );
+      assert.ok(!/cdn\.jsdelivr\.net[;\s]/.test(csp), 'CSP must not allow bare cdn.jsdelivr.net');
+
+      // Issue 4 sequential/concurrent chunked chat requests (each reserves 24 MiB against 64 MiB cap)
+      const sendChunkedChat = () =>
+        new Promise<number>((resolve, reject) => {
+          const req = http.request(
+            {
+              hostname: '127.0.0.1',
+              port,
+              path: '/api/chat/gemini',
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Transfer-Encoding': 'chunked',
+                Origin: `http://127.0.0.1:${port}`,
+              },
+            },
+            (res) => {
+              res.resume();
+              res.on('end', () => resolve(res.statusCode ?? 0));
+            }
+          );
+          req.on('error', reject);
+          req.write('{}');
+          req.end();
+        });
+
+      const statuses = await Promise.all([
+        sendChunkedChat(),
+        sendChunkedChat(),
+        sendChunkedChat(),
+        sendChunkedChat(),
+      ]);
+      for (const s of statuses) {
+        assert.notEqual(s, 503, 'Chunked body budget must not remain exhausted after parse');
+      }
+    } finally {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+  });
+});

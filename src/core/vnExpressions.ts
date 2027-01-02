@@ -1,6 +1,7 @@
 /**
  * Visual Novel Expressions & Stage catalog + fast deterministic mood detector.
  */
+import { sanitizeMediaUrl } from './safeHtml';
 
 export type VnMoodId =
   | 'neutral'
@@ -70,6 +71,12 @@ export const VN_MOODS: VnMoodMeta[] = [
   },
 ];
 
+const COMPILED_MOOD_CUES: Array<{ id: VnMoodId; regex: RegExp }> = VN_MOODS.filter(
+  (m) => m.id !== 'neutral'
+).map((m) => ({ id: m.id, regex: new RegExp(m.cues.source, 'gi') }));
+
+const IDB_ASSET_URI_RE = /^idb-asset:\/\/[a-zA-Z0-9._-]{1,128}$/;
+
 export interface VnBackdropPreset {
   id: string;
   label: string;
@@ -126,7 +133,10 @@ export const VN_BACKDROPS: VnBackdropPreset[] = [
   },
 ];
 
-export function resolveBackdropStyle(backdrop?: string): {
+export function resolveBackdropStyle(
+  backdrop?: string,
+  options?: { forbidExternalMedia?: boolean }
+): {
   background?: string;
   imageUrl?: string;
 } {
@@ -138,8 +148,12 @@ export function resolveBackdropStyle(backdrop?: string): {
   if (preset) {
     return { background: preset.cssBackground };
   }
-  if (/^(https?:\/\/|idb-asset:\/\/|data:image\/)/i.test(clean)) {
+  if (IDB_ASSET_URI_RE.test(clean)) {
     return { imageUrl: clean };
+  }
+  const sanitized = sanitizeMediaUrl(clean);
+  if (sanitized && (!options?.forbidExternalMedia || !sanitized.isExternal)) {
+    return { imageUrl: sanitized.safeUrl };
   }
   return { background: VN_BACKDROPS[0].cssBackground };
 }
@@ -175,9 +189,9 @@ export function detectMoodFromText(text: string, customKeys?: string[]): string 
   let bestMood = 'neutral';
   let bestHits = 0;
 
-  for (const mood of VN_MOODS) {
-    if (mood.id === 'neutral') continue;
-    const matches = sample.match(new RegExp(mood.cues.source, 'gi'));
+  for (const mood of COMPILED_MOOD_CUES) {
+    mood.regex.lastIndex = 0;
+    const matches = sample.match(mood.regex);
     const hits = matches ? matches.length : 0;
     if (hits > bestHits) {
       bestHits = hits;

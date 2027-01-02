@@ -130,7 +130,7 @@ pub(crate) async fn proxy_embeddings(
                     .unwrap_or(StatusCode::BAD_GATEWAY);
                 if status.is_redirection() {
                     return json_error(
-                        StatusCode::BAD_REQUEST,
+                        StatusCode::BAD_GATEWAY,
                         "Upstream redirects are blocked for security.",
                     );
                 }
@@ -210,10 +210,14 @@ pub(crate) async fn proxy_embeddings(
                 }))
                 .into_response()
             }
-            Ok(Err(err)) => json_error(
-                StatusCode::BAD_REQUEST,
-                sanitize_upstream_error(&err.to_string(), StatusCode::BAD_REQUEST),
-            ),
+            Ok(Err(err)) => {
+                let status = if err.is_timeout() {
+                    StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                json_error(status, sanitize_upstream_error(&err.to_string(), status))
+            }
             Err(_) => json_error(
                 StatusCode::GATEWAY_TIMEOUT,
                 "Gemini embedding request timed out.",
@@ -278,7 +282,7 @@ pub(crate) async fn proxy_embeddings(
                 .unwrap_or(StatusCode::BAD_GATEWAY);
             if status.is_redirection() {
                 return json_error(
-                    StatusCode::BAD_REQUEST,
+                    StatusCode::BAD_GATEWAY,
                     "Upstream redirects are blocked for security.",
                 );
             }
@@ -361,10 +365,14 @@ pub(crate) async fn proxy_embeddings(
             }))
             .into_response()
         }
-        Ok(Err(err)) => json_error(
-            StatusCode::BAD_REQUEST,
-            sanitize_upstream_error(&err.to_string(), StatusCode::BAD_REQUEST),
-        ),
+        Ok(Err(err)) => {
+            let status = if err.is_timeout() {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            json_error(status, sanitize_upstream_error(&err.to_string(), status))
+        }
         Err(_) => json_error(
             StatusCode::GATEWAY_TIMEOUT,
             "Upstream embedding request timed out.",

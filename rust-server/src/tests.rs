@@ -1324,3 +1324,26 @@ use crate::*;
         assert!(decode_base64_capped("notdata;base64,aGVsbG8=", 64).is_err());
         assert!(decode_base64_capped("ab-_cd==", 64).is_err());
     }
+
+    #[test]
+    fn prod_csp_pins_transformers_dist_prefix() {
+        assert!(PROD_CSP.contains("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/"));
+        assert!(!PROD_CSP.contains("cdn.jsdelivr.net;"));
+    }
+
+    #[test]
+    fn dns_pin_cache_refreshes_lru_order_on_hit() {
+        let now = Instant::now();
+        let mut cache = DnsPinCache::new(2);
+        let ip1: IpAddr = "93.184.216.34".parse().unwrap();
+        let ip2: IpAddr = "1.1.1.1".parse().unwrap();
+        let ip3: IpAddr = "8.8.8.8".parse().unwrap();
+        cache.insert("first.example", vec![ip1], now);
+        cache.insert("second.example", vec![ip2], now);
+        // Touch first.example so second.example becomes the LRU entry
+        assert_eq!(cache.get_valid("first.example", now), Some(vec![ip1]));
+        cache.insert("third.example", vec![ip3], now);
+        assert_eq!(cache.get_valid("first.example", now), Some(vec![ip1]));
+        assert_eq!(cache.get_valid("second.example", now), None);
+        assert_eq!(cache.get_valid("third.example", now), Some(vec![ip3]));
+    }

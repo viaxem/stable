@@ -18,6 +18,7 @@ import {
   supportsGeminiMinimalThinking,
 } from './config';
 import {
+  classifyProxyErrorStatus,
   openSseStream,
   readNodeBodyCapped,
   requestPinnedUpstream,
@@ -55,7 +56,11 @@ export function createGeminiClient(overrideApiKey?: string): GoogleGenAI {
   const apiKey = resolveGeminiApiKey(overrideApiKey);
   const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
   const cached = geminiClientCache.get(keyHash);
-  if (cached) return cached;
+  if (cached) {
+    geminiClientCache.delete(keyHash);
+    geminiClientCache.set(keyHash, cached);
+    return cached;
+  }
   if (geminiClientCache.size >= MAX_CACHED_GEMINI_CLIENTS) {
     const oldest = geminiClientCache.keys().next().value;
     if (oldest !== undefined) geminiClientCache.delete(oldest);
@@ -331,7 +336,8 @@ export function registerGeminiRoutes(app: express.Express): void {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to list Gemini models.';
-      res.status(400).json({ error: sanitizeUpstreamError(msg, 400) });
+      const status = classifyProxyErrorStatus(err);
+      res.status(status).json({ error: sanitizeUpstreamError(msg, status) });
     } finally {
       releaseProxySlot();
     }
@@ -690,9 +696,14 @@ export function registerGeminiRoutes(app: express.Express): void {
       }
       const finalMessage = abortMessage || message;
       if (!res.headersSent) {
-        const status = /maximum allowed length|invalid HTTP header|Unsupported Gemini/i.test(finalMessage)
-          ? 400
-          : 500;
+        const classified = classifyProxyErrorStatus(err);
+        const status = abortMessage
+          ? 504
+          : /maximum allowed length|invalid HTTP header|Unsupported Gemini/i.test(finalMessage)
+            ? 400
+            : classified !== 400
+              ? classified
+              : 500;
         res.status(status).json({ error: sanitizeUpstreamError(finalMessage, status) });
       } else if (!closed && !res.destroyed && !res.writableEnded) {
         try {

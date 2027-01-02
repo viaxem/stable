@@ -67,6 +67,8 @@ function getPinnedAgent(params: {
   const existing = pinnedAgents.get(key);
   if (existing) {
     existing.lastUsed = now;
+    pinnedAgents.delete(key);
+    pinnedAgents.set(key, existing);
     return existing.agent;
   }
   for (const [k, entry] of pinnedAgents) {
@@ -294,6 +296,9 @@ const UPSTREAM_BAD_GATEWAY_CODES = new Set([
 ]);
 
 export function classifyProxyErrorStatus(err: unknown): 400 | 502 | 504 {
+  if (err instanceof SyntaxError) {
+    return 502;
+  }
   if (err && typeof err === 'object') {
     const name = String((err as Error).name ?? '');
     const code = String((err as NodeJS.ErrnoException).code ?? '');

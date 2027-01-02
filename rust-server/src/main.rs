@@ -250,7 +250,17 @@ async fn main() {
     let is_cloud_run = env::var("K_SERVICE")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .is_some();
+        .is_some()
+        || env::var("APP_URL")
+            .ok()
+            .and_then(|s| Url::parse(s.trim()).ok())
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+            .map(|h| {
+                h.ends_with(".run.app")
+                    || h.starts_with("ais-dev-")
+                    || h.starts_with("ais-pre-")
+            })
+            .unwrap_or(false);
 
     let trust_proxy_hops = parse_trust_proxy_hops(
         env::var("TRUST_PROXY").ok().as_deref(),

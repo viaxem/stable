@@ -118,8 +118,104 @@ export function downloadNeuralTtsAsset(options: {
   };
 }
 
+export function downloadKokoroPack(
+  voiceId: string,
+  onProgress?: (pct: number, label?: string) => void
+): { promise: Promise<{ bytes: number }>; cancel: () => void } {
+  const id = `dlk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const worker = getTtsWorker();
+  const voiceSpec = KOKORO_VOICES.find((v) => v.id === voiceId) ?? KOKORO_VOICES[0];
+  if (!worker) {
+    return {
+      promise: Promise.reject(new Error('Web Workers are unavailable in this browser.')),
+      cancel: () => {},
+    };
+  }
+  const promise = new Promise<{ bytes: number }>((resolve, reject) => {
+    workerWaiters.set(id, (msg) => {
+      if (msg.type === 'progress') {
+        onProgress?.(Number(msg.pct || 0), typeof msg.label === 'string' ? msg.label : undefined);
+      } else if (msg.type === 'download_done') {
+        workerWaiters.delete(id);
+        resolve({ bytes: Number(msg.bytes || 0) });
+      } else if (msg.type === 'cancelled') {
+        workerWaiters.delete(id);
+        reject(new Error('Download cancelled.'));
+      } else if (msg.type === 'error') {
+        workerWaiters.delete(id);
+        reject(new Error(String(msg.error || 'Kokoro download failed.')));
+      }
+    });
+    worker.postMessage({
+      type: 'download_kokoro',
+      id,
+      voiceId: voiceSpec.id,
+      voiceUrl: voiceSpec.downloadUrl,
+      label: voiceSpec.label,
+    });
+  });
+  return {
+    promise,
+    cancel: () => {
+      worker.postMessage({ type: 'cancel', id });
+      workerWaiters.delete(id);
+    },
+  };
+}
+
+export function downloadPiperPack(
+  voiceId: string,
+  onProgress?: (pct: number, label?: string) => void
+): { promise: Promise<{ bytes: number }>; cancel: () => void } {
+  const id = `dlp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const worker = getTtsWorker();
+  const voiceSpec = PIPER_VOICES.find((v) => v.id === voiceId) ?? PIPER_VOICES[0];
+  if (!worker) {
+    return {
+      promise: Promise.reject(new Error('Web Workers are unavailable in this browser.')),
+      cancel: () => {},
+    };
+  }
+  const promise = new Promise<{ bytes: number }>((resolve, reject) => {
+    workerWaiters.set(id, (msg) => {
+      if (msg.type === 'progress') {
+        onProgress?.(Number(msg.pct || 0), typeof msg.label === 'string' ? msg.label : undefined);
+      } else if (msg.type === 'download_done') {
+        workerWaiters.delete(id);
+        resolve({ bytes: Number(msg.bytes || 0) });
+      } else if (msg.type === 'cancelled') {
+        workerWaiters.delete(id);
+        reject(new Error('Download cancelled.'));
+      } else if (msg.type === 'error') {
+        workerWaiters.delete(id);
+        reject(new Error(String(msg.error || 'Piper download failed.')));
+      }
+    });
+    worker.postMessage({
+      type: 'download_piper',
+      id,
+      voiceId: voiceSpec.id,
+      onnxUrl: voiceSpec.downloadUrl,
+      jsonUrl: voiceSpec.jsonConfigUrl || `${voiceSpec.downloadUrl}.json`,
+      label: voiceSpec.label,
+    });
+  });
+  return {
+    promise,
+    cancel: () => {
+      worker.postMessage({ type: 'cancel', id });
+      workerWaiters.delete(id);
+    },
+  };
+}
+
 export function stopAllSpeech(): void {
   activePipelineRunId += 1;
+  for (const [id, fn] of workerWaiters.entries()) {
+    if (id.startsWith('syn_')) {
+      fn({ type: 'cancelled', id });
+    }
+  }
   if (ttsWorkerInstance) {
     try {
       ttsWorkerInstance.postMessage({ type: 'cancel' });
@@ -304,8 +400,10 @@ export async function speakWithOpenAiTts(options: {
 async function tryWorkerNeuralTts(
   engine: 'kokoro' | 'piper',
   text: string,
-  voiceId: string
-): Promise<{ ok: false; reason: string }> {
+  voiceId: string,
+  speed = 1.0,
+  onProgress?: (label: string, pct: number) => void
+): Promise<{ ok: true; blob: Blob } | { ok: false; reason: string }> {
   const worker = getTtsWorker();
   if (!worker) return { ok: false, reason: 'Web Workers are unavailable in this browser.' };
   const id = `syn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -315,23 +413,46 @@ async function tryWorkerNeuralTts(
       : PIPER_VOICES.find((v) => v.id === voiceId);
 
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
-      workerWaiters.delete(id);
-      resolve({ ok: false, reason: `${engine} worker timed out.` });
-    }, 3000);
+    let timer = 0;
+    const armTimer = (ms: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        workerWaiters.delete(id);
+        worker.postMessage({ type: 'cancel', id });
+        resolve({ ok: false, reason: `${engine} worker timed out.` });
+      }, ms);
+    };
+
+    armTimer(45_000);
     workerWaiters.set(id, (msg) => {
+      if (msg.type === 'progress') {
+        armTimer(45_000);
+        onProgress?.(String(msg.label || engine), Number(msg.pct || 0));
+        return;
+      }
       window.clearTimeout(timer);
       workerWaiters.delete(id);
+      if (msg.type === 'audio' && msg.wavBuffer instanceof ArrayBuffer) {
+        resolve({ ok: true, blob: new Blob([msg.wavBuffer], { type: 'audio/wav' }) });
+        return;
+      }
+      if (msg.type === 'cancelled') {
+        resolve({ ok: false, reason: 'Speech cancelled.' });
+        return;
+      }
       resolve({ ok: false, reason: String(msg.reason || msg.error || `${engine} unavailable.`) });
     });
+
     worker.postMessage({
       type: 'synthesize',
       id,
       engine,
       text,
       voiceId,
+      speed,
       modelUrl: engine === 'kokoro' ? KOKORO_BASE_MODEL_URL : undefined,
       voiceUrl: voiceSpec?.downloadUrl,
+      voiceConfigUrl: voiceSpec?.jsonConfigUrl,
     });
   });
 }
@@ -373,6 +494,7 @@ export interface SmartVoicePipelineOptions {
   openAiBaseUrl?: string;
   openAiApiKey?: string;
   accessToken?: string;
+  onProgress?: (label: string, pct: number) => void;
   onEngineUsed?: (engine: TtsEngineId, note?: string) => void;
   onEnd?: () => void;
   onError?: (err: string) => void;
@@ -381,7 +503,7 @@ export interface SmartVoicePipelineOptions {
 /**
  * Runs the cascading Smart Voice Pipeline across:
  * Kokoro worker -> Piper fallback -> Chatterbox Remote -> OpenAI-Compat -> Browser Speech.
- * Uses sentence-boundary chunking and lookahead pre-synthesis for remote engines.
+ * Uses sentence-boundary chunking and lookahead pre-synthesis for neural & remote engines.
  */
 export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions): Promise<void> {
   const sentences = options.settings.ttsSentenceChunking !== false
@@ -416,9 +538,35 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
           engine === 'kokoro'
             ? (options.character?.kokoroVoice || options.settings.kokoroVoice || 'af_heart')
             : (options.character?.piperVoice || options.settings.piperVoice || 'en_US-lessac-medium');
-        const res = await tryWorkerNeuralTts(engine, sentences[0], voiceId);
-        recordReason(engine, res.reason);
-        continue;
+        const speed = options.character?.ttsRate ?? 1.0;
+        let currentRes = await tryWorkerNeuralTts(
+          engine,
+          sentences[0],
+          voiceId,
+          speed,
+          options.onProgress
+        );
+        if (!currentRes.ok) {
+          recordReason(engine, currentRes.reason);
+          continue;
+        }
+        options.onEngineUsed?.(engine);
+        for (let i = 0; i < sentences.length; i++) {
+          if (runId !== activePipelineRunId) return;
+          if (!currentRes.ok) {
+            throw new Error(currentRes.reason);
+          }
+          const nextPromise =
+            i + 1 < sentences.length
+              ? tryWorkerNeuralTts(engine, sentences[i + 1], voiceId, speed)
+              : null;
+          await playAudioBlob(currentRes.blob, runId);
+          if (nextPromise) {
+            currentRes = await nextPromise;
+          }
+        }
+        if (runId === activePipelineRunId) options.onEnd?.();
+        return;
       }
 
       if (engine === 'chatterbox') {

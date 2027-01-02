@@ -99,7 +99,18 @@ export default defineConfig(() => {
           collectPrecacheFiles(path.join(distDir, 'assets'), distDir, assetUrls);
           collectPrecacheFiles(distAssets, distDir, assetUrls);
           for (const url of assetUrls) {
-            if (url.includes('rustBlueprint-')) continue;
+            if (
+              url.includes('rustBlueprint-') ||
+              url.includes('ttsWorker') ||
+              url.includes('kokoro') ||
+              url.includes('transformers') ||
+              url.includes('phonemizer') ||
+              url.includes('ort.') ||
+              url.includes('ort-') ||
+              url.includes('onnx')
+            ) {
+              continue;
+            }
             precacheSet.add(url);
           }
 

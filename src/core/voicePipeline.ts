@@ -12,6 +12,9 @@
 import type { TtsEngineId, UserSettings } from '../types/sable';
 
 export const NEURAL_TTS_CACHE_NAME = 'stable-neural-tts-v1';
+export const KOKORO_VOICES_CACHE_NAME = 'kokoro-voices';
+export const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
+export const KOKORO_MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 
 export interface NeuralVoiceSpec {
   id: string;
@@ -20,6 +23,7 @@ export interface NeuralVoiceSpec {
   lang: string;
   approxMb: number;
   downloadUrl: string;
+  jsonConfigUrl?: string;
 }
 
 export const KOKORO_VOICES: NeuralVoiceSpec[] = [
@@ -48,6 +52,46 @@ export const KOKORO_VOICES: NeuralVoiceSpec[] = [
     downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_sky.bin',
   },
   {
+    id: 'af_nova',
+    label: 'Nova (US, bright)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_nova.bin',
+  },
+  {
+    id: 'af_sarah',
+    label: 'Sarah (US, calm)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_sarah.bin',
+  },
+  {
+    id: 'af_nicole',
+    label: 'Nicole (US, whisper)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_nicole.bin',
+  },
+  {
+    id: 'af_kore',
+    label: 'Kore (US, clear)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_kore.bin',
+  },
+  {
+    id: 'af_alloy',
+    label: 'Alloy (US, balanced)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_alloy.bin',
+  },
+  {
     id: 'am_adam',
     label: 'Adam (US, baritone)',
     engine: 'kokoro',
@@ -64,6 +108,22 @@ export const KOKORO_VOICES: NeuralVoiceSpec[] = [
     downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_michael.bin',
   },
   {
+    id: 'am_fenrir',
+    label: 'Fenrir (US, deep)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_fenrir.bin',
+  },
+  {
+    id: 'am_onyx',
+    label: 'Onyx (US, warm bass)',
+    engine: 'kokoro',
+    lang: 'en-US',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_onyx.bin',
+  },
+  {
     id: 'bf_emma',
     label: 'Emma (UK, clear)',
     engine: 'kokoro',
@@ -72,12 +132,28 @@ export const KOKORO_VOICES: NeuralVoiceSpec[] = [
     downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_emma.bin',
   },
   {
+    id: 'bf_isabella',
+    label: 'Isabella (UK, gentle)',
+    engine: 'kokoro',
+    lang: 'en-GB',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bf_isabella.bin',
+  },
+  {
     id: 'bm_george',
     label: 'George (UK, narrator)',
     engine: 'kokoro',
     lang: 'en-GB',
     approxMb: 1,
     downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bm_george.bin',
+  },
+  {
+    id: 'bm_lewis',
+    label: 'Lewis (UK, calm)',
+    engine: 'kokoro',
+    lang: 'en-GB',
+    approxMb: 1,
+    downloadUrl: 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/bm_lewis.bin',
   },
 ];
 
@@ -89,6 +165,7 @@ export const PIPER_VOICES: NeuralVoiceSpec[] = [
     lang: 'en-US',
     approxMb: 60,
     downloadUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx',
+    jsonConfigUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json',
   },
   {
     id: 'en_US-amy-medium',
@@ -97,6 +174,7 @@ export const PIPER_VOICES: NeuralVoiceSpec[] = [
     lang: 'en-US',
     approxMb: 60,
     downloadUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx',
+    jsonConfigUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json',
   },
   {
     id: 'en_US-ryan-medium',
@@ -105,6 +183,7 @@ export const PIPER_VOICES: NeuralVoiceSpec[] = [
     lang: 'en-US',
     approxMb: 60,
     downloadUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx',
+    jsonConfigUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json',
   },
   {
     id: 'en_GB-alba-medium',
@@ -113,6 +192,7 @@ export const PIPER_VOICES: NeuralVoiceSpec[] = [
     lang: 'en-GB',
     approxMb: 60,
     downloadUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx',
+    jsonConfigUrl: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json',
   },
 ];
 
@@ -312,6 +392,70 @@ export function formatFriendlyTtsError(raw: unknown): string {
   return single.length > 180 ? `${single.slice(0, 177)}...` : single;
 }
 
+/**
+ * Encodes mono float PCM samples [-1, 1] into a standard 44-byte RIFF/WAVE PCM16 ArrayBuffer.
+ */
+export function encodePcmFloatToWav(samples: ArrayLike<number>, sampleRate = 22050): ArrayBuffer {
+  const safeRate = Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(sampleRate) : 22050;
+  const numSamples = samples.length;
+  const dataBytes = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM subchunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, safeRate, true);
+  view.setUint32(28, safeRate * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, Number(samples[i]) || 0));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+  return buf;
+}
+
+/**
+ * Converts eSpeak IPA phoneme lines into Piper VITS phoneme IDs (`^` + interspersed `_` + `$`).
+ */
+export function piperTextToPhonemeIds(
+  phonemeLines: string[],
+  phonemeIdMap: Record<string, number[]>
+): number[] {
+  const pad = Array.isArray(phonemeIdMap._) ? phonemeIdMap._ : [0];
+  const bos = Array.isArray(phonemeIdMap['^']) ? phonemeIdMap['^'] : [1];
+  const eos = Array.isArray(phonemeIdMap.$) ? phonemeIdMap.$ : [2];
+
+  const joined = phonemeLines
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+  const ids: number[] = [...bos, ...pad];
+
+  for (const ch of Array.from(joined)) {
+    const mapped = phonemeIdMap[ch];
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      ids.push(...mapped, ...pad);
+    }
+  }
+  ids.push(...eos);
+  return ids;
+}
+
 export interface NeuralCacheSummary {
   cachedUrls: string[];
   totalBytes: number;
@@ -324,26 +468,54 @@ export async function getNeuralVoiceCacheSummary(): Promise<NeuralCacheSummary> 
     return { cachedUrls: [], totalBytes: 0, hasKokoroModel: false, cachedVoices: [] };
   }
   try {
-    const cache = await caches.open(NEURAL_TTS_CACHE_NAME);
-    const keys = await cache.keys();
+    const urlSet = new Set<string>();
+    const voiceSet = new Set<string>();
     let totalBytes = 0;
-    const cachedUrls: string[] = [];
-    const cachedVoices: string[] = [];
     let hasKokoroModel = false;
 
-    for (const req of keys) {
-      cachedUrls.push(req.url);
-      if (req.url === KOKORO_BASE_MODEL_URL) hasKokoroModel = true;
-      const kMatch = KOKORO_VOICES.find((v) => v.downloadUrl === req.url);
-      if (kMatch) cachedVoices.push(`kokoro:${kMatch.id}`);
-      const pMatch = PIPER_VOICES.find((v) => v.downloadUrl === req.url);
-      if (pMatch) cachedVoices.push(`piper:${pMatch.id}`);
-      const resp = await cache.match(req);
-      const len = Number.parseInt(resp?.headers.get('content-length') || '0', 10);
-      if (Number.isFinite(len) && len > 0) totalBytes += len;
-    }
+    const inspectCache = async (name: string, filterKokoroOnly: boolean) => {
+      const cache = await caches.open(name);
+      const keys = await cache.keys();
+      for (const req of keys) {
+        if (filterKokoroOnly && !req.url.includes('Kokoro-82M')) continue;
+        urlSet.add(req.url);
+        if (
+          req.url === KOKORO_BASE_MODEL_URL ||
+          (req.url.includes('Kokoro-82M') && /\.onnx(?:_data)?(?:[?#]|$)/i.test(req.url))
+        ) {
+          hasKokoroModel = true;
+        }
+        const kMatch = KOKORO_VOICES.find((v) => v.downloadUrl === req.url);
+        if (kMatch) voiceSet.add(`kokoro:${kMatch.id}`);
+        const pMatch = PIPER_VOICES.find((v) => v.downloadUrl === req.url);
+        if (pMatch) voiceSet.add(`piper:${pMatch.id}`);
 
-    return { cachedUrls, totalBytes, hasKokoroModel, cachedVoices };
+        const resp = await cache.match(req);
+        if (!resp) continue;
+        const len = Number.parseInt(resp.headers.get('content-length') || '0', 10);
+        if (Number.isFinite(len) && len > 0) {
+          totalBytes += len;
+        } else {
+          try {
+            const b = await resp.clone().blob();
+            totalBytes += b.size;
+          } catch {
+            // ignore opaque/unreadable response size
+          }
+        }
+      }
+    };
+
+    await inspectCache(NEURAL_TTS_CACHE_NAME, false);
+    await inspectCache(KOKORO_VOICES_CACHE_NAME, false);
+    await inspectCache(TRANSFORMERS_CACHE_NAME, true);
+
+    return {
+      cachedUrls: Array.from(urlSet),
+      totalBytes,
+      hasKokoroModel,
+      cachedVoices: Array.from(voiceSet),
+    };
   } catch {
     return { cachedUrls: [], totalBytes: 0, hasKokoroModel: false, cachedVoices: [] };
   }
@@ -353,6 +525,18 @@ export async function clearNeuralVoiceCache(): Promise<void> {
   if (typeof caches === 'undefined') return;
   try {
     await caches.delete(NEURAL_TTS_CACHE_NAME);
+    await caches.delete(KOKORO_VOICES_CACHE_NAME);
+    const tfCache = await caches.open(TRANSFORMERS_CACHE_NAME);
+    const keys = await tfCache.keys();
+    await Promise.all(
+      keys
+        .filter((req) => req.url.includes('Kokoro-82M'))
+        .map((req) => tfCache.delete(req))
+    );
+    const remaining = await tfCache.keys();
+    if (remaining.length === 0) {
+      await caches.delete(TRANSFORMERS_CACHE_NAME);
+    }
   } catch {
     // ignore
   }

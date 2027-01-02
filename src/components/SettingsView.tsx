@@ -17,7 +17,7 @@ import {
   Store,
   Trash2,
 } from 'lucide-react';
-import { Volume2 } from 'lucide-react';
+import { Play, Square, Volume2 } from 'lucide-react';
 import type { ThemeId, UserSettings } from '../types/sable';
 import type { OutriderSettingsCategory } from '../types/stable';
 import { findMatchingCssPresetMeta, type CustomCssPreset } from '../core/cssPresetMeta';
@@ -25,6 +25,8 @@ import { deferredDownload } from '../core/media';
 import {
   DEFAULT_CUSTOM_CSS,
   applyLayoutPresetToSettings,
+  getAccessToken,
+  resolveSecretKey,
   THEME_OPTIONS,
   type SableStoreState,
 } from '../services/storage';
@@ -32,14 +34,18 @@ import { BetaLabel } from './BetaLabel';
 import { PWAInstallButton } from './PWAControls';
 import { StableHorseLogo } from './StableHorseLogo';
 import {
-  KOKORO_BASE_MODEL_URL,
   KOKORO_VOICES,
   PIPER_VOICES,
   clearNeuralVoiceCache,
   getNeuralVoiceCacheSummary,
   type NeuralCacheSummary,
 } from '../core/voicePipeline';
-import { downloadNeuralTtsAsset } from '../services/audioService';
+import {
+  downloadKokoroPack,
+  downloadPiperPack,
+  speakWithSmartPipeline,
+  stopAllSpeech,
+} from '../services/audioService';
 const RustBlueprintPanel = lazy(() =>
   import('./RustBlueprintPanel').then((m) => ({ default: m.RustBlueprintPanel }))
 );
@@ -187,11 +193,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [voiceCache, setVoiceCache] = useState<NeuralCacheSummary | null>(null);
   const [voiceDlLabel, setVoiceDlLabel] = useState<string | null>(null);
   const [voiceDlPct, setVoiceDlPct] = useState(0);
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
 
   useEffect(() => {
     if (!draft.enableVoiceAndAudio) return;
     void getNeuralVoiceCacheSummary().then(setVoiceCache);
   }, [draft.enableVoiceAndAudio]);
+
+  useEffect(() => {
+    return () => {
+      stopAllSpeech();
+    };
+  }, []);
 
   const isDirty =
     Boolean(draft.enableVoiceAndAudio) !== Boolean(settings.enableVoiceAndAudio) ||
@@ -656,12 +669,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
                       {voiceCache
-                        ? `${(voiceCache.totalBytes / (1024 * 1024)).toFixed(1)} MB cached · ${voiceCache.cachedVoices.length} voice(s)`
+                        ? `${voiceCache.hasKokoroModel ? 'Kokoro model ready · ' : ''}${(voiceCache.totalBytes / (1024 * 1024)).toFixed(1)} MB cached · ${voiceCache.cachedVoices.length} voice(s)`
                         : 'Checking cache...'}
                     </span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    Voice packs download and cache locally for upcoming in-browser ONNX/WASM playback. This strict-CSP build does not bundle a WASM runtime yet, so live speech uses Chatterbox Remote, OpenAI-Compat Audio (when keyed or local), or Browser Web Speech.
+                    Runs 100% locally in your browser after download — no external server hosting needed. Pick Kokoro or Piper, click Download, and press Test Voice or Read Aloud in chat.
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
@@ -704,24 +717,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="button"
                       disabled={Boolean(voiceDlLabel)}
                       onClick={async () => {
-                        const voiceSpec = KOKORO_VOICES.find((v) => v.id === (draft.kokoroVoice ?? 'af_heart')) ?? KOKORO_VOICES[0];
+                        const voiceId = draft.kokoroVoice ?? 'af_heart';
                         try {
-                          setVoiceDlLabel('Kokoro voice');
+                          setVoiceDlLabel('Kokoro');
                           setVoiceDlPct(0);
-                          await downloadNeuralTtsAsset({
-                            url: voiceSpec.downloadUrl,
-                            label: voiceSpec.label,
-                            onProgress: (pct) => setVoiceDlPct(pct),
-                          }).promise;
-                          setVoiceDlLabel('Kokoro model');
-                          setVoiceDlPct(0);
-                          await downloadNeuralTtsAsset({
-                            url: KOKORO_BASE_MODEL_URL,
-                            label: 'Kokoro-82M Quantized',
-                            onProgress: (pct) => setVoiceDlPct(pct),
+                          await downloadKokoroPack(voiceId, (pct) => {
+                            setVoiceDlPct(pct);
                           }).promise;
                           setVoiceCache(await getNeuralVoiceCacheSummary());
-                          onNotify('Cached Kokoro voice pack locally.');
+                          onNotify('Kokoro voice pack ready — press Test Voice or Read Aloud to play locally.');
                         } catch (err) {
                           onNotify(err instanceof Error ? err.message : 'Download failed.');
                         } finally {
@@ -732,23 +736,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 font-mono-tabular"
                     >
                       <Download className="w-3 h-3 text-[var(--accent)]" />
-                      {voiceDlLabel ? `${voiceDlLabel} ${voiceDlPct}%` : 'Download Kokoro Pack'}
+                      {voiceDlLabel === 'Kokoro' ? `Kokoro ${voiceDlPct}%` : 'Download Kokoro Pack'}
                     </button>
                     <button
                       type="button"
                       disabled={Boolean(voiceDlLabel)}
                       onClick={async () => {
-                        const voiceSpec = PIPER_VOICES.find((v) => v.id === (draft.piperVoice ?? 'en_US-lessac-medium')) ?? PIPER_VOICES[0];
+                        const voiceId = draft.piperVoice ?? 'en_US-lessac-medium';
                         try {
-                          setVoiceDlLabel('Piper voice');
+                          setVoiceDlLabel('Piper');
                           setVoiceDlPct(0);
-                          await downloadNeuralTtsAsset({
-                            url: voiceSpec.downloadUrl,
-                            label: voiceSpec.label,
-                            onProgress: (pct) => setVoiceDlPct(pct),
+                          await downloadPiperPack(voiceId, (pct) => {
+                            setVoiceDlPct(pct);
                           }).promise;
                           setVoiceCache(await getNeuralVoiceCacheSummary());
-                          onNotify('Cached Piper fallback voice locally.');
+                          onNotify('Piper voice ready — press Test Voice or Read Aloud to play locally.');
                         } catch (err) {
                           onNotify(err instanceof Error ? err.message : 'Download failed.');
                         } finally {
@@ -756,10 +758,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           setVoiceDlPct(0);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50 font-mono-tabular"
                     >
                       <Download className="w-3 h-3" />
-                      Download Piper
+                      {voiceDlLabel === 'Piper' ? `Piper ${voiceDlPct}%` : 'Download Piper'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(voiceDlLabel)}
+                      onClick={() => {
+                        if (isTestingVoice) {
+                          stopAllSpeech();
+                          setIsTestingVoice(false);
+                          return;
+                        }
+                        setIsTestingVoice(true);
+                        const openAiBaseUrl = store.backendConfig.openaiCompat.baseUrl.trim();
+                        const openAiApiKey = resolveSecretKey(
+                          store.secrets,
+                          store.backendConfig.openaiCompat.secretId,
+                          store.backendConfig.openaiCompat.apiKey
+                        );
+                        void speakWithSmartPipeline({
+                          text: 'Hello! This is how your selected voice sounds in Stable.',
+                          settings: draft,
+                          openAiBaseUrl,
+                          openAiApiKey,
+                          accessToken: getAccessToken(),
+                          onEngineUsed: (engine, note) => {
+                            if (note && engine === 'browser' && draft.ttsProvider !== 'browser') {
+                              onNotify(`Using Browser Speech fallback: ${note}`);
+                            }
+                            if (engine === 'kokoro' || engine === 'piper') {
+                              void getNeuralVoiceCacheSummary().then(setVoiceCache);
+                            }
+                          },
+                          onEnd: () => setIsTestingVoice(false),
+                          onError: (msg) => {
+                            setIsTestingVoice(false);
+                            onNotify(msg);
+                          },
+                        }).catch((err) => {
+                          setIsTestingVoice(false);
+                          onNotify(err instanceof Error ? err.message : 'Voice test failed.');
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50"
+                    >
+                      {isTestingVoice ? (
+                        <>
+                          <Square className="w-3 h-3 text-[var(--accent)] fill-current" />
+                          Stop Test
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3 h-3 text-[var(--accent)]" />
+                          Test Voice
+                        </>
+                      )}
                     </button>
                     {voiceCache && voiceCache.cachedUrls.length > 0 && (
                       <button

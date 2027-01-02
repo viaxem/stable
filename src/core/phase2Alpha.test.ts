@@ -23,9 +23,13 @@ import {
   resolveMoodSprite,
 } from './vnExpressions';
 import {
+  KOKORO_VOICES,
+  PIPER_VOICES,
   canAttemptOpenAiTts,
   clampChatterboxExaggeration,
+  encodePcmFloatToWav,
   formatFriendlyTtsError,
+  piperTextToPhonemeIds,
   resolveVoiceCascade,
   splitIntoSentences,
 } from './voicePipeline';
@@ -228,6 +232,37 @@ describe('v0.1.2-alpha Phase 2 tests', () => {
         formatFriendlyTtsError('Kokoro assets are cached locally.'),
         'Kokoro assets are cached locally.'
       );
+    });
+
+    it('encodes mono float PCM to a valid RIFF/WAVE header and maps Piper phoneme IDs cleanly', () => {
+      const wav = encodePcmFloatToWav(new Float32Array([-1.5, 0, 1.5]), 24000);
+      assert.equal(wav.byteLength, 44 + 6);
+      const view = new DataView(wav);
+      const magic = String.fromCharCode(
+        view.getUint8(0),
+        view.getUint8(1),
+        view.getUint8(2),
+        view.getUint8(3)
+      );
+      assert.equal(magic, 'RIFF');
+      assert.equal(view.getUint32(24, true), 24000);
+      assert.equal(view.getInt16(44, true), -32768);
+      assert.equal(view.getInt16(46, true), 0);
+      assert.equal(view.getInt16(48, true), 32767);
+
+      const ids = piperTextToPhonemeIds(['hi'], {
+        _: [0],
+        '^': [1],
+        $: [2],
+        h: [10],
+        i: [11],
+      });
+      assert.deepEqual(ids, [1, 0, 10, 0, 11, 0, 2]);
+
+      assert.ok(KOKORO_VOICES.length >= 16);
+      for (const pv of PIPER_VOICES) {
+        assert.ok(pv.jsonConfigUrl?.endsWith('.onnx.json'));
+      }
     });
   });
 

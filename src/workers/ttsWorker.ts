@@ -128,13 +128,13 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
       return;
     }
 
-    // Pure-CSP worker does not bundle heavy ONNX/WASM runtime by default; notify cascade
-    // cleanly so playback continues seamlessly via Chatterbox / OpenAI / Web Speech.
+    // Pure-CSP worker does not bundle an ONNX/WASM runtime yet; report cleanly
+    // so playback continues via Chatterbox Remote, keyed/local OpenAI, or Browser Speech.
     post({
       type: 'synth_fallback',
       id: msg.id,
       engine: msg.engine,
-      reason: `${msg.engine === 'kokoro' ? 'Kokoro' : 'Piper'} assets are cached locally; configure Chatterbox Remote or Browser Speech for playback in strict-CSP builds.`,
+      reason: `${msg.engine === 'kokoro' ? 'Kokoro' : 'Piper'} assets are cached, but local ONNX/WASM inference is not active in this strict-CSP build.`,
     });
   } catch (err) {
     post({

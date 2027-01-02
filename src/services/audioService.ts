@@ -14,7 +14,9 @@ import {
   KOKORO_BASE_MODEL_URL,
   KOKORO_VOICES,
   PIPER_VOICES,
+  canAttemptOpenAiTts,
   clampChatterboxExaggeration,
+  formatFriendlyTtsError,
   resolveVoiceCascade,
   splitIntoSentences,
 } from '../core/voicePipeline';
@@ -225,7 +227,7 @@ async function fetchProxySpeechBlob(options: {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error || `Speech synthesis failed (${res.status}).`);
+    throw new Error(formatFriendlyTtsError(err?.error || `Speech synthesis failed (${res.status}).`));
   }
   return res.blob();
 }
@@ -394,7 +396,17 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
   const chatterboxUrl = (options.settings.chatterboxUrl ?? '').trim();
   const chatterboxVoice = options.character?.chatterboxVoice || options.settings.chatterboxVoice || 'default';
   const openAiUrl = (options.openAiBaseUrl ?? '').trim();
+  const primaryEngine = cascade[0];
+  let primaryReason: string | null = null;
   let lastError = 'No voice engine succeeded.';
+
+  const recordReason = (engine: TtsEngineId, reason: string) => {
+    const clean = formatFriendlyTtsError(reason);
+    lastError = clean;
+    if (engine === primaryEngine && !primaryReason) {
+      primaryReason = clean;
+    }
+  };
 
   for (const engine of cascade) {
     if (runId !== activePipelineRunId) return;
@@ -405,13 +417,13 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
             ? (options.character?.kokoroVoice || options.settings.kokoroVoice || 'af_heart')
             : (options.character?.piperVoice || options.settings.piperVoice || 'en_US-lessac-medium');
         const res = await tryWorkerNeuralTts(engine, sentences[0], voiceId);
-        lastError = res.reason;
+        recordReason(engine, res.reason);
         continue;
       }
 
       if (engine === 'chatterbox') {
         if (!chatterboxUrl) {
-          lastError = 'Chatterbox Remote URL is not configured.';
+          recordReason(engine, 'Chatterbox Remote URL is not configured.');
           continue;
         }
         options.onEngineUsed?.('chatterbox');
@@ -450,8 +462,13 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
       }
 
       if (engine === 'openai') {
-        if (!openAiUrl) {
-          lastError = 'OpenAI-compatible audio endpoint is not configured.';
+        if (!canAttemptOpenAiTts(openAiUrl, options.openAiApiKey)) {
+          recordReason(
+            engine,
+            openAiUrl
+              ? 'OpenAI-compatible TTS skipped (no API key configured for remote endpoint).'
+              : 'OpenAI-compatible audio endpoint is not configured.'
+          );
           continue;
         }
         options.onEngineUsed?.('openai');
@@ -486,7 +503,8 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
       }
 
       if (engine === 'browser') {
-        options.onEngineUsed?.('browser', cascade[0] !== 'browser' ? lastError : undefined);
+        const note = primaryEngine !== 'browser' ? (primaryReason ?? lastError) : undefined;
+        options.onEngineUsed?.('browser', note);
         for (let i = 0; i < sentences.length; i++) {
           if (runId !== activePipelineRunId) return;
           await speakSentenceBrowser(sentences[i], options.character, runId);
@@ -495,13 +513,14 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
         return;
       }
     } catch (err) {
-      lastError = err instanceof Error ? err.message : `${engine} failed.`;
+      recordReason(engine, err instanceof Error ? err.message : `${engine} failed.`);
     }
   }
 
   if (runId === activePipelineRunId) {
-    options.onError?.(lastError);
-    throw new Error(lastError);
+    const finalMsg = primaryReason ?? lastError;
+    options.onError?.(finalMsg);
+    throw new Error(finalMsg);
   }
 }
 

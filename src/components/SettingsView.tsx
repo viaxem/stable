@@ -660,6 +660,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         : 'Checking cache...'}
                     </span>
                   </div>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    Voice packs download and cache locally for upcoming in-browser ONNX/WASM playback. This strict-CSP build does not bundle a WASM runtime yet, so live speech uses Chatterbox Remote, OpenAI-Compat Audio (when keyed or local), or Browser Web Speech.
+                  </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1">

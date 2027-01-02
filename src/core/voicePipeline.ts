@@ -248,6 +248,70 @@ export function clampChatterboxExaggeration(raw: unknown): number {
   return Math.max(0.25, Math.min(2, Number(n.toFixed(2))));
 }
 
+/**
+ * Returns true only when an OpenAI-compatible TTS endpoint is worth calling:
+ * - Always requires a non-empty baseUrl
+ * - Requires an API key for non-loopback hosts so fallback cascades never emit
+ *   confusing "You didn't provide an API key" errors when users only meant to use
+ *   local neural voices or Browser Speech.
+ */
+export function canAttemptOpenAiTts(baseUrl?: string, apiKey?: string): boolean {
+  const urlStr = (baseUrl ?? '').trim();
+  if (!urlStr) return false;
+  if ((apiKey ?? '').trim()) return true;
+  try {
+    const parsed = new URL(urlStr);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.endsWith('.localhost') ||
+      /^127\./.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converts raw upstream/proxy TTS errors (including nested OpenAI JSON envelopes)
+ * into clean, concise plain-English messages suitable for toast notifications.
+ */
+export function formatFriendlyTtsError(raw: unknown): string {
+  const fallback = 'Speech synthesis failed.';
+  const text = (raw instanceof Error ? raw.message : String(raw ?? '')).trim();
+  if (!text) return fallback;
+
+  // Unwrap JSON envelopes like {"error":{"message":"..."}} or prefixed "Failed: {...}"
+  const jsonStart = text.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart)) as {
+        error?: { message?: unknown } | string;
+        message?: unknown;
+      };
+      const inner =
+        typeof parsed?.error === 'string'
+          ? parsed.error
+          : typeof parsed?.error?.message === 'string'
+            ? parsed.error.message
+            : typeof parsed?.message === 'string'
+              ? parsed.message
+              : '';
+      if (inner.trim()) {
+        const clean = inner.trim().replace(/\s+/g, ' ');
+        return clean.length > 180 ? `${clean.slice(0, 177)}...` : clean;
+      }
+    } catch {
+      // Fall through to plain-text sanitization
+    }
+  }
+
+  const single = text.replace(/\s+/g, ' ');
+  return single.length > 180 ? `${single.slice(0, 177)}...` : single;
+}
+
 export interface NeuralCacheSummary {
   cachedUrls: string[];
   totalBytes: number;

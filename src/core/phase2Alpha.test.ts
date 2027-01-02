@@ -23,7 +23,9 @@ import {
   resolveMoodSprite,
 } from './vnExpressions';
 import {
+  canAttemptOpenAiTts,
   clampChatterboxExaggeration,
+  formatFriendlyTtsError,
   resolveVoiceCascade,
   splitIntoSentences,
 } from './voicePipeline';
@@ -209,6 +211,23 @@ describe('v0.1.2-alpha Phase 2 tests', () => {
       assert.equal(clampChatterboxExaggeration(99), 2);
       assert.equal(clampChatterboxExaggeration(0.01), 0.25);
       assert.equal(clampChatterboxExaggeration(0.75), 0.75);
+
+      // Never attempt remote OpenAI TTS without an API key (allow loopback local servers)
+      assert.equal(canAttemptOpenAiTts('https://api.openai.com/v1', ''), false);
+      assert.equal(canAttemptOpenAiTts('https://api.openai.com/v1', 'sk-test'), true);
+      assert.equal(canAttemptOpenAiTts('http://127.0.0.1:8880/v1', ''), true);
+      assert.equal(canAttemptOpenAiTts('http://localhost:8000/v1', ''), true);
+      assert.equal(canAttemptOpenAiTts('', 'sk-test'), false);
+
+      // Unwrap nested upstream JSON error payloads into plain text
+      assert.equal(
+        formatFriendlyTtsError('{"error":{"message":"You didn\'t provide an API key."}}'),
+        "You didn't provide an API key."
+      );
+      assert.equal(
+        formatFriendlyTtsError('Kokoro assets are cached locally.'),
+        'Kokoro assets are cached locally.'
+      );
     });
   });
 

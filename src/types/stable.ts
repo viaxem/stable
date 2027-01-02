@@ -697,6 +697,7 @@ export interface QuickReplyItem {
 
 export type TokenizerFamilyPreference = 'auto' | 'o200k' | 'cl100k' | 'llama3' | 'claude' | 'gemma';
 export type TtsEngineId = 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser';
+export type TtsComputeBackend = 'auto' | 'webgpu' | 'wasm';
 
 export type RegexPlacement = 'user_input' | 'ai_output' | 'prompt' | 'display';
 
@@ -872,6 +873,8 @@ export interface UserSettings {
   showCompareSwipesButton?: boolean;
   /** TTS provider: 'kokoro', 'piper', 'chatterbox', 'openai', or 'browser' (Web Speech) */
   ttsProvider?: TtsEngineId;
+  /** v0.1.2-alpha: Compute backend for local neural TTS ('auto' prefers WebGPU when available, else WASM) */
+  ttsComputeBackend?: TtsComputeBackend;
   /** v0.1.2-alpha: Ordered engine cascade for Smart Voice Pipeline */
   ttsCascade?: TtsEngineId[];
   /** v0.1.2-alpha: Default Kokoro neural worker voice ID */

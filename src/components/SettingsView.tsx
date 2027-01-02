@@ -37,7 +37,9 @@ import {
   KOKORO_VOICES,
   PIPER_VOICES,
   clearNeuralVoiceCache,
+  detectWebGpuCapability,
   getNeuralVoiceCacheSummary,
+  resolveKokoroDownloadPlan,
   type NeuralCacheSummary,
 } from '../core/voicePipeline';
 import {
@@ -191,6 +193,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     : DEFAULT_CUSTOM_CSS;
 
   const [voiceCache, setVoiceCache] = useState<NeuralCacheSummary | null>(null);
+  const [webGpuInfo, setWebGpuInfo] = useState<{
+    checked: boolean;
+    supported: boolean;
+    adapterLabel?: string;
+  }>({ checked: false, supported: false });
   const [voiceDlLabel, setVoiceDlLabel] = useState<string | null>(null);
   const [voiceDlPct, setVoiceDlPct] = useState(0);
   const [isTestingVoice, setIsTestingVoice] = useState(false);
@@ -198,6 +205,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     if (!draft.enableVoiceAndAudio) return;
     void getNeuralVoiceCacheSummary().then(setVoiceCache);
+    void detectWebGpuCapability().then((info) => {
+      setWebGpuInfo({ checked: true, supported: info.supported, adapterLabel: info.adapterLabel });
+    });
   }, [draft.enableVoiceAndAudio]);
 
   useEffect(() => {
@@ -209,6 +219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isDirty =
     Boolean(draft.enableVoiceAndAudio) !== Boolean(settings.enableVoiceAndAudio) ||
     (draft.ttsProvider ?? 'browser') !== (settings.ttsProvider ?? 'browser') ||
+    (draft.ttsComputeBackend ?? 'auto') !== (settings.ttsComputeBackend ?? 'auto') ||
     (draft.kokoroVoice ?? 'af_heart') !== (settings.kokoroVoice ?? 'af_heart') ||
     (draft.piperVoice ?? 'en_US-lessac-medium') !== (settings.piperVoice ?? 'en_US-lessac-medium') ||
     (draft.chatterboxUrl ?? '') !== (settings.chatterboxUrl ?? '') ||
@@ -669,13 +680,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <span className="font-mono-tabular text-[10px] text-[var(--text-muted)]">
                       {voiceCache
-                        ? `${voiceCache.hasKokoroModel ? 'Kokoro model ready · ' : ''}${(voiceCache.totalBytes / (1024 * 1024)).toFixed(1)} MB cached · ${voiceCache.cachedVoices.length} voice(s)`
+                        ? `${voiceCache.hasKokoroFp32Model ? 'Kokoro GPU ready · ' : voiceCache.hasKokoroQ8Model ? 'Kokoro WASM ready · ' : ''}${(voiceCache.totalBytes / (1024 * 1024)).toFixed(1)} MB cached · ${voiceCache.cachedVoices.length} voice(s)`
                         : 'Checking cache...'}
                     </span>
                   </div>
                   <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-                    Runs 100% locally in your browser after download — no external server hosting needed. Pick Kokoro or Piper, click Download, and press Test Voice or Read Aloud in chat.
+                    Runs 100% locally in your browser after download — no external server hosting needed. Uses WebGPU GPU acceleration when available (Kokoro ~326 MB FP32, Piper ~60 MB), or compact WASM (~86 MB Q8) on CPU-only devices.
                   </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-medium text-[var(--text-secondary)]">
+                      {webGpuInfo.checked
+                        ? webGpuInfo.supported
+                          ? `Accelerator (WebGPU ready${webGpuInfo.adapterLabel ? `: ${webGpuInfo.adapterLabel}` : ''})`
+                          : 'Accelerator (WebGPU unavailable — WASM CPU)'
+                        : 'Accelerator'}
+                    </span>
+                    <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 gap-0.5">
+                      {(
+                        [
+                          { id: 'auto', label: 'Auto' },
+                          { id: 'webgpu', label: 'WebGPU' },
+                          { id: 'wasm', label: 'WASM (86 MB)' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (draft.ttsComputeBackend ?? 'auto') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setSavePromptMsg(null);
+                              setDraft((prev) => ({ ...prev, ttsComputeBackend: opt.id }));
+                            }}
+                            className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {voiceCache?.hasKokoroQ8Model &&
+                    !voiceCache.hasKokoroFp32Model &&
+                    webGpuInfo.supported &&
+                    (draft.ttsComputeBackend ?? 'auto') !== 'wasm' && (
+                      <p className="text-[10px] text-amber-400/90">
+                        You have the compact WASM Q8 pack cached. Click Download Kokoro (WebGPU) below to upgrade to FP32 GPU weights, or switch Accelerator to WASM.
+                      </p>
+                    )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[10px] font-medium text-[var(--text-secondary)] mb-1">
@@ -718,14 +774,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       disabled={Boolean(voiceDlLabel)}
                       onClick={async () => {
                         const voiceId = draft.kokoroVoice ?? 'af_heart';
+                        const pref = draft.ttsComputeBackend ?? 'auto';
                         try {
                           setVoiceDlLabel('Kokoro');
                           setVoiceDlPct(0);
-                          await downloadKokoroPack(voiceId, (pct) => {
-                            setVoiceDlPct(pct);
-                          }).promise;
+                          const res = await downloadKokoroPack(
+                            voiceId,
+                            (pct) => setVoiceDlPct(pct),
+                            pref
+                          ).promise;
                           setVoiceCache(await getNeuralVoiceCacheSummary());
-                          onNotify('Kokoro voice pack ready — press Test Voice or Read Aloud to play locally.');
+                          onNotify(
+                            `Kokoro ready (${res.device === 'webgpu' ? 'WebGPU' : 'WASM'}) — press Test Voice or Read Aloud to play locally.`
+                          );
                         } catch (err) {
                           onNotify(err instanceof Error ? err.message : 'Download failed.');
                         } finally {
@@ -736,7 +797,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)] disabled:opacity-50 font-mono-tabular"
                     >
                       <Download className="w-3 h-3 text-[var(--accent)]" />
-                      {voiceDlLabel === 'Kokoro' ? `Kokoro ${voiceDlPct}%` : 'Download Kokoro Pack'}
+                      {voiceDlLabel === 'Kokoro'
+                        ? `Kokoro ${voiceDlPct}%`
+                        : resolveKokoroDownloadPlan(draft.ttsComputeBackend, webGpuInfo.supported).device === 'webgpu'
+                          ? 'Download Kokoro (WebGPU)'
+                          : 'Download Kokoro (WASM)'}
                     </button>
                     <button
                       type="button"

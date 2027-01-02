@@ -9,7 +9,7 @@
  * - OpenAI-compatible STT dictation via `/api/audio/transcriptions`
  */
 
-import type { CharacterCard, TtsEngineId, UserSettings } from '../types/sable';
+import type { CharacterCard, TtsComputeBackend, TtsEngineId, UserSettings } from '../types/sable';
 import {
   KOKORO_BASE_MODEL_URL,
   KOKORO_VOICES,
@@ -120,8 +120,9 @@ export function downloadNeuralTtsAsset(options: {
 
 export function downloadKokoroPack(
   voiceId: string,
-  onProgress?: (pct: number, label?: string) => void
-): { promise: Promise<{ bytes: number }>; cancel: () => void } {
+  onProgress?: (pct: number, label?: string) => void,
+  computeBackend: TtsComputeBackend = 'auto'
+): { promise: Promise<{ bytes: number; device?: string; dtype?: string }>; cancel: () => void } {
   const id = `dlk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const worker = getTtsWorker();
   const voiceSpec = KOKORO_VOICES.find((v) => v.id === voiceId) ?? KOKORO_VOICES[0];
@@ -131,13 +132,17 @@ export function downloadKokoroPack(
       cancel: () => {},
     };
   }
-  const promise = new Promise<{ bytes: number }>((resolve, reject) => {
+  const promise = new Promise<{ bytes: number; device?: string; dtype?: string }>((resolve, reject) => {
     workerWaiters.set(id, (msg) => {
       if (msg.type === 'progress') {
         onProgress?.(Number(msg.pct || 0), typeof msg.label === 'string' ? msg.label : undefined);
       } else if (msg.type === 'download_done') {
         workerWaiters.delete(id);
-        resolve({ bytes: Number(msg.bytes || 0) });
+        resolve({
+          bytes: Number(msg.bytes || 0),
+          device: typeof msg.device === 'string' ? msg.device : undefined,
+          dtype: typeof msg.dtype === 'string' ? msg.dtype : undefined,
+        });
       } else if (msg.type === 'cancelled') {
         workerWaiters.delete(id);
         reject(new Error('Download cancelled.'));
@@ -152,6 +157,7 @@ export function downloadKokoroPack(
       voiceId: voiceSpec.id,
       voiceUrl: voiceSpec.downloadUrl,
       label: voiceSpec.label,
+      computeBackend,
     });
   });
   return {
@@ -402,8 +408,9 @@ async function tryWorkerNeuralTts(
   text: string,
   voiceId: string,
   speed = 1.0,
+  computeBackend: TtsComputeBackend = 'auto',
   onProgress?: (label: string, pct: number) => void
-): Promise<{ ok: true; blob: Blob } | { ok: false; reason: string }> {
+): Promise<{ ok: true; blob: Blob; backend?: 'webgpu' | 'wasm' } | { ok: false; reason: string }> {
   const worker = getTtsWorker();
   if (!worker) return { ok: false, reason: 'Web Workers are unavailable in this browser.' };
   const id = `syn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -433,7 +440,9 @@ async function tryWorkerNeuralTts(
       window.clearTimeout(timer);
       workerWaiters.delete(id);
       if (msg.type === 'audio' && msg.wavBuffer instanceof ArrayBuffer) {
-        resolve({ ok: true, blob: new Blob([msg.wavBuffer], { type: 'audio/wav' }) });
+        const backend =
+          msg.backend === 'webgpu' || msg.backend === 'wasm' ? msg.backend : undefined;
+        resolve({ ok: true, blob: new Blob([msg.wavBuffer], { type: 'audio/wav' }), backend });
         return;
       }
       if (msg.type === 'cancelled') {
@@ -450,6 +459,7 @@ async function tryWorkerNeuralTts(
       text,
       voiceId,
       speed,
+      computeBackend,
       modelUrl: engine === 'kokoro' ? KOKORO_BASE_MODEL_URL : undefined,
       voiceUrl: voiceSpec?.downloadUrl,
       voiceConfigUrl: voiceSpec?.jsonConfigUrl,
@@ -495,7 +505,7 @@ export interface SmartVoicePipelineOptions {
   openAiApiKey?: string;
   accessToken?: string;
   onProgress?: (label: string, pct: number) => void;
-  onEngineUsed?: (engine: TtsEngineId, note?: string) => void;
+  onEngineUsed?: (engine: TtsEngineId, note?: string, backend?: 'webgpu' | 'wasm') => void;
   onEnd?: () => void;
   onError?: (err: string) => void;
 }
@@ -518,6 +528,7 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
   const chatterboxUrl = (options.settings.chatterboxUrl ?? '').trim();
   const chatterboxVoice = options.character?.chatterboxVoice || options.settings.chatterboxVoice || 'default';
   const openAiUrl = (options.openAiBaseUrl ?? '').trim();
+  const computeBackend = options.settings.ttsComputeBackend ?? 'auto';
   const primaryEngine = cascade[0];
   let primaryReason: string | null = null;
   let lastError = 'No voice engine succeeded.';
@@ -544,13 +555,14 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
           sentences[0],
           voiceId,
           speed,
+          computeBackend,
           options.onProgress
         );
         if (!currentRes.ok) {
           recordReason(engine, currentRes.reason);
           continue;
         }
-        options.onEngineUsed?.(engine);
+        options.onEngineUsed?.(engine, undefined, currentRes.backend);
         for (let i = 0; i < sentences.length; i++) {
           if (runId !== activePipelineRunId) return;
           if (!currentRes.ok) {
@@ -558,7 +570,7 @@ export async function speakWithSmartPipeline(options: SmartVoicePipelineOptions)
           }
           const nextPromise =
             i + 1 < sentences.length
-              ? tryWorkerNeuralTts(engine, sentences[i + 1], voiceId, speed)
+              ? tryWorkerNeuralTts(engine, sentences[i + 1], voiceId, speed, computeBackend)
               : null;
           await playAudioBlob(currentRes.blob, runId);
           if (nextPromise) {

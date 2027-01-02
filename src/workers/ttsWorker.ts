@@ -13,14 +13,19 @@
 
 import type { KokoroTTS } from 'kokoro-js';
 import type * as OrtTypes from 'onnxruntime-web';
+import type { TtsComputeBackend } from '../types/sable';
 import {
   KOKORO_BASE_MODEL_URL,
   KOKORO_MODEL_ID,
   KOKORO_VOICES_CACHE_NAME,
   NEURAL_TTS_CACHE_NAME,
   TRANSFORMERS_CACHE_NAME,
+  type KokoroExecutionPlan,
+  detectWebGpuCapability,
   encodePcmFloatToWav,
   piperTextToPhonemeIds,
+  resolveKokoroDownloadPlan,
+  resolveKokoroSynthPlan,
 } from '../core/voicePipeline';
 
 interface DownloadMsg {
@@ -36,6 +41,7 @@ interface DownloadKokoroMsg {
   voiceId: string;
   voiceUrl?: string;
   label: string;
+  computeBackend?: TtsComputeBackend;
 }
 
 interface DownloadPiperMsg {
@@ -54,6 +60,7 @@ interface SynthesizeMsg {
   text: string;
   voiceId: string;
   speed?: number;
+  computeBackend?: TtsComputeBackend;
   modelUrl?: string;
   voiceUrl?: string;
   voiceConfigUrl?: string;
@@ -79,16 +86,23 @@ interface PiperVoiceConfig {
   phoneme_id_map?: Record<string, number[]>;
 }
 
+interface LoadedKokoroState {
+  instance: KokoroTTS;
+  device: 'webgpu' | 'wasm';
+  dtype: 'fp32' | 'q8';
+}
+
 const activeControllers = new Map<string, AbortController>();
 const cancelledSynthIds = new Set<string>();
 let globalSynthEpoch = 0;
 
 let wasmConfigured = false;
-let kokoroInstance: KokoroTTS | null = null;
-let kokoroLoadPromise: Promise<KokoroTTS> | null = null;
+let webGpuCheckPromise: Promise<boolean> | null = null;
+let kokoroLoadedKey: string | null = null;
+let kokoroLoadPromise: Promise<LoadedKokoroState> | null = null;
 const piperSessions = new Map<
   string,
-  Promise<{ session: OrtTypes.InferenceSession; config: PiperVoiceConfig }>
+  Promise<{ session: OrtTypes.InferenceSession; config: PiperVoiceConfig; backend: 'webgpu' | 'wasm' }>
 >();
 
 function post(payload: Record<string, unknown>, transfer?: Transferable[]): void {
@@ -108,12 +122,26 @@ function clampSpeed(raw: unknown): number {
   return Math.max(0.5, Math.min(2.0, n));
 }
 
+async function hasUsableWebGpu(): Promise<boolean> {
+  if (!webGpuCheckPromise) {
+    webGpuCheckPromise = detectWebGpuCapability().then((r) => r.supported);
+  }
+  return webGpuCheckPromise;
+}
+
 async function configureWasmBackend(): Promise<void> {
   if (wasmConfigured) return;
   const [{ env: tfEnv }, ort] = await Promise.all([
     import('@huggingface/transformers'),
     import('onnxruntime-web'),
   ]);
+  const isIsolated =
+    typeof self !== 'undefined' &&
+    Boolean((self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+  const wasmThreads = isIsolated
+    ? Math.min(4, Math.max(1, ((typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 2) || 2) - 1))
+    : 1;
+
   const onnxBackend = (
     tfEnv as unknown as {
       backends?: {
@@ -122,11 +150,11 @@ async function configureWasmBackend(): Promise<void> {
     }
   ).backends?.onnx;
   if (onnxBackend?.wasm) {
-    onnxBackend.wasm.numThreads = 1;
+    onnxBackend.wasm.numThreads = wasmThreads;
     onnxBackend.wasm.proxy = false;
   }
   if (ort.env?.wasm) {
-    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.numThreads = wasmThreads;
     ort.env.wasm.proxy = false;
     if (!ort.env.wasm.wasmPaths) {
       ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
@@ -215,75 +243,112 @@ async function handleDownload(msg: DownloadMsg): Promise<void> {
   }
 }
 
-async function getOrLoadKokoroModel(progressId?: string, label = 'Kokoro-82M'): Promise<KokoroTTS> {
-  if (kokoroInstance) return kokoroInstance;
-  if (!kokoroLoadPromise) {
-    kokoroLoadPromise = (async () => {
-      await configureWasmBackend();
-      const { KokoroTTS: KokoroCls } = await import('kokoro-js');
-      let lastPct = -1;
-      const instance = await KokoroCls.from_pretrained(KOKORO_MODEL_ID, {
-        dtype: 'q8',
-        device: 'wasm',
-        progress_callback: (info) => {
-          if (!progressId) return;
-          const ev = info as {
-            status?: string;
-            progress?: number;
-            loaded?: number;
-            total?: number;
-            file?: string;
-          };
-          if (ev.status === 'progress') {
-            const rawPct =
-              typeof ev.progress === 'number' && Number.isFinite(ev.progress)
-                ? ev.progress
-                : ev.total && ev.loaded
-                  ? (ev.loaded / ev.total) * 100
-                  : 0;
-            const isMainOnnx = typeof ev.file === 'string' && ev.file.includes('.onnx');
-            const pct = Math.min(99, Math.max(0, Math.round(rawPct)));
-            if (isMainOnnx || pct !== lastPct) {
-              lastPct = pct;
-              post({
-                type: 'progress',
-                id: progressId,
-                label: ev.file ? `${label} (${ev.file.split('/').pop()})` : label,
-                pct,
-                received: Number(ev.loaded || 0),
-                total: Number(ev.total || 0),
-              });
-            }
-          }
-        },
-      });
-      kokoroInstance = instance;
-      return instance;
-    })().catch((err) => {
-      kokoroLoadPromise = null;
-      throw err;
-    });
+async function loadKokoroWithPlan(
+  plan: KokoroExecutionPlan,
+  progressId?: string,
+  label = 'Kokoro-82M',
+  allowWasmFallback = true
+): Promise<LoadedKokoroState> {
+  const key = `${plan.device}:${plan.dtype}`;
+  if (kokoroLoadPromise && kokoroLoadedKey === key) {
+    return kokoroLoadPromise;
   }
-  return kokoroLoadPromise;
+  if (kokoroLoadPromise && kokoroLoadedKey !== key) {
+    const prev = await kokoroLoadPromise.catch(() => null);
+    const disposable = prev?.instance?.model as unknown as { dispose?: () => Promise<void> } | undefined;
+    await disposable?.dispose?.().catch(() => {});
+    kokoroLoadPromise = null;
+    kokoroLoadedKey = null;
+  }
+
+  kokoroLoadedKey = key;
+  const nextPromise: Promise<LoadedKokoroState> = (async (): Promise<LoadedKokoroState> => {
+    await configureWasmBackend();
+    const { KokoroTTS: KokoroCls } = await import('kokoro-js');
+    let lastPct = -1;
+    const progress_callback = (info: unknown) => {
+      if (!progressId) return;
+      const ev = info as {
+        status?: string;
+        progress?: number;
+        loaded?: number;
+        total?: number;
+        file?: string;
+      };
+      if (ev.status === 'progress') {
+        const rawPct =
+          typeof ev.progress === 'number' && Number.isFinite(ev.progress)
+            ? ev.progress
+            : ev.total && ev.loaded
+              ? (ev.loaded / ev.total) * 100
+              : 0;
+        const isMainOnnx = typeof ev.file === 'string' && ev.file.includes('.onnx');
+        const pct = Math.min(99, Math.max(0, Math.round(rawPct)));
+        if (isMainOnnx || pct !== lastPct) {
+          lastPct = pct;
+          post({
+            type: 'progress',
+            id: progressId,
+            label: ev.file ? `${label} (${ev.file.split('/').pop()})` : label,
+            pct,
+            received: Number(ev.loaded || 0),
+            total: Number(ev.total || 0),
+          });
+        }
+      }
+    };
+
+    try {
+      const instance = await KokoroCls.from_pretrained(KOKORO_MODEL_ID, {
+        dtype: plan.dtype,
+        device: plan.device,
+        progress_callback,
+      });
+      return { instance, device: plan.device, dtype: plan.dtype };
+    } catch (err) {
+      if (plan.device === 'webgpu' && allowWasmFallback) {
+        const fallbackDtype = (await hasCachedKokoroVariants()).hasQ8 ? 'q8' : plan.dtype;
+        const fallbackKey = `wasm:${fallbackDtype}`;
+        kokoroLoadedKey = fallbackKey;
+        const fallbackInstance = await KokoroCls.from_pretrained(KOKORO_MODEL_ID, {
+          dtype: fallbackDtype,
+          device: 'wasm',
+          progress_callback,
+        });
+        return { instance: fallbackInstance, device: 'wasm', dtype: fallbackDtype };
+      }
+      throw err;
+    }
+  })().catch((err) => {
+    kokoroLoadPromise = null;
+    kokoroLoadedKey = null;
+    throw err;
+  });
+
+  kokoroLoadPromise = nextPromise;
+  return nextPromise;
 }
 
-async function hasCachedKokoroModel(): Promise<boolean> {
-  if (kokoroInstance) return true;
-  if (typeof caches === 'undefined') return false;
+async function hasCachedKokoroVariants(): Promise<{ hasFp32: boolean; hasQ8: boolean }> {
+  let hasFp32 = false;
+  let hasQ8 = false;
+  if (typeof caches === 'undefined') return { hasFp32, hasQ8 };
   try {
     const tfCache = await caches.open(TRANSFORMERS_CACHE_NAME);
     const tfKeys = await tfCache.keys();
-    if (tfKeys.some((r) => r.url.includes('Kokoro-82M') && /\.onnx/i.test(r.url))) {
-      return true;
+    for (const req of tfKeys) {
+      if (!req.url.includes('Kokoro-82M')) continue;
+      if (/model_quantized\.onnx/i.test(req.url)) hasQ8 = true;
+      else if (/\/model\.onnx(?:_data)?(?:[?#]|$)/i.test(req.url)) hasFp32 = true;
     }
     const localCache = await caches.open(NEURAL_TTS_CACHE_NAME);
     if (await localCache.match(KOKORO_BASE_MODEL_URL)) {
-      return true;
+      hasQ8 = true;
     }
   } catch {
     // ignore
   }
-  return false;
+  return { hasFp32, hasQ8 };
 }
 
 async function handleDownloadKokoro(msg: DownloadKokoroMsg): Promise<void> {
@@ -315,7 +380,13 @@ async function handleDownloadKokoro(msg: DownloadKokoroMsg): Promise<void> {
       await legacy?.delete(KOKORO_BASE_MODEL_URL).catch(() => {});
     }
 
-    await getOrLoadKokoroModel(msg.id, 'Kokoro-82M');
+    const gpuReady = await hasUsableWebGpu();
+    const plan = resolveKokoroDownloadPlan(msg.computeBackend, gpuReady);
+    const loaded = await loadKokoroWithPlan(
+      plan,
+      msg.id,
+      plan.device === 'webgpu' ? 'Kokoro WebGPU' : 'Kokoro WASM'
+    );
     if (controller.signal.aborted) {
       post({ type: 'cancelled', id: msg.id });
       return;
@@ -327,6 +398,8 @@ async function handleDownloadKokoro(msg: DownloadKokoroMsg): Promise<void> {
       label: msg.label,
       url: msg.voiceUrl || KOKORO_BASE_MODEL_URL,
       bytes: totalBytes,
+      device: loaded.device,
+      dtype: loaded.dtype,
     });
   } catch (err) {
     if (controller.signal.aborted) {
@@ -363,8 +436,10 @@ async function handleDownloadPiper(msg: DownloadPiperMsg): Promise<void> {
       msg.id,
       controller
     );
-    // Clear cached session for this voice in case it was refreshed
-    piperSessions.delete(msg.onnxUrl);
+    // Clear cached sessions for this voice in case it was refreshed
+    for (const key of piperSessions.keys()) {
+      if (key.startsWith(`${msg.onnxUrl}::`)) piperSessions.delete(key);
+    }
     post({
       type: 'download_done',
       id: msg.id,
@@ -389,9 +464,16 @@ async function handleDownloadPiper(msg: DownloadPiperMsg): Promise<void> {
 
 async function getOrCreatePiperSession(
   onnxUrl: string,
-  jsonUrl: string
-): Promise<{ session: OrtTypes.InferenceSession; config: PiperVoiceConfig }> {
-  const existing = piperSessions.get(onnxUrl);
+  jsonUrl: string,
+  computeBackend?: TtsComputeBackend
+): Promise<{
+  session: OrtTypes.InferenceSession;
+  config: PiperVoiceConfig;
+  backend: 'webgpu' | 'wasm';
+}> {
+  const tryGpu = (computeBackend ?? 'auto') !== 'wasm' && (await hasUsableWebGpu());
+  const sessionKey = `${onnxUrl}::${tryGpu ? 'webgpu' : 'wasm'}`;
+  const existing = piperSessions.get(sessionKey);
   if (existing) return existing;
 
   const loader = (async () => {
@@ -422,16 +504,28 @@ async function getOrCreatePiperSession(
       throw new Error('Invalid Piper voice configuration file.');
     }
 
-    const session = await ort.InferenceSession.create(new Uint8Array(modelBuf), {
+    const bytes = new Uint8Array(modelBuf);
+    if (tryGpu) {
+      try {
+        const session = await ort.InferenceSession.create(bytes, {
+          executionProviders: ['webgpu', 'wasm'],
+        });
+        return { session, config, backend: 'webgpu' as const };
+      } catch {
+        // Fallback cleanly to WASM if driver rejects WebGPU EP
+      }
+    }
+
+    const session = await ort.InferenceSession.create(bytes, {
       executionProviders: ['wasm'],
     });
-    return { session, config };
+    return { session, config, backend: 'wasm' as const };
   })().catch((err) => {
-    piperSessions.delete(onnxUrl);
+    piperSessions.delete(sessionKey);
     throw err;
   });
 
-  piperSessions.set(onnxUrl, loader);
+  piperSessions.set(sessionKey, loader);
   return loader;
 }
 
@@ -445,8 +539,12 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
 
   try {
     if (msg.engine === 'kokoro') {
-      const cached = await hasCachedKokoroModel();
-      if (!cached) {
+      const [gpuReady, cachedVariants] = await Promise.all([
+        hasUsableWebGpu(),
+        hasCachedKokoroVariants(),
+      ]);
+      const plan = resolveKokoroSynthPlan(msg.computeBackend, gpuReady, cachedVariants);
+      if (!plan) {
         post({
           type: 'synth_fallback',
           id: msg.id,
@@ -457,21 +555,25 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
         return;
       }
 
-      const tts = await getOrLoadKokoroModel(msg.id, 'Kokoro-82M');
+      const loaded = await loadKokoroWithPlan(
+        plan,
+        msg.id,
+        plan.device === 'webgpu' ? 'Kokoro WebGPU' : 'Kokoro WASM'
+      );
       if (cancelledSynthIds.has(msg.id) || synthEpoch !== globalSynthEpoch) {
         cancelledSynthIds.delete(msg.id);
         post({ type: 'cancelled', id: msg.id });
         return;
       }
 
-      const availableVoices = tts.voices as Record<string, unknown>;
+      const availableVoices = loaded.instance.voices as Record<string, unknown>;
       const chosenVoice = (
         msg.voiceId && Object.prototype.hasOwnProperty.call(availableVoices, msg.voiceId)
           ? msg.voiceId
           : 'af_heart'
       ) as keyof KokoroTTS['voices'];
 
-      const rawAudio = await tts.generate(msg.text, {
+      const rawAudio = await loaded.instance.generate(msg.text, {
         voice: chosenVoice,
         speed: clampSpeed(msg.speed),
       });
@@ -483,7 +585,10 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
       }
 
       const wavBuffer = rawAudio.toWav();
-      post({ type: 'audio', id: msg.id, engine: 'kokoro', wavBuffer }, [wavBuffer]);
+      post(
+        { type: 'audio', id: msg.id, engine: 'kokoro', backend: loaded.device, wavBuffer },
+        [wavBuffer]
+      );
       return;
     }
 
@@ -522,8 +627,8 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
       return;
     }
 
-    const [{ session, config }, ort, { phonemize }] = await Promise.all([
-      getOrCreatePiperSession(onnxUrl, jsonUrl),
+    const [{ session, config, backend }, ort, { phonemize }] = await Promise.all([
+      getOrCreatePiperSession(onnxUrl, jsonUrl, msg.computeBackend),
       import('onnxruntime-web'),
       import('phonemizer'),
     ]);
@@ -569,7 +674,7 @@ async function handleSynthesize(msg: SynthesizeMsg): Promise<void> {
 
     const sampleRate = config.audio?.sample_rate ?? 22050;
     const wavBuffer = encodePcmFloatToWav(samples, sampleRate);
-    post({ type: 'audio', id: msg.id, engine: 'piper', wavBuffer }, [wavBuffer]);
+    post({ type: 'audio', id: msg.id, engine: 'piper', backend, wavBuffer }, [wavBuffer]);
   } catch (err) {
     post({
       type: 'synth_fallback',

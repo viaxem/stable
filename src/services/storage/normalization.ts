@@ -891,6 +891,10 @@ export function normalizeLoadedStoreState(parsedInput: unknown): SableStoreState
         )
           ? (rawSettings.ttsProvider as 'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser')
           : 'browser',
+        ttsComputeBackend:
+          rawSettings.ttsComputeBackend === 'webgpu' || rawSettings.ttsComputeBackend === 'wasm'
+            ? rawSettings.ttsComputeBackend
+            : 'auto',
         ttsCascade: (() => {
           const valid = new Set(['kokoro', 'piper', 'chatterbox', 'openai', 'browser']);
           const fallbackCascade: Array<'kokoro' | 'piper' | 'chatterbox' | 'openai' | 'browser'> = [

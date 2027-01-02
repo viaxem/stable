@@ -30,6 +30,8 @@ import {
   encodePcmFloatToWav,
   formatFriendlyTtsError,
   piperTextToPhonemeIds,
+  resolveKokoroDownloadPlan,
+  resolveKokoroSynthPlan,
   resolveVoiceCascade,
   splitIntoSentences,
 } from './voicePipeline';
@@ -263,6 +265,26 @@ describe('v0.1.2-alpha Phase 2 tests', () => {
       for (const pv of PIPER_VOICES) {
         assert.ok(pv.jsonConfigUrl?.endsWith('.onnx.json'));
       }
+
+      // WebGPU vs WASM execution plan resolution
+      assert.deepEqual(resolveKokoroDownloadPlan('auto', true), { device: 'webgpu', dtype: 'fp32' });
+      assert.deepEqual(resolveKokoroDownloadPlan('auto', false), { device: 'wasm', dtype: 'q8' });
+      assert.deepEqual(resolveKokoroDownloadPlan('wasm', true), { device: 'wasm', dtype: 'q8' });
+
+      assert.equal(resolveKokoroSynthPlan('auto', true, { hasFp32: false, hasQ8: false }), null);
+      assert.deepEqual(resolveKokoroSynthPlan('auto', true, { hasFp32: true, hasQ8: false }), {
+        device: 'webgpu',
+        dtype: 'fp32',
+      });
+      // Already-cached Q8 stays on WASM without surprise 326 MB re-download
+      assert.deepEqual(resolveKokoroSynthPlan('auto', true, { hasFp32: false, hasQ8: true }), {
+        device: 'wasm',
+        dtype: 'q8',
+      });
+      assert.deepEqual(resolveKokoroSynthPlan('wasm', true, { hasFp32: true, hasQ8: false }), {
+        device: 'wasm',
+        dtype: 'fp32',
+      });
     });
   });
 

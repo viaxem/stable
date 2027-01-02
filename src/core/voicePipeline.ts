@@ -9,7 +9,7 @@
  * - Automatic cascade fallback: kokoro -> piper -> chatterbox -> openai -> browser
  */
 
-import type { TtsEngineId, UserSettings } from '../types/sable';
+import type { TtsComputeBackend, TtsEngineId, UserSettings } from '../types/sable';
 
 export const NEURAL_TTS_CACHE_NAME = 'stable-neural-tts-v1';
 export const KOKORO_VOICES_CACHE_NAME = 'kokoro-voices';
@@ -460,18 +460,87 @@ export interface NeuralCacheSummary {
   cachedUrls: string[];
   totalBytes: number;
   hasKokoroModel: boolean;
+  hasKokoroFp32Model: boolean;
+  hasKokoroQ8Model: boolean;
   cachedVoices: string[];
+}
+
+export interface KokoroExecutionPlan {
+  device: 'webgpu' | 'wasm';
+  dtype: 'fp32' | 'q8';
+}
+
+export async function detectWebGpuCapability(): Promise<{
+  supported: boolean;
+  adapterLabel?: string;
+}> {
+  try {
+    const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+    const gpu = (
+      nav as (Navigator & { gpu?: { requestAdapter?: () => Promise<unknown> } }) | undefined
+    )?.gpu;
+    if (!gpu || typeof gpu.requestAdapter !== 'function') {
+      return { supported: false };
+    }
+    const adapter = (await gpu.requestAdapter()) as {
+      info?: { description?: string; architecture?: string; vendor?: string };
+    } | null;
+    if (!adapter) {
+      return { supported: false };
+    }
+    const rawLabel =
+      adapter.info?.description || adapter.info?.architecture || adapter.info?.vendor || '';
+    const adapterLabel = typeof rawLabel === 'string' && rawLabel.trim() ? rawLabel.trim() : undefined;
+    return { supported: true, adapterLabel };
+  } catch {
+    return { supported: false };
+  }
+}
+
+export function resolveKokoroDownloadPlan(
+  preference: TtsComputeBackend | undefined,
+  hasWebGpu: boolean
+): KokoroExecutionPlan {
+  const pref = preference ?? 'auto';
+  if (hasWebGpu && (pref === 'webgpu' || pref === 'auto')) {
+    return { device: 'webgpu', dtype: 'fp32' };
+  }
+  return { device: 'wasm', dtype: 'q8' };
+}
+
+export function resolveKokoroSynthPlan(
+  preference: TtsComputeBackend | undefined,
+  hasWebGpu: boolean,
+  cached: { hasFp32: boolean; hasQ8: boolean }
+): KokoroExecutionPlan | null {
+  if (!cached.hasFp32 && !cached.hasQ8) return null;
+  const pref = preference ?? 'auto';
+  const wantsWebGpu = hasWebGpu && (pref === 'webgpu' || pref === 'auto');
+  if (wantsWebGpu) {
+    if (cached.hasFp32) return { device: 'webgpu', dtype: 'fp32' };
+    if (cached.hasQ8) return { device: 'wasm', dtype: 'q8' };
+  }
+  if (cached.hasQ8) return { device: 'wasm', dtype: 'q8' };
+  return { device: 'wasm', dtype: 'fp32' };
 }
 
 export async function getNeuralVoiceCacheSummary(): Promise<NeuralCacheSummary> {
   if (typeof caches === 'undefined') {
-    return { cachedUrls: [], totalBytes: 0, hasKokoroModel: false, cachedVoices: [] };
+    return {
+      cachedUrls: [],
+      totalBytes: 0,
+      hasKokoroModel: false,
+      hasKokoroFp32Model: false,
+      hasKokoroQ8Model: false,
+      cachedVoices: [],
+    };
   }
   try {
     const urlSet = new Set<string>();
     const voiceSet = new Set<string>();
     let totalBytes = 0;
-    let hasKokoroModel = false;
+    let hasKokoroFp32Model = false;
+    let hasKokoroQ8Model = false;
 
     const inspectCache = async (name: string, filterKokoroOnly: boolean) => {
       const cache = await caches.open(name);
@@ -479,11 +548,10 @@ export async function getNeuralVoiceCacheSummary(): Promise<NeuralCacheSummary> 
       for (const req of keys) {
         if (filterKokoroOnly && !req.url.includes('Kokoro-82M')) continue;
         urlSet.add(req.url);
-        if (
-          req.url === KOKORO_BASE_MODEL_URL ||
-          (req.url.includes('Kokoro-82M') && /\.onnx(?:_data)?(?:[?#]|$)/i.test(req.url))
-        ) {
-          hasKokoroModel = true;
+        if (req.url === KOKORO_BASE_MODEL_URL || (req.url.includes('Kokoro-82M') && /model_quantized\.onnx/i.test(req.url))) {
+          hasKokoroQ8Model = true;
+        } else if (req.url.includes('Kokoro-82M') && /\/model\.onnx(?:_data)?(?:[?#]|$)/i.test(req.url)) {
+          hasKokoroFp32Model = true;
         }
         const kMatch = KOKORO_VOICES.find((v) => v.downloadUrl === req.url);
         if (kMatch) voiceSet.add(`kokoro:${kMatch.id}`);
@@ -513,11 +581,20 @@ export async function getNeuralVoiceCacheSummary(): Promise<NeuralCacheSummary> 
     return {
       cachedUrls: Array.from(urlSet),
       totalBytes,
-      hasKokoroModel,
+      hasKokoroModel: hasKokoroFp32Model || hasKokoroQ8Model,
+      hasKokoroFp32Model,
+      hasKokoroQ8Model,
       cachedVoices: Array.from(voiceSet),
     };
   } catch {
-    return { cachedUrls: [], totalBytes: 0, hasKokoroModel: false, cachedVoices: [] };
+    return {
+      cachedUrls: [],
+      totalBytes: 0,
+      hasKokoroModel: false,
+      hasKokoroFp32Model: false,
+      hasKokoroQ8Model: false,
+      cachedVoices: [],
+    };
   }
 }
 

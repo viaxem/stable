@@ -415,6 +415,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   showChatLorebookPanel: true,
   showCompareSwipesButton: true,
   ttsProvider: 'browser',
+  ttsComputeBackend: 'auto',
   ttsCascade: ['kokoro', 'piper', 'chatterbox', 'openai', 'browser'],
   kokoroVoice: 'af_heart',
   piperVoice: 'en_US-lessac-medium',

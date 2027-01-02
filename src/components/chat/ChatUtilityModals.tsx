@@ -135,7 +135,7 @@ export const AskPromptModal: React.FC<AskPromptModalProps> = ({
     role="dialog"
     aria-modal="true"
   >
-    <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 shadow-2xl space-y-3">
+    <div className="w-full max-w-md rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-2xl space-y-3">
       <div className="text-xs font-semibold text-[var(--text-primary)]">{prompt}</div>
       <input
         type="text"
@@ -146,20 +146,20 @@ export const AskPromptModal: React.FC<AskPromptModalProps> = ({
           if (e.key === 'Enter') onSubmit();
           else if (e.key === 'Escape') onCancel();
         }}
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
       />
       <div className="flex justify-end gap-2">
         <button
           type="button"
           onClick={onCancel}
-          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text-secondary)]"
+          className="rounded-lg border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         >
           Cancel
         </button>
         <button
           type="button"
           onClick={onSubmit}
-          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--bg-primary)]"
+          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--accent-fg)]"
         >
           Submit
         </button>

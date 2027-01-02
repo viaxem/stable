@@ -5,6 +5,7 @@ export interface ModelIdOption {
   id: string;
   label?: string;
   group?: string;
+  badge?: string;
   contextLength?: number;
   deprecated?: boolean;
   retired?: boolean;
@@ -30,6 +31,8 @@ interface ModelIdComboboxProps {
   placeholder?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  allowCustom?: boolean;
+  testId?: string;
   onChange: (value: string) => void;
   className?: string;
 }
@@ -43,6 +46,8 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
   placeholder = 'model-id',
   ariaLabel,
   disabled = false,
+  allowCustom = true,
+  testId,
   onChange,
   className = '',
 }) => {
@@ -74,6 +79,7 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
           ...prev,
           id: cleanId,
           label: prev.label ?? opt.label,
+          badge: prev.badge ?? opt.badge,
           contextLength: prev.contextLength ?? opt.contextLength,
           deprecated: prev.deprecated || opt.deprecated,
           retired: prev.retired || opt.retired,
@@ -91,7 +97,8 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
           (opt) =>
             opt.id.toLowerCase().includes(q) ||
             (opt.label && opt.label.toLowerCase().includes(q)) ||
-            (opt.group && opt.group.toLowerCase().includes(q))
+            (opt.group && opt.group.toLowerCase().includes(q)) ||
+            (opt.badge && opt.badge.toLowerCase().includes(q))
         )
       : uniqueOptions;
     return {
@@ -107,6 +114,7 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
         setIsFiltering(false);
+        setFilterQuery('');
       }
     };
     window.addEventListener('pointerdown', onPointerDown, true);
@@ -141,6 +149,7 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
     if (open) {
       setOpen(false);
       setIsFiltering(false);
+      setFilterQuery('');
     } else {
       setOpen(true);
       setIsFiltering(false);
@@ -184,6 +193,7 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
         e.stopPropagation();
         setOpen(false);
         setIsFiltering(false);
+        setFilterQuery('');
       }
     }
   };
@@ -193,6 +203,9 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
       ? `${listboxId}-opt-${activeIndex}`
       : undefined;
 
+  const displayValue = !allowCustom && isFiltering ? filterQuery : value;
+  const showClearButton = !disabled && (allowCustom ? Boolean(value) : isFiltering && Boolean(filterQuery));
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <div className="relative flex items-center">
@@ -201,10 +214,11 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
           id={inputId}
           type="text"
           role="combobox"
+          data-testid={testId}
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
-          value={value}
+          value={displayValue}
           placeholder={placeholder}
           aria-label={ariaLabel}
           aria-expanded={open}
@@ -219,7 +233,9 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
           }}
           onChange={(e) => {
             const next = e.target.value;
-            onChange(next);
+            if (allowCustom) {
+              onChange(next);
+            }
             setFilterQuery(next);
             setIsFiltering(true);
             setActiveIndex(0);
@@ -228,16 +244,31 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
             }
           }}
           onKeyDown={handleKeyDown}
-          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-2.5 pr-14 py-1.5 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50"
+          onBlur={(e) => {
+            if (
+              !allowCustom &&
+              containerRef.current &&
+              !containerRef.current.contains(e.relatedTarget as Node)
+            ) {
+              setOpen(false);
+              setIsFiltering(false);
+              setFilterQuery('');
+            }
+          }}
+          className={`w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] pl-2.5 ${
+            showClearButton ? 'pr-14' : 'pr-8'
+          } py-1.5 text-xs font-mono text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] disabled:opacity-50`}
         />
         <div className="absolute right-1 flex items-center gap-0.5">
-          {value && !disabled && (
+          {showClearButton && (
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Clear model ID"
+              aria-label={allowCustom ? 'Clear model ID' : 'Clear filter'}
               onClick={() => {
-                onChange('');
+                if (allowCustom) {
+                  onChange('');
+                }
                 setFilterQuery('');
                 setIsFiltering(false);
                 inputRef.current?.focus();
@@ -274,7 +305,9 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
             <div className="px-3 py-2 text-[11px] text-[var(--text-muted)]">
               {uniqueOptions.length === 0
                 ? 'Type any model ID, or press Sync / Test Connection to fetch models.'
-                : `No matches for "${filterQuery}". Press Enter to use as custom ID.`}
+                : allowCustom
+                  ? `No matches for "${filterQuery}". Press Enter to use as custom ID.`
+                  : `No matches for "${filterQuery}".`}
             </div>
           ) : (
             visibleOptions.map((opt, idx) => {
@@ -321,6 +354,11 @@ export const ModelIdCombobox: React.FC<ModelIdComboboxProps> = ({
                         {ctxText && (
                           <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--text-muted)]">
                             {ctxText}
+                          </span>
+                        )}
+                        {opt.badge && (
+                          <span className="shrink-0 font-mono-tabular text-[10px] text-[var(--accent)]">
+                            {opt.badge}
                           </span>
                         )}
                         {opt.retired ? (

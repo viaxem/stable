@@ -225,9 +225,9 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
       aria-modal="true"
       aria-label="STscript Library"
     >
-      <div className="flex h-[min(86vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] shadow-2xl">
+      <div className="flex h-[min(86vh,720px)] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
             <Terminal className="h-4 w-4 text-[var(--accent)] shrink-0" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)] truncate">
@@ -249,7 +249,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
               type="button"
               onClick={handleExport}
               title="Export scripts JSON"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Download className="h-3.5 w-3.5" />
             </button>
@@ -257,7 +257,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               title="Import scripts JSON"
-              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <Upload className="h-3.5 w-3.5" />
             </button>
@@ -272,7 +272,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -282,8 +282,8 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
         {/* Body */}
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Script list sidebar */}
-          <div className="flex w-full shrink-0 flex-col border-b border-[var(--border)] md:w-64 md:border-b-0 md:border-r bg-[var(--bg-primary)]/40 max-h-48 md:max-h-none">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border)]/70">
+          <div className="flex w-full shrink-0 flex-col border-b border-[var(--border-subtle)] md:w-64 md:border-b-0 md:border-r bg-[var(--bg-input)]/40 max-h-48 md:max-h-none">
+            <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border-subtle)]/70">
               <span className="text-[11px] font-medium text-[var(--text-secondary)] font-mono-tabular">
                 {items.length} scripts
               </span>
@@ -302,7 +302,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
                   className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 text-left transition-colors ${
                     item.id === selectedId
                       ? 'bg-[var(--accent)]/15 text-[var(--text-primary)] border border-[var(--accent)]/35'
-                      : 'hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] border border-transparent'
+                      : 'hover:bg-[var(--bg-surface-2)] text-[var(--text-secondary)] border border-transparent'
                   }`}
                 >
                   <button
@@ -356,7 +356,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
                         onUpdateItems([...items, created]);
                         loadIntoEditor(created);
                       }}
-                      className="block w-full rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] hover:border-[var(--accent)]/50"
+                      className="block w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2 text-left text-[11px] hover:border-[var(--accent)]/50"
                     >
                       <div className="font-medium text-[var(--text-primary)]">{tpl.label}</div>
                       <div className="text-[10px] opacity-75">{tpl.description}</div>
@@ -378,7 +378,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
                   onChange={(e) => setDraftLabel(e.target.value)}
                   maxLength={48}
                   placeholder="Roll initiative"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
               <label className="space-y-1 text-xs">
@@ -389,7 +389,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
                   onChange={(e) => setDraftDesc(e.target.value)}
                   maxLength={200}
                   placeholder="Prompts action & updates mood"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                 />
               </label>
             </div>
@@ -410,18 +410,18 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
                 onChange={(e) => setDraftCmd(e.target.value)}
                 rows={5}
                 placeholder="/ask What happens? | /if {{pipe}} contains laugh {: /mood happy :} | /send {{pipe}}"
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
 
             {showRef && (
-              <div className="max-h-40 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]/70 p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+              <div className="max-h-40 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)]/70 p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                 {STSCRIPT_COMMAND_LIST.map((entry) => (
                   <button
                     key={entry.cmd}
                     type="button"
                     onClick={() => setDraftCmd((prev) => (prev ? `${prev} | ${entry.cmd} ` : `${entry.cmd} `))}
-                    className="rounded px-2 py-1 text-left hover:bg-[var(--bg-elevated)]"
+                    className="rounded px-2 py-1 text-left hover:bg-[var(--bg-surface-2)]"
                   >
                     <span className="font-mono text-[var(--accent)]">{entry.cmd}</span>{' '}
                     <span className="text-[var(--text-secondary)]">{entry.hint}</span>
@@ -455,14 +455,14 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
               <button
                 type="button"
                 onClick={handleSave}
-                className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--bg-primary)] hover:opacity-90"
+                className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-fg)] hover:opacity-90"
               >
                 Save Script
               </button>
               <button
                 type="button"
                 onClick={handleSandboxTest}
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent)]/50"
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-2 text-xs text-[var(--text-primary)] hover:border-[var(--accent)]/50"
               >
                 <Play className="h-3.5 w-3.5" /> Test Sandbox
               </button>
@@ -488,7 +488,7 @@ export const ScriptLibraryModal: React.FC<ScriptLibraryModalProps> = ({
             </div>
 
             {testResult && (
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]/80 p-3 text-[11px] space-y-1.5 font-mono">
+              <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)]/80 p-3 text-[11px] space-y-1.5 font-mono">
                 <div className="flex items-center justify-between text-[var(--text-secondary)]">
                   <span>
                     Steps: <strong className="text-[var(--text-primary)] font-mono-tabular">{testResult.stepsExecuted}</strong>

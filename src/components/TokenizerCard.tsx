@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Hash, Trash2 } from 'lucide-react';
 import type { TokenizerFamilyPreference } from '../types/sable';
 import {
@@ -11,6 +11,7 @@ import {
   type TokenizerFamily,
 } from '../core/bpeTokenizer';
 import { BetaLabel } from './BetaLabel';
+import { ModelIdCombobox, type ModelIdOption } from './ModelIdCombobox';
 
 interface TokenizerCardProps {
   preference: TokenizerFamilyPreference;
@@ -38,6 +39,29 @@ export const TokenizerCard: React.FC<TokenizerCardProps> = ({
     void refresh();
   }, []);
 
+  const tokenizerOptions: ModelIdOption[] = useMemo(
+    () => [
+      {
+        id: 'auto',
+        group: 'Detection',
+        label: 'Auto-detect from active model & provider',
+        badge: 'Recommended',
+      },
+      ...FAMILIES.map((f): ModelIdOption => {
+        const entry = TOKENIZER_CATALOG[f];
+        const st = statuses[f];
+        const ready = Boolean(st?.cached || st?.loadedInMemory);
+        return {
+          id: f,
+          group: entry.url ? 'Downloadable BPE Tables' : 'Built-in + EWMA',
+          label: `${entry.label} · ${entry.modelsHint}`,
+          badge: entry.url ? (ready ? 'Cached' : entry.sizeLabel) : 'Built-in',
+        };
+      }),
+    ],
+    [statuses]
+  );
+
   const handleDownload = async (family: TokenizerFamily) => {
     setDownloading(family);
     setProgress(0);
@@ -64,31 +88,30 @@ export const TokenizerCard: React.FC<TokenizerCardProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2">
-          <Hash className="h-4 w-4 text-[var(--accent)]" />
+          <Hash className="h-4 w-4 text-[var(--accent)] shrink-0" />
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
             Exact Model Tokenizers
           </h3>
           <BetaLabel title="Pure-TS CSP-safe BPE tables with automatic EWMA fallback" />
         </div>
-        <select
-          value={preference}
-          onChange={(e) => {
-            const next = e.target.value as TokenizerFamilyPreference;
-            onChangePreference(next);
-            if (next !== 'auto') void preloadCachedTokenizer(next);
-          }}
-          className="rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-        >
-          <option value="auto">Auto-detect from model</option>
-          {FAMILIES.map((f) => (
-            <option key={f} value={f}>
-              {TOKENIZER_CATALOG[f].label}
-            </option>
-          ))}
-        </select>
+        <div className="w-full sm:w-64">
+          <ModelIdCombobox
+            value={preference}
+            options={tokenizerOptions}
+            placeholder="auto"
+            ariaLabel="Tokenizer family"
+            allowCustom={false}
+            testId="tokenizer-family-select"
+            onChange={(val) => {
+              const next = val as TokenizerFamilyPreference;
+              onChangePreference(next);
+              if (next !== 'auto') void preloadCachedTokenizer(next);
+            }}
+          />
+        </div>
       </div>
       <p className="text-xs text-[var(--text-secondary)]">
         Pure-JS BPE counting (zero WASM). Starter merges work offline instantly; download full OpenAI rank tables on demand for exact token counts with automatic EWMA fallback.
@@ -102,13 +125,13 @@ export const TokenizerCard: React.FC<TokenizerCardProps> = ({
           return (
             <div
               key={f}
-              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)]/50 px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] px-3 py-2"
             >
               <div className="min-w-0">
                 <div className="text-xs font-medium text-[var(--text-primary)] truncate">
                   {entry.label}
                 </div>
-                <div className="text-[10px] text-[var(--text-secondary)] truncate font-mono-tabular">
+                <div className="text-[10px] text-[var(--text-muted)] truncate font-mono-tabular">
                   {ready
                     ? `Cached (${(st?.vocabSize ?? 0).toLocaleString()} tokens)`
                     : `${entry.sizeLabel} · ${entry.modelsHint}`}
@@ -119,7 +142,7 @@ export const TokenizerCard: React.FC<TokenizerCardProps> = ({
                   type="button"
                   onClick={() => void handleClear(f)}
                   title="Clear cached table"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-400"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-red-500/10 hover:text-red-400 transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -128,9 +151,9 @@ export const TokenizerCard: React.FC<TokenizerCardProps> = ({
                   type="button"
                   disabled={downloading !== null}
                   onClick={() => void handleDownload(f)}
-                  className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-2.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)]/50 disabled:opacity-50 font-mono-tabular"
+                  className="flex h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-2.5 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent)] hover:bg-[var(--bg-active)] disabled:opacity-50 font-mono-tabular transition-colors"
                 >
-                  <Download className="h-3 w-3" />
+                  <Download className="h-3 w-3 text-[var(--accent)]" />
                   {isBusy ? `${progress}%` : 'Download'}
                 </button>
               )}

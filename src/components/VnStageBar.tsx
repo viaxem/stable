@@ -134,7 +134,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
   return (
     <section
       aria-label="Visual Novel Stage"
-      className="relative shrink-0 overflow-hidden border-b border-[var(--border)] bg-[var(--bg-surface)]"
+      className="relative shrink-0 overflow-hidden border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]"
     >
       {/* Compact control strip (always accessible, respects mobile sticky cap) */}
       <div className="relative z-10 flex min-h-[38px] items-center justify-between gap-2 px-3 py-1">
@@ -156,7 +156,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
             type="button"
             onClick={() => setShowControls((v) => !v)}
             title="Switch mood or backdrop"
-            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
+            className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition-colors"
           >
             <ImageIcon className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Stage</span>
@@ -168,7 +168,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
             className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] transition-colors ${
               autoMood
                 ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
-                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)]'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -179,7 +179,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
             onClick={onCloseStage}
             title="Hide Visual Novel Stage"
             aria-label="Hide Visual Novel Stage"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] transition-colors"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -188,7 +188,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
 
       {/* Collapsible sprite & atmospheric backdrop viewport */}
       {expanded && (
-        <div className="relative h-36 sm:h-48 w-full overflow-hidden border-t border-[var(--border)]/60">
+        <div className="relative h-36 sm:h-48 w-full overflow-hidden border-t border-[var(--border-subtle)]/60">
           <StageBackdropLayer
             backdrop={effectiveBackdrop}
             dimPercent={dimPercent}
@@ -224,7 +224,7 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
 
       {/* Quick manual mood & backdrop picker drawer */}
       {showControls && (
-        <div className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-3 py-2.5 space-y-2">
+        <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-2.5 space-y-2">
           <div>
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Expression
@@ -239,8 +239,8 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
                     onClick={() => onSelectMood(m.id)}
                     className={`rounded-md px-2.5 py-1 text-[11px] transition-colors ${
                       active
-                        ? 'bg-[var(--accent)] text-[var(--bg-primary)] font-medium'
-                        : 'border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-medium'
+                        : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {m.label}
@@ -263,8 +263,8 @@ export const VnStageBar: React.FC<VnStageBarProps> = ({
                     onClick={() => onSelectBackdrop(b.id)}
                     className={`rounded-md px-2.5 py-1 text-[11px] transition-colors ${
                       active
-                        ? 'bg-[var(--accent)] text-[var(--bg-primary)] font-medium'
-                        : 'border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-medium'
+                        : 'border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {b.label}
